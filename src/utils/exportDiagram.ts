@@ -138,7 +138,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
   const titleColor = darkMode ? '#f8fafc' : '#0f172a';
   const mutedColor = darkMode ? '#94a3b8' : '#64748b';
   const chipBg = darkMode ? '#1e293b' : '#f1f5f9';
-  const defaultEdgeColor = darkMode ? '#64748b' : '#94a3b8';
+  const defaultEdgeColor = darkMode ? '#94a3b8' : '#64748b';
 
   if (project.nodes.length === 0) {
     return [
@@ -228,16 +228,10 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     const markerId = getMarkerId(stroke);
     const markerAttr = showMarkerEnd ? ` marker-end="url(#${markerId})"` : '';
 
-    edgeSvgs.push(
-      `<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${dash}${markerAttr} stroke-linecap="round" stroke-linejoin="round" />`
-    );
-
-    if (smart && smart.junctionPoints.length > 0) {
-      smart.junctionPoints.forEach((jp) => {
-        edgeSvgs.push(
-          `<circle cx="${jp.x}" cy="${jp.y}" r="3.2" fill="${escapeXml(stroke)}" />`
-        );
-      });
+    if (d) {
+      edgeSvgs.push(
+        `<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${dash}${markerAttr} stroke-linecap="round" stroke-linejoin="round" />`
+      );
     }
 
     if (typeof edge.label === 'string' && edge.label.trim()) {

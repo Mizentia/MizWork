@@ -27,6 +27,8 @@ export const INITIAL_WORKSPACES: Workspace[] = [
 
 const edgeDefaults = {
   type: 'smoothstep',
+  sourceHandle: 'right',
+  targetHandle: 'left',
   animated: true,
   markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 },
   style: { strokeWidth: 2 },

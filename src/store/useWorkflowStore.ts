@@ -35,7 +35,7 @@ import {
   resolveAllOverlaps,
   resolveMovedNodesOverlap,
 } from '../utils/collision';
-import { normalizeImportedProject } from '../utils/projectValidation';
+import { deduplicateProjectEdges, normalizeImportedProject } from '../utils/projectValidation';
 
 const uid = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -308,7 +308,11 @@ export const useWorkflowStore = create<WorkflowState>()(
             Array.isArray(state.workspaces) && state.workspaces.length > 0
               ? state.workspaces
               : INITIAL_WORKSPACES;
-          const projects = Array.isArray(state.projects) ? state.projects : INITIAL_PROJECTS;
+          const rawProjects = Array.isArray(state.projects) ? state.projects : INITIAL_PROJECTS;
+          const projects = rawProjects.map((p) => ({
+            ...p,
+            edges: deduplicateProjectEdges(Array.isArray(p.edges) ? p.edges : []),
+          }));
           const validWs = workspaces.some((w) => w.id === state.activeWorkspaceId)
             ? state.activeWorkspaceId
             : workspaces[0].id;
@@ -836,12 +840,14 @@ export const useWorkflowStore = create<WorkflowState>()(
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return;
 
+          const connSourceHandle = connection.sourceHandle || 'right';
+          const connTargetHandle = connection.targetHandle || 'left';
           const duplicate = proj.edges.some(
             (e) =>
               e.source === connection.source &&
               e.target === connection.target &&
-              (e.sourceHandle ?? null) === (connection.sourceHandle ?? null) &&
-              (e.targetHandle ?? null) === (connection.targetHandle ?? null)
+              (e.sourceHandle || 'right') === connSourceHandle &&
+              (e.targetHandle || 'left') === connTargetHandle
           );
           if (duplicate) {
             get().addToast({ message: 'This connection already exists.', type: 'info' });

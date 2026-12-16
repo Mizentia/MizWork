@@ -39,10 +39,11 @@ type HandleSide = 'left' | 'right' | 'top' | 'bottom';
 const OBSTACLE_PAD = 6;
 const PRIMARY_OFFSET = 12;
 const SECONDARY_OFFSET = 22;
-const SHARED_HUB_TARGET_LEN = 44;
+const SHARED_HUB_TARGET_LEN = 36;
 const OUTER_PAD_1 = 40;
 const OUTER_PAD_2 = 58;
 const BEND_COST = 45;
+const NEAR_WALL_PENALTY = 15;
 const SHARED_ROAD_DISCOUNT = 0.25;
 const UNRELATED_SEGMENT_OVERLAP_COST = 6500;
 const CROSSING_COST = 45000;
@@ -130,6 +131,12 @@ function getSideVector(side: HandleSide): Point {
     case 'top':
       return { x: 0, y: -1 };
   }
+}
+
+function unitVec(v: Point): Point {
+  const len = Math.hypot(v.x, v.y);
+  if (len < 1e-6) return { x: 1, y: 0 };
+  return { x: v.x / len, y: v.y / len };
 }
 
 function getAnchorPoint(box: CardBox, side: HandleSide): Point {
@@ -232,8 +239,14 @@ export function simplifyOrthogonal(points: Point[]): Point[] {
     const a = out[out.length - 1];
     const b = deduped[i];
     const c = deduped[i + 1];
-    const sameX = Math.abs(a.x - b.x) < 0.5 && Math.abs(b.x - c.x) < 0.5;
-    const sameY = Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - c.y) < 0.5;
+    const sameX =
+      Math.abs(a.x - b.x) < 0.5 &&
+      Math.abs(b.x - c.x) < 0.5 &&
+      (b.y - a.y) * (c.y - b.y) >= -0.5;
+    const sameY =
+      Math.abs(a.y - b.y) < 0.5 &&
+      Math.abs(b.y - c.y) < 0.5 &&
+      (b.x - a.x) * (c.x - b.x) >= -0.5;
     if (!sameX && !sameY) {
       out.push(b);
     }
@@ -274,7 +287,10 @@ export function buildPathFromPieces(
   if (snapStart && pieces.length > 0) {
     const first = pieces[0];
     if (first.kind === 'cubic') {
+      const dx = snapStart.x - first.curve.p0.x;
+      const dy = snapStart.y - first.curve.p0.y;
       first.curve.p0 = { ...snapStart };
+      first.curve.c1 = { x: first.curve.c1.x + dx, y: first.curve.c1.y + dy };
     } else if (first.points.length >= 2) {
       if (first.points.length >= 3) {
         if (Math.abs(first.points[0].y - first.points[1].y) < 1) {
@@ -290,7 +306,10 @@ export function buildPathFromPieces(
   if (snapEnd && pieces.length > 0) {
     const last = pieces[pieces.length - 1];
     if (last.kind === 'cubic') {
+      const dx = snapEnd.x - last.curve.p1.x;
+      const dy = snapEnd.y - last.curve.p1.y;
       last.curve.p1 = { ...snapEnd };
+      last.curve.c2 = { x: last.curve.c2.x + dx, y: last.curve.c2.y + dy };
     } else if (last.points.length >= 2) {
       const n = last.points.length - 1;
       if (last.points.length >= 3) {
@@ -441,14 +460,23 @@ function sampleCubic(curve: CubicSegment, steps = 14): Point[] {
   return pts;
 }
 
-function evalCubicMidpoint(curve: CubicSegment): Point {
+function evalCubicAt(curve: CubicSegment, t: number): Point {
+  const u = 1 - t;
+  const tt = t * t;
+  const uu = u * u;
+  const uuu = uu * u;
+  const ttt = tt * t;
   return {
-    x: Math.round(
-      0.125 * curve.p0.x + 0.375 * curve.c1.x + 0.375 * curve.c2.x + 0.125 * curve.p1.x
-    ),
-    y: Math.round(
-      0.125 * curve.p0.y + 0.375 * curve.c1.y + 0.375 * curve.c2.y + 0.125 * curve.p1.y
-    ),
+    x:
+      uuu * curve.p0.x +
+      3 * uu * t * curve.c1.x +
+      3 * u * tt * curve.c2.x +
+      ttt * curve.p1.x,
+    y:
+      uuu * curve.p0.y +
+      3 * uu * t * curve.c1.y +
+      3 * u * tt * curve.c2.y +
+      ttt * curve.p1.y,
   };
 }
 
@@ -463,7 +491,9 @@ function tryBuildSmoothCurve(
   trimmedAtEnd: boolean,
   boxes: CardBox[],
   routedSegments: { edgeId: string; source: string; target: string; a: Point; b: Point }[],
-  blockedHubPoints: Point[]
+  blockedHubPoints: Point[],
+  overrideStartDir?: Point,
+  overrideEndDir?: Point
 ): { curve: CubicSegment; sampled: Point[] } | null {
   if (pts.length < 3) return null;
 
@@ -485,7 +515,7 @@ function tryBuildSmoothCurve(
   const dx = p1.x - p0.x;
   const dy = p1.y - p0.y;
   const dist = Math.hypot(dx, dy);
-  if (dist < 28) return null;
+  if (dist < 24) return null;
 
   const firstDx = pts[1].x - pts[0].x;
   const firstDy = pts[1].y - pts[0].y;
@@ -495,29 +525,38 @@ function tryBuildSmoothCurve(
   const lastLen = Math.hypot(lastDx, lastDy);
   if (firstLen < 1 || lastLen < 1) return null;
 
-  const dStart = trimmedAtStart
-    ? { x: firstDx / firstLen, y: firstDy / firstLen }
-    : getSideVector(srcSide);
+  const dStart =
+    overrideStartDir ??
+    (trimmedAtStart
+      ? { x: firstDx / firstLen, y: firstDy / firstLen }
+      : getSideVector(srcSide));
   const tgtOutVec = getSideVector(tgtSide);
-  const dEnd = trimmedAtEnd
-    ? { x: lastDx / lastLen, y: lastDy / lastLen }
-    : { x: -tgtOutVec.x, y: -tgtOutVec.y };
+  const dEnd =
+    overrideEndDir ??
+    (trimmedAtEnd
+      ? { x: lastDx / lastLen, y: lastDy / lastLen }
+      : { x: -tgtOutVec.x, y: -tgtOutVec.y });
 
   const dotStart = dx * dStart.x + dy * dStart.y;
   const dotEnd = dx * dEnd.x + dy * dEnd.y;
-  if (dotStart < 12 || dotEnd < 12) return null;
+  if (dotStart < 14 || dotEnd < 14) return null;
 
   const isParallelEnds = Math.abs(dStart.x * dEnd.y - dStart.y * dEnd.x) < 0.1;
   let c1: Point;
   let c2: Point;
   if (isParallelEnds) {
     const primarySpan = Math.abs(dx * dStart.x + dy * dStart.y);
-    const offset = Math.max(24, primarySpan * 0.48);
+    const offset = Math.min(
+      primarySpan * 0.55,
+      Math.max(Math.min(18, primarySpan * 0.5), primarySpan * 0.48)
+    );
     c1 = { x: p0.x + dStart.x * offset, y: p0.y + dStart.y * offset };
     c2 = { x: p1.x - dEnd.x * offset, y: p1.y - dEnd.y * offset };
   } else {
-    const span1 = Math.max(24, Math.abs(dx * dStart.x + dy * dStart.y) * 0.58);
-    const span2 = Math.max(24, Math.abs(dx * dEnd.x + dy * dEnd.y) * 0.58);
+    const axis1 = Math.abs(dx * dStart.x + dy * dStart.y);
+    const axis2 = Math.abs(dx * dEnd.x + dy * dEnd.y);
+    const span1 = Math.min(axis1 * 0.65, axis1);
+    const span2 = Math.min(axis2 * 0.65, axis2);
     c1 = { x: p0.x + dStart.x * span1, y: p0.y + dStart.y * span1 };
     c2 = { x: p1.x - dEnd.x * span2, y: p1.y - dEnd.y * span2 };
   }
@@ -568,57 +607,134 @@ interface VertexOccupant {
   hasV: boolean;
 }
 
+function deduplicatePoints(points: Point[]): Point[] {
+  const out: Point[] = [];
+  for (const pt of points) {
+    if (!out.some((p) => Math.abs(p.x - pt.x) < 1 && Math.abs(p.y - pt.y) < 1)) {
+      out.push(pt);
+    }
+  }
+  return out;
+}
+
+/**
+ * Re-inserts exact merge/fork hub coordinates back onto straight axis-aligned
+ * segments when simplifyOrthogonal removed a collinear midpoint, ensuring every
+ * downstream curve split preserves 100% continuity at shared trunk hubs.
+ */
+function injectHubsAlongPolyline(pts: Point[], hubs: Point[]): Point[] {
+  if (pts.length < 2 || hubs.length === 0) return pts;
+  const out: Point[] = [pts[0]];
+
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+
+    if (Math.abs(a.y - b.y) < 1) {
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const hits = hubs
+        .filter((h) => Math.abs(h.y - a.y) < 1.5 && h.x > minX + 1 && h.x < maxX - 1)
+        .sort((p, q) => (b.x > a.x ? p.x - q.x : q.x - p.x))
+        .map((h) => ({ x: h.x, y: a.y }));
+      for (const hit of hits) {
+        const prev = out[out.length - 1];
+        if (Math.abs(prev.x - hit.x) > 0.5 || Math.abs(prev.y - hit.y) > 0.5) {
+          out.push(hit);
+        }
+      }
+    } else if (Math.abs(a.x - b.x) < 1) {
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      const hits = hubs
+        .filter((h) => Math.abs(h.x - a.x) < 1.5 && h.y > minY + 1 && h.y < maxY - 1)
+        .sort((p, q) => (b.y > a.y ? p.y - q.y : q.y - p.y))
+        .map((h) => ({ x: a.x, y: h.y }));
+      for (const hit of hits) {
+        const prev = out[out.length - 1];
+        if (Math.abs(prev.x - hit.x) > 0.5 || Math.abs(prev.y - hit.y) > 0.5) {
+          out.push(hit);
+        }
+      }
+    }
+
+    const lastOut = out[out.length - 1];
+    if (Math.abs(lastOut.x - b.x) > 0.5 || Math.abs(lastOut.y - b.y) > 0.5) {
+      out.push(b);
+    }
+  }
+
+  return out;
+}
+
 function pickLabelPosition(
-  waypoints: Point[],
-  curve: CubicSegment | null,
+  pieces: RoutePiece[],
+  fallbackWaypoints: Point[],
   boxes: CardBox[],
   usedLabels: Point[]
 ): Point {
-  if (curve) {
-    const mid = evalCubicMidpoint(curve);
-    usedLabels.push(mid);
-    return mid;
-  }
-
-  if (waypoints.length < 2) {
-    return waypoints[0] ?? { x: 0, y: 0 };
-  }
-
-  let bestPos: Point = {
-    x: (waypoints[0].x + waypoints[waypoints.length - 1].x) / 2,
-    y: (waypoints[0].y + waypoints[waypoints.length - 1].y) / 2,
-  };
+  let bestPos: Point =
+    fallbackWaypoints.length >= 2
+      ? {
+          x: (fallbackWaypoints[0].x + fallbackWaypoints[fallbackWaypoints.length - 1].x) / 2,
+          y: (fallbackWaypoints[0].y + fallbackWaypoints[fallbackWaypoints.length - 1].y) / 2,
+        }
+      : fallbackWaypoints[0] ?? { x: 0, y: 0 };
   let bestScore = -Infinity;
 
-  for (let i = 0; i < waypoints.length - 1; i += 1) {
-    const a = waypoints[i];
-    const b = waypoints[i + 1];
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len < 12) continue;
+  const evaluateCandidate = (candidate: Point, segLen: number, centerDist: number, bonus = 0) => {
+    const insideCard = boxes.some(
+      (box) =>
+        candidate.x >= box.x - 24 &&
+        candidate.x <= box.x + box.w + 24 &&
+        candidate.y >= box.y - 16 &&
+        candidate.y <= box.y + box.h + 16
+    );
+    const nearOtherLabel = usedLabels.some(
+      (lbl) => Math.abs(lbl.x - candidate.x) < 76 && Math.abs(lbl.y - candidate.y) < 28
+    );
 
-    const isEndStub = (i === 0 || i === waypoints.length - 2) && waypoints.length > 3;
-    const fractions = [0.5, 0.35, 0.65];
+    let score = segLen + bonus - centerDist * 30;
+    if (insideCard) score -= 10000;
+    if (nearOtherLabel) score -= 600;
 
-    for (const f of fractions) {
-      const candidate = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
-      const insideCard = boxes.some(
-        (box) =>
-          candidate.x >= box.x - 18 &&
-          candidate.x <= box.x + box.w + 18 &&
-          candidate.y >= box.y - 12 &&
-          candidate.y <= box.y + box.h + 12
-      );
-      const nearOtherLabel = usedLabels.some(
-        (lbl) => Math.abs(lbl.x - candidate.x) < 70 && Math.abs(lbl.y - candidate.y) < 26
-      );
+    if (score > bestScore) {
+      bestScore = score;
+      bestPos = candidate;
+    }
+  };
 
-      let score = len - (isEndStub ? 40 : 0) - Math.abs(f - 0.5) * 30;
-      if (insideCard) score -= 10000;
-      if (nearOtherLabel) score -= 500;
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestPos = candidate;
+  for (const piece of pieces) {
+    if (piece.kind === 'cubic') {
+      const sampled = sampleCubic(piece.curve, 12);
+      let arcLen = 0;
+      for (let i = 0; i < sampled.length - 1; i += 1) {
+        arcLen += Math.hypot(sampled[i + 1].x - sampled[i].x, sampled[i + 1].y - sampled[i].y);
+      }
+      if (arcLen < 12) continue;
+      for (const t of [0.5, 0.38, 0.62, 0.28, 0.72]) {
+        evaluateCandidate(
+          evalCubicAt(piece.curve, t),
+          arcLen,
+          Math.abs(t - 0.5),
+          pieces.length === 1 ? 20 : 0
+        );
+      }
+    } else {
+      const pts = piece.points;
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len < 12) continue;
+        for (const f of [0.5, 0.35, 0.65, 0.25, 0.75]) {
+          evaluateCandidate(
+            { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f },
+            len,
+            Math.abs(f - 0.5),
+            0
+          );
+        }
       }
     }
   }
@@ -646,8 +762,12 @@ export function computeSmartEdgeRoutes(
   );
   if (rawValidEdges.length === 0) return results;
 
+  const MAX_SHARED_HUB_LEN = 160;
   const outHandleCounts = new Map<string, number>();
   const inHandleCounts = new Map<string, number>();
+  const outMinGap = new Map<string, number>();
+  const inMinGap = new Map<string, number>();
+
   for (const e of rawValidEdges) {
     const sSide = resolveHandleSide(e.sourceHandle, 'right');
     const tSide = resolveHandleSide(e.targetHandle, 'left');
@@ -656,6 +776,52 @@ export function computeSmartEdgeRoutes(
     const ik = `${e.target}|${tSide}|${sKey}`;
     outHandleCounts.set(ok, (outHandleCounts.get(ok) ?? 0) + 1);
     inHandleCounts.set(ik, (inHandleCounts.get(ik) ?? 0) + 1);
+
+    const srcBox = boxMap.get(e.source)!;
+    const tgtBox = boxMap.get(e.target)!;
+    const srcA = getAnchorPoint(srcBox, sSide);
+    const tgtA = getAnchorPoint(tgtBox, tSide);
+
+    let outGap: number | null = null;
+    if (sSide === 'right' && tgtBox.x > srcA.x + 4) {
+      outGap = tgtBox.x - srcA.x;
+    } else if (sSide === 'left' && tgtBox.x + tgtBox.w < srcA.x - 4) {
+      outGap = srcA.x - (tgtBox.x + tgtBox.w);
+    } else if (sSide === 'bottom' && tgtBox.y > srcA.y + 4) {
+      outGap = tgtBox.y - srcA.y;
+    } else if (sSide === 'top' && tgtBox.y + tgtBox.h < srcA.y - 4) {
+      outGap = srcA.y - (tgtBox.y + tgtBox.h);
+    }
+    if (outGap !== null) {
+      const prev = outMinGap.get(ok) ?? Infinity;
+      if (outGap < prev) outMinGap.set(ok, outGap);
+    }
+
+    let inGap: number | null = null;
+    if (tSide === 'left' && srcBox.x + srcBox.w < tgtA.x - 4) {
+      inGap = tgtA.x - (srcBox.x + srcBox.w);
+    } else if (tSide === 'right' && srcBox.x > tgtA.x + 4) {
+      inGap = srcBox.x - tgtA.x;
+    } else if (tSide === 'top' && srcBox.y + srcBox.h < tgtA.y - 4) {
+      inGap = tgtA.y - (srcBox.y + srcBox.h);
+    } else if (tSide === 'bottom' && srcBox.y > tgtA.y + 4) {
+      inGap = srcBox.y - tgtA.y;
+    }
+    if (inGap !== null) {
+      const prev = inMinGap.get(ik) ?? Infinity;
+      if (inGap < prev) inMinGap.set(ik, inGap);
+    }
+  }
+
+  const outDesiredDist = new Map<string, number>();
+  for (const [ok, gap] of outMinGap.entries()) {
+    const mid = Math.max(8, Math.min(Math.round(gap * 0.5), MAX_SHARED_HUB_LEN));
+    outDesiredDist.set(ok, mid);
+  }
+  const inDesiredDist = new Map<string, number>();
+  for (const [ik, gap] of inMinGap.entries()) {
+    const mid = Math.max(8, Math.min(Math.round(gap * 0.5), MAX_SHARED_HUB_LEN));
+    inDesiredDist.set(ik, mid);
   }
 
   const validEdges = rawValidEdges.map((edge) => {
@@ -667,22 +833,24 @@ export function computeSmartEdgeRoutes(
     const srcAnchor = getAnchorPoint(srcBox, srcSide);
     const tgtAnchor = getAnchorPoint(tgtBox, tgtSide);
 
-    const isFanOut = (outHandleCounts.get(`${edge.source}|${srcSide}|${styleKey}`) ?? 1) >= 2;
-    const isFanIn = (inHandleCounts.get(`${edge.target}|${tgtSide}|${styleKey}`) ?? 1) >= 2;
+    const outKey = `${edge.source}|${srcSide}|${styleKey}`;
+    const inKey = `${edge.target}|${tgtSide}|${styleKey}`;
+    const isFanOut = (outHandleCounts.get(outKey) ?? 1) >= 2;
+    const isFanIn = (inHandleCounts.get(inKey) ?? 1) >= 2;
 
     const startStub = getSafeStubPoint(
       srcAnchor,
       srcSide,
       edge.source,
       boxes,
-      isFanOut ? SHARED_HUB_TARGET_LEN : PRIMARY_OFFSET
+      isFanOut ? (outDesiredDist.get(outKey) ?? SHARED_HUB_TARGET_LEN) : PRIMARY_OFFSET
     );
     const endStub = getSafeStubPoint(
       tgtAnchor,
       tgtSide,
       edge.target,
       boxes,
-      isFanIn ? SHARED_HUB_TARGET_LEN : PRIMARY_OFFSET
+      isFanIn ? (inDesiredDist.get(inKey) ?? SHARED_HUB_TARGET_LEN) : PRIMARY_OFFSET
     );
     const manhattan =
       Math.abs(startStub.x - endStub.x) + Math.abs(startStub.y - endStub.y);
@@ -808,6 +976,27 @@ export function computeSmartEdgeRoutes(
     }
   }
 
+  const nearWallX = new Uint8Array(nx);
+  const nearWallY = new Uint8Array(ny);
+  for (let ix = 0; ix < nx; ix += 1) {
+    const x = xs[ix];
+    for (const b of boxes) {
+      if ((x >= b.x - 24 && x <= b.x) || (x >= b.x + b.w && x <= b.x + b.w + 24)) {
+        nearWallX[ix] = 1;
+        break;
+      }
+    }
+  }
+  for (let iy = 0; iy < ny; iy += 1) {
+    const y = ys[iy];
+    for (const b of boxes) {
+      if ((y >= b.y - 24 && y <= b.y) || (y >= b.y + b.h && y <= b.y + b.h + 24)) {
+        nearWallY[iy] = 1;
+        break;
+      }
+    }
+  }
+
   const sortedEdges = [...validEdges].sort(
     (a, b) => a.manhattan - b.manhattan || a.edge.id.localeCompare(b.edge.id)
   );
@@ -840,6 +1029,7 @@ export function computeSmartEdgeRoutes(
     srcSide: HandleSide,
     target: string,
     tgtSide: HandleSide,
+    styleKey: string,
     allowObstacles: boolean
   ): { ix: number; iy: number; dir: number }[] | null => {
     gScore.fill(Infinity);
@@ -847,6 +1037,8 @@ export function computeSmartEdgeRoutes(
     closed.fill(0);
 
     const startState = ((syIdx * nx + sxIdx) << 1) | initDir;
+    const srcVec = getSideVector(srcSide);
+    const tgtVec = getSideVector(tgtSide);
     const goalX = xs[txIdx];
     const goalY = ys[tyIdx];
     const heap = new MinHeap();
@@ -915,19 +1107,43 @@ export function computeSmartEdgeRoutes(
           nextDir === 0 ? Math.abs(xs[nix] - xs[ix]) : Math.abs(ys[niy] - ys[iy]);
         let stepCost = stepLen + (isBlocked ? EMERGENCY_OBSTACLE_COST : 0);
 
-        if (curDir !== nextDir && (ix !== sxIdx || iy !== syIdx)) {
+        if (curDir !== nextDir) {
           stepCost += BEND_COST;
+        }
+
+        if (ix === sxIdx && iy === syIdx && dx === -srcVec.x && dy === -srcVec.y) {
+          stepCost += 2000;
+        }
+        if (nix === txIdx && niy === tyIdx && dx === tgtVec.x && dy === tgtVec.y) {
+          stepCost += 2000;
+        }
+
+        if (
+          nextDir === 1 &&
+          nearWallX[ix] === 1 &&
+          ix !== txIdx &&
+          !(ix === sxIdx && initDir === 1)
+        ) {
+          stepCost += NEAR_WALL_PENALTY;
+        } else if (
+          nextDir === 0 &&
+          nearWallY[iy] === 1 &&
+          iy !== tyIdx &&
+          !(iy === syIdx && initDir === 0)
+        ) {
+          stepCost += NEAR_WALL_PENALTY;
         }
 
         if (segOccs && segOccs.length > 0) {
           const hasUnrelated = segOccs.some(
             (o) =>
-              !(o.target === target && o.targetSide === tgtSide) &&
-              !(o.source === source && o.sourceSide === srcSide)
+              o.styleKey !== styleKey ||
+              (!(o.target === target && o.targetSide === tgtSide) &&
+                !(o.source === source && o.sourceSide === srcSide))
           );
           if (!hasUnrelated) {
             stepCost = stepLen * SHARED_ROAD_DISCOUNT + (isBlocked ? EMERGENCY_OBSTACLE_COST : 0);
-            if (curDir !== nextDir && (ix !== sxIdx || iy !== syIdx)) {
+            if (curDir !== nextDir) {
               stepCost += BEND_COST * 0.5;
             }
           } else {
@@ -994,18 +1210,54 @@ export function computeSmartEdgeRoutes(
   interface StagedEdge {
     item: (typeof sortedEdges)[number];
     isDirectStraight: boolean;
+    isCollapsed: boolean;
+    outStyleId: string;
+    inStyleId: string;
     fullWaypoints: Point[];
     trimmedWaypoints: Point[];
     trimmedAtStart: boolean;
     trimmedAtEnd: boolean;
-    junctionPoints: Point[];
+    startTrunkDir?: Point;
+    endTrunkDir?: Point;
   }
 
   const staged: StagedEdge[] = [];
   const mergeHubsByOutStyle = new Map<string, Point[]>();
   const mergeHubsByInStyle = new Map<string, Point[]>();
+  const drawnWaypointsByOutStyle = new Map<string, Point[][]>();
+  const drawnWaypointsByInStyle = new Map<string, Point[][]>();
   const directStraightSegments: { edgeId: string; source: string; target: string; a: Point; b: Point }[] =
     [];
+
+  const pointOnPolylines = (pt: Point, polys: Point[][] | undefined): boolean => {
+    if (!polys || polys.length === 0) return false;
+    for (const poly of polys) {
+      for (let i = 0; i < poly.length; i += 1) {
+        if (Math.abs(pt.x - poly[i].x) <= 1.5 && Math.abs(pt.y - poly[i].y) <= 1.5) return true;
+        if (i < poly.length - 1) {
+          const a = poly[i];
+          const b = poly[i + 1];
+          if (
+            Math.abs(a.y - b.y) <= 1.5 &&
+            Math.abs(pt.y - a.y) <= 1.5 &&
+            pt.x >= Math.min(a.x, b.x) - 1.5 &&
+            pt.x <= Math.max(a.x, b.x) + 1.5
+          ) {
+            return true;
+          }
+          if (
+            Math.abs(a.x - b.x) <= 1.5 &&
+            Math.abs(pt.x - a.x) <= 1.5 &&
+            pt.y >= Math.min(a.y, b.y) - 1.5 &&
+            pt.y <= Math.max(a.y, b.y) + 1.5
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
 
   // Pass 1: Compute orthogonal A* routes + shared-trunk prefix/suffix deduplication
   for (const item of sortedEdges) {
@@ -1050,11 +1302,13 @@ export function computeSmartEdgeRoutes(
         staged.push({
           item,
           isDirectStraight: true,
+          isCollapsed: false,
+          outStyleId,
+          inStyleId,
           fullWaypoints: directPts,
           trimmedWaypoints: directPts,
           trimmedAtStart: false,
           trimmedAtEnd: false,
-          junctionPoints: [],
         });
         continue;
       }
@@ -1079,6 +1333,7 @@ export function computeSmartEdgeRoutes(
       srcSide,
       edge.target,
       tgtSide,
+      styleKey,
       false
     );
 
@@ -1095,15 +1350,18 @@ export function computeSmartEdgeRoutes(
         srcSide,
         edge.target,
         tgtSide,
+        styleKey,
         true
       );
     }
 
-    let fullWaypoints: Point[];
-    let trimmedWaypoints: Point[];
+    let fullWaypoints: Point[] = [];
+    let trimmedWaypoints: Point[] = [];
     let trimmedAtStart = false;
     let trimmedAtEnd = false;
-    const junctionPoints: Point[] = [];
+    let isCollapsed = false;
+    let startTrunkDir: Point | undefined;
+    let endTrunkDir: Point | undefined;
 
     if (gridPath && gridPath.length > 0) {
       for (let i = 0; i < gridPath.length; i += 1) {
@@ -1222,56 +1480,115 @@ export function computeSmartEdgeRoutes(
         }
       }
 
-      if (trimmedAtStart) {
-        const jPt = { x: xs[gridPath[trimStartIdx].ix], y: ys[gridPath[trimStartIdx].iy] };
-        junctionPoints.push(jPt);
-        const list = mergeHubsByOutStyle.get(outStyleId) ?? [];
-        list.push(jPt);
-        mergeHubsByOutStyle.set(outStyleId, list);
-      }
-      if (trimmedAtEnd) {
-        const jPt = { x: xs[gridPath[trimEndIdx].ix], y: ys[gridPath[trimEndIdx].iy] };
-        junctionPoints.push(jPt);
-        const list = mergeHubsByInStyle.get(inStyleId) ?? [];
-        list.push(jPt);
-        mergeHubsByInStyle.set(inStyleId, list);
-      }
-
-      const endHSet = drawnEndH.get(inStyleId) ?? new Set<number>();
-      const endVSet = drawnEndV.get(inStyleId) ?? new Set<number>();
-      const startHSet = drawnStartH.get(outStyleId) ?? new Set<number>();
-      const startVSet = drawnStartV.get(outStyleId) ?? new Set<number>();
-
-      for (let i = trimStartIdx; i < trimEndIdx; i += 1) {
-        const a = gridPath[i];
-        const b = gridPath[i + 1];
-        if (a.iy === b.iy && a.ix !== b.ix) {
-          const hKey = a.iy * (nx - 1) + Math.min(a.ix, b.ix);
-          endHSet.add(hKey);
-          startHSet.add(hKey);
-        } else if (a.ix === b.ix && a.iy !== b.iy) {
-          const vKey = Math.min(a.iy, b.iy) * nx + a.ix;
-          endVSet.add(vKey);
-          startVSet.add(vKey);
+      if (trimmedAtStart && trimmedAtEnd && trimStartIdx >= trimEndIdx) {
+        const mergePt = { x: xs[gridPath[trimStartIdx].ix], y: ys[gridPath[trimStartIdx].iy] };
+        const validMerge =
+          pointOnPolylines(mergePt, drawnWaypointsByOutStyle.get(outStyleId)) &&
+          pointOnPolylines(mergePt, drawnWaypointsByInStyle.get(inStyleId));
+        if (validMerge) {
+          isCollapsed = true;
+          trimmedWaypoints = [];
+        } else {
+          trimmedAtStart = false;
+          trimmedAtEnd = false;
+          trimmedWaypoints = fullWaypoints;
         }
       }
-      drawnEndH.set(inStyleId, endHSet);
-      drawnEndV.set(inStyleId, endVSet);
-      drawnStartH.set(outStyleId, startHSet);
-      drawnStartV.set(outStyleId, startVSet);
-      drawnStartAnchors.add(outStyleId);
-      drawnEndAnchors.add(inStyleId);
 
-      const slicePts = gridPath
-        .slice(trimStartIdx, trimEndIdx + 1)
-        .map((c) => ({ x: xs[c.ix], y: ys[c.iy] }));
+      if (!isCollapsed && trimmedWaypoints.length === 0) {
+        if (trimmedAtEnd) {
+          const candEnd = { x: xs[gridPath[trimEndIdx].ix], y: ys[gridPath[trimEndIdx].iy] };
+          if (!pointOnPolylines(candEnd, drawnWaypointsByInStyle.get(inStyleId))) {
+            trimmedAtEnd = false;
+            trimEndIdx = gridPath.length - 1;
+          }
+        }
+        if (trimmedAtStart) {
+          const candStart = { x: xs[gridPath[trimStartIdx].ix], y: ys[gridPath[trimStartIdx].iy] };
+          if (!pointOnPolylines(candStart, drawnWaypointsByOutStyle.get(outStyleId))) {
+            trimmedAtStart = false;
+            trimStartIdx = 0;
+          }
+        }
 
-      const rawTrimmed: Point[] = [];
-      if (!trimmedAtStart) rawTrimmed.push(srcAnchor);
-      rawTrimmed.push(...slicePts);
-      if (!trimmedAtEnd) rawTrimmed.push(tgtAnchor);
+        if (trimmedAtStart) {
+          const jPt = { x: xs[gridPath[trimStartIdx].ix], y: ys[gridPath[trimStartIdx].iy] };
+          const list = mergeHubsByOutStyle.get(outStyleId) ?? [];
+          list.push(jPt);
+          mergeHubsByOutStyle.set(outStyleId, list);
+          if (trimStartIdx > 0) {
+            const prev = gridPath[trimStartIdx - 1];
+            const curr = gridPath[trimStartIdx];
+            startTrunkDir = unitVec({
+              x: xs[curr.ix] - xs[prev.ix],
+              y: ys[curr.iy] - ys[prev.iy],
+            });
+          } else {
+            startTrunkDir = getSideVector(srcSide);
+          }
+        }
+        if (trimmedAtEnd) {
+          const jPt = { x: xs[gridPath[trimEndIdx].ix], y: ys[gridPath[trimEndIdx].iy] };
+          const list = mergeHubsByInStyle.get(inStyleId) ?? [];
+          list.push(jPt);
+          mergeHubsByInStyle.set(inStyleId, list);
+          if (trimEndIdx < gridPath.length - 1) {
+            const curr = gridPath[trimEndIdx];
+            const next = gridPath[trimEndIdx + 1];
+            endTrunkDir = unitVec({
+              x: xs[next.ix] - xs[curr.ix],
+              y: ys[next.iy] - ys[curr.iy],
+            });
+          } else {
+            const tgtOut = getSideVector(tgtSide);
+            endTrunkDir = { x: -tgtOut.x, y: -tgtOut.y };
+          }
+        }
 
-      trimmedWaypoints = simplifyOrthogonal(rawTrimmed);
+        const endHSet = drawnEndH.get(inStyleId) ?? new Set<number>();
+        const endVSet = drawnEndV.get(inStyleId) ?? new Set<number>();
+        const startHSet = drawnStartH.get(outStyleId) ?? new Set<number>();
+        const startVSet = drawnStartV.get(outStyleId) ?? new Set<number>();
+
+        for (let i = trimStartIdx; i < trimEndIdx; i += 1) {
+          const a = gridPath[i];
+          const b = gridPath[i + 1];
+          if (a.iy === b.iy && a.ix !== b.ix) {
+            const hKey = a.iy * (nx - 1) + Math.min(a.ix, b.ix);
+            endHSet.add(hKey);
+            startHSet.add(hKey);
+          } else if (a.ix === b.ix && a.iy !== b.iy) {
+            const vKey = Math.min(a.iy, b.iy) * nx + a.ix;
+            endVSet.add(vKey);
+            startVSet.add(vKey);
+          }
+        }
+        drawnEndH.set(inStyleId, endHSet);
+        drawnEndV.set(inStyleId, endVSet);
+        drawnStartH.set(outStyleId, startHSet);
+        drawnStartV.set(outStyleId, startVSet);
+        drawnStartAnchors.add(outStyleId);
+        drawnEndAnchors.add(inStyleId);
+
+        const slicePts = gridPath
+          .slice(trimStartIdx, trimEndIdx + 1)
+          .map((c) => ({ x: xs[c.ix], y: ys[c.iy] }));
+
+        const rawTrimmed: Point[] = [];
+        if (!trimmedAtStart) rawTrimmed.push(srcAnchor);
+        rawTrimmed.push(...slicePts);
+        if (!trimmedAtEnd) rawTrimmed.push(tgtAnchor);
+
+        trimmedWaypoints = simplifyOrthogonal(rawTrimmed);
+
+        const outPolyList = drawnWaypointsByOutStyle.get(outStyleId) ?? [];
+        outPolyList.push(trimmedWaypoints);
+        drawnWaypointsByOutStyle.set(outStyleId, outPolyList);
+
+        const inPolyList = drawnWaypointsByInStyle.get(inStyleId) ?? [];
+        inPolyList.push(trimmedWaypoints);
+        drawnWaypointsByInStyle.set(inStyleId, inPolyList);
+      }
     } else {
       const safeY = minY - OUTER_PAD_1;
       fullWaypoints = simplifyOrthogonal([
@@ -1288,11 +1605,15 @@ export function computeSmartEdgeRoutes(
     staged.push({
       item,
       isDirectStraight: false,
+      isCollapsed,
+      outStyleId,
+      inStyleId,
       fullWaypoints,
       trimmedWaypoints,
       trimmedAtStart,
       trimmedAtEnd,
-      junctionPoints,
+      startTrunkDir,
+      endTrunkDir,
     });
   }
 
@@ -1305,18 +1626,22 @@ export function computeSmartEdgeRoutes(
     const {
       item,
       isDirectStraight,
+      isCollapsed,
+      outStyleId,
+      inStyleId,
       fullWaypoints,
       trimmedWaypoints: baseTrimmed,
       trimmedAtStart,
       trimmedAtEnd,
-      junctionPoints,
+      startTrunkDir,
+      endTrunkDir,
     } = entry;
-    const { edge, srcSide, tgtSide, styleKey } = item;
+    const { edge, srcSide, tgtSide } = item;
 
     if (isDirectStraight) {
       const directPath = buildSvgPathFromWaypoints(baseTrimmed, 'straight');
       const directPieces: RoutePiece[] = [{ kind: 'poly', points: baseTrimmed }];
-      const labelPos = pickLabelPosition(baseTrimmed, null, boxes, usedLabels);
+      const labelPos = pickLabelPosition(directPieces, baseTrimmed, boxes, usedLabels);
       routedSegments.push({
         edgeId: edge.id,
         source: edge.source,
@@ -1343,157 +1668,205 @@ export function computeSmartEdgeRoutes(
       continue;
     }
 
-    let trimmedWaypoints = baseTrimmed;
     const effectiveType = edge.type === 'straight' ? 'smoothstep' : edge.type ?? 'smoothstep';
     const allowSmoothCurve = edge.type !== 'step';
 
-    const outStyleId = `${edge.source}|${srcSide}|${styleKey}`;
-    const inStyleId = `${edge.target}|${tgtSide}|${styleKey}`;
-    const activeHubs = [
+    let fullCurve: CubicSegment | null = null;
+    if (allowSmoothCurve && fullWaypoints.length >= 3) {
+      const triedFull = tryBuildSmoothCurve(
+        fullWaypoints,
+        edge.id,
+        edge.source,
+        edge.target,
+        srcSide,
+        tgtSide,
+        false,
+        false,
+        boxes,
+        routedSegments,
+        []
+      );
+      if (triedFull) {
+        fullCurve = triedFull.curve;
+      }
+    }
+
+    const finalFullPieces: RoutePiece[] = fullCurve
+      ? [{ kind: 'cubic', curve: fullCurve }]
+      : [{ kind: 'poly', points: fullWaypoints }];
+    const fullPath = buildPathFromPieces(finalFullPieces, effectiveType);
+
+    if (isCollapsed || baseTrimmed.length < 2) {
+      const labelPos = pickLabelPosition(finalFullPieces, fullWaypoints, boxes, usedLabels);
+      results.set(edge.id, {
+        path: '',
+        fullPath,
+        waypoints: fullWaypoints,
+        trimmedWaypoints: [],
+        pieces: [],
+        fullPieces: finalFullPieces,
+        curve: null,
+        fullCurve,
+        trimmedAtStart,
+        trimmedAtEnd,
+        junctionPoints: [],
+        labelX: labelPos.x,
+        labelY: labelPos.y,
+        crossings: 0,
+      });
+      continue;
+    }
+
+    const relevantHubs = deduplicatePoints([
       ...(mergeHubsByOutStyle.get(outStyleId) ?? []),
       ...(mergeHubsByInStyle.get(inStyleId) ?? []),
-    ];
+    ]);
 
-    let branchCurve: CubicSegment | null = null;
-    let fullCurve: CubicSegment | null = null;
-    let branchPieces: RoutePiece[] | null = null;
-    let branchExtraSegments: Point[] | null = null;
-    let activeSegmentsForCrossCheck: Point[] = trimmedWaypoints;
+    let trimmedWaypoints = injectHubsAlongPolyline(baseTrimmed, relevantHubs);
 
-    if (allowSmoothCurve) {
-      if (edge.type === 'straight' && trimmedWaypoints.length >= 3) {
-        const hasHubOnInterior = trimmedWaypoints
-          .slice(1, -1)
-          .some((pt) => activeHubs.some((hp) => Math.abs(hp.x - pt.x) < 2 && Math.abs(hp.y - pt.y) < 2));
-        if (!hasHubOnInterior) {
-          const p0 = trimmedWaypoints[0];
-          const p1 = trimmedWaypoints[trimmedWaypoints.length - 1];
-          const hitsCard = boxes.some(
-            (b) =>
-              b.id !== edge.source &&
-              b.id !== edge.target &&
-              segmentIntersectsBox(p0, p1, b, OBSTACLE_PAD - 1)
-          );
-          const crosses = routedSegments.some(
-            (seg) =>
-              seg.source !== edge.source &&
-              seg.target !== edge.target &&
-              segmentsProperlyCross(p0, p1, seg.a, seg.b)
-          );
-          if (!hitsCard && !crosses) {
-            trimmedWaypoints = [p0, p1];
-            activeSegmentsForCrossCheck = trimmedWaypoints;
-          }
+    if (allowSmoothCurve && edge.type === 'straight' && trimmedWaypoints.length >= 3) {
+      const hasHubOnInterior = trimmedWaypoints
+        .slice(1, -1)
+        .some((pt) =>
+          relevantHubs.some((hp) => Math.abs(hp.x - pt.x) < 2 && Math.abs(hp.y - pt.y) < 2)
+        );
+      if (!hasHubOnInterior) {
+        const p0 = trimmedWaypoints[0];
+        const p1 = trimmedWaypoints[trimmedWaypoints.length - 1];
+        const hitsCard = boxes.some(
+          (b) =>
+            b.id !== edge.source &&
+            b.id !== edge.target &&
+            segmentIntersectsBox(p0, p1, b, OBSTACLE_PAD - 1)
+        );
+        const crosses = routedSegments.some(
+          (seg) =>
+            seg.source !== edge.source &&
+            seg.target !== edge.target &&
+            segmentsProperlyCross(p0, p1, seg.a, seg.b)
+        );
+        if (!hitsCard && !crosses) {
+          trimmedWaypoints = [p0, p1];
+        }
+      }
+    }
+
+    const finalPieces: RoutePiece[] = [];
+    const crossSamples: Point[] = [];
+
+    if (!allowSmoothCurve || trimmedWaypoints.length < 3) {
+      finalPieces.push({ kind: 'poly', points: trimmedWaypoints });
+      crossSamples.push(...trimmedWaypoints);
+    } else {
+      const pinnedIndices: number[] = [];
+      for (let i = 1; i < trimmedWaypoints.length - 1; i += 1) {
+        const pt = trimmedWaypoints[i];
+        if (
+          relevantHubs.some((hp) => Math.abs(hp.x - pt.x) < 2 && Math.abs(hp.y - pt.y) < 2)
+        ) {
+          pinnedIndices.push(i);
         }
       }
 
-      if (trimmedWaypoints.length >= 3) {
-        const triedBranch = tryBuildSmoothCurve(
-          trimmedWaypoints,
-          edge.id,
-          edge.source,
-          edge.target,
-          srcSide,
-          tgtSide,
-          trimmedAtStart,
-          trimmedAtEnd,
-          boxes,
-          routedSegments,
-          activeHubs
-        );
-        if (triedBranch) {
-          branchCurve = triedBranch.curve;
-          activeSegmentsForCrossCheck = triedBranch.sampled;
-        } else if (activeHubs.length > 0 && !trimmedAtStart && !trimmedAtEnd) {
-          // If this is a trunk-carrying edge (another edge merged onto one of its hubs),
-          // smoothly curve the free branch leading up to/out of the hub while keeping the trunk straight!
-          const hubIdx = trimmedWaypoints.findIndex(
-            (pt, idx) =>
-              idx > 0 &&
-              idx < trimmedWaypoints.length - 1 &&
-              activeHubs.some((hp) => Math.abs(hp.x - pt.x) < 2 && Math.abs(hp.y - pt.y) < 2)
-          );
-          if (hubIdx !== -1) {
-            const beforeHub = trimmedWaypoints.slice(0, hubIdx + 1);
-            const afterHub = trimmedWaypoints.slice(hubIdx);
-            const beforeCurve =
-              beforeHub.length >= 3
-                ? tryBuildSmoothCurve(
-                    beforeHub,
-                    edge.id,
-                    edge.source,
-                    edge.target,
-                    srcSide,
-                    tgtSide,
-                    false,
-                    true,
-                    boxes,
-                    routedSegments,
-                    []
-                  )
-                : null;
-            const afterCurve =
-              afterHub.length >= 3
-                ? tryBuildSmoothCurve(
-                    afterHub,
-                    edge.id,
-                    edge.source,
-                    edge.target,
-                    srcSide,
-                    tgtSide,
-                    true,
-                    false,
-                    boxes,
-                    routedSegments,
-                    []
-                  )
-                : null;
+      const boundaries = [0, ...pinnedIndices, trimmedWaypoints.length - 1];
+      const lastIdx = trimmedWaypoints.length - 1;
 
-            if (beforeCurve || afterCurve) {
-              branchPieces = [
-                beforeCurve
-                  ? { kind: 'cubic', curve: beforeCurve.curve }
-                  : { kind: 'poly', points: beforeHub },
-                afterCurve
-                  ? { kind: 'cubic', curve: afterCurve.curve }
-                  : { kind: 'poly', points: afterHub },
-              ];
-              branchExtraSegments = [
-                ...(beforeCurve ? beforeCurve.sampled : beforeHub),
-                ...(afterCurve ? afterCurve.sampled.slice(1) : afterHub.slice(1)),
-              ];
-              activeSegmentsForCrossCheck = branchExtraSegments;
+      for (let k = 0; k < boundaries.length - 1; k += 1) {
+        const b0 = boundaries[k];
+        const b1 = boundaries[k + 1];
+        const subPts = trimmedWaypoints.slice(b0, b1 + 1);
+
+        let builtCurve: CubicSegment | null = null;
+        let builtSampled: Point[] | null = null;
+
+        if (subPts.length >= 3) {
+          let prefStartDir: Point | undefined;
+          if (b0 === 0) {
+            prefStartDir = trimmedAtStart ? startTrunkDir : getSideVector(srcSide);
+          } else {
+            prefStartDir = unitVec({
+              x: trimmedWaypoints[b0].x - trimmedWaypoints[b0 - 1].x,
+              y: trimmedWaypoints[b0].y - trimmedWaypoints[b0 - 1].y,
+            });
+          }
+
+          let prefEndDir: Point | undefined;
+          if (b1 === lastIdx) {
+            if (trimmedAtEnd) {
+              prefEndDir = endTrunkDir;
+            } else {
+              const tgtOut = getSideVector(tgtSide);
+              prefEndDir = { x: -tgtOut.x, y: -tgtOut.y };
+            }
+          } else {
+            prefEndDir = unitVec({
+              x: trimmedWaypoints[b1 + 1].x - trimmedWaypoints[b1].x,
+              y: trimmedWaypoints[b1 + 1].y - trimmedWaypoints[b1].y,
+            });
+          }
+
+          const triedAligned = tryBuildSmoothCurve(
+            subPts,
+            edge.id,
+            edge.source,
+            edge.target,
+            srcSide,
+            tgtSide,
+            b0 > 0 || trimmedAtStart,
+            b1 < lastIdx || trimmedAtEnd,
+            boxes,
+            routedSegments,
+            [],
+            prefStartDir,
+            prefEndDir
+          );
+
+          if (triedAligned) {
+            builtCurve = triedAligned.curve;
+            builtSampled = triedAligned.sampled;
+          } else {
+            const fbStartDir = b0 === 0 && !trimmedAtStart ? getSideVector(srcSide) : undefined;
+            let fbEndDir: Point | undefined;
+            if (b1 === lastIdx && !trimmedAtEnd) {
+              const tgtOut = getSideVector(tgtSide);
+              fbEndDir = { x: -tgtOut.x, y: -tgtOut.y };
+            }
+            const triedFallback = tryBuildSmoothCurve(
+              subPts,
+              edge.id,
+              edge.source,
+              edge.target,
+              srcSide,
+              tgtSide,
+              b0 > 0 || trimmedAtStart,
+              b1 < lastIdx || trimmedAtEnd,
+              boxes,
+              routedSegments,
+              [],
+              fbStartDir,
+              fbEndDir
+            );
+            if (triedFallback) {
+              builtCurve = triedFallback.curve;
+              builtSampled = triedFallback.sampled;
             }
           }
         }
-      }
 
-      if (!trimmedAtStart && !trimmedAtEnd && branchCurve) {
-        fullCurve = branchCurve;
-      } else if (fullWaypoints.length >= 3) {
-        const triedFull = tryBuildSmoothCurve(
-          fullWaypoints,
-          edge.id,
-          edge.source,
-          edge.target,
-          srcSide,
-          tgtSide,
-          false,
-          false,
-          boxes,
-          routedSegments,
-          []
-        );
-        if (triedFull) {
-          fullCurve = triedFull.curve;
+        if (builtCurve && builtSampled) {
+          finalPieces.push({ kind: 'cubic', curve: builtCurve });
+          crossSamples.push(...(crossSamples.length === 0 ? builtSampled : builtSampled.slice(1)));
+        } else {
+          finalPieces.push({ kind: 'poly', points: subPts });
+          crossSamples.push(...(crossSamples.length === 0 ? subPts : subPts.slice(1)));
         }
       }
     }
 
     let crossings = 0;
-    for (let i = 0; i < activeSegmentsForCrossCheck.length - 1; i += 1) {
-      const a = activeSegmentsForCrossCheck[i];
-      const b = activeSegmentsForCrossCheck[i + 1];
+    for (let i = 0; i < crossSamples.length - 1; i += 1) {
+      const a = crossSamples[i];
+      const b = crossSamples[i + 1];
       for (const prevSeg of routedSegments) {
         if (
           prevSeg.source !== edge.source &&
@@ -1512,20 +1885,10 @@ export function computeSmartEdgeRoutes(
       });
     }
 
-    const finalPieces: RoutePiece[] =
-      branchPieces ??
-      (branchCurve
-        ? [{ kind: 'cubic', curve: branchCurve }]
-        : [{ kind: 'poly', points: trimmedWaypoints }]);
-
-    const finalFullPieces: RoutePiece[] = fullCurve
-      ? [{ kind: 'cubic', curve: fullCurve }]
-      : [{ kind: 'poly', points: fullWaypoints }];
-
+    const branchCurve =
+      finalPieces.length === 1 && finalPieces[0].kind === 'cubic' ? finalPieces[0].curve : null;
     const path = buildPathFromPieces(finalPieces, effectiveType);
-    const fullPath = buildPathFromPieces(finalFullPieces, effectiveType);
-
-    const labelPos = pickLabelPosition(trimmedWaypoints, branchCurve, boxes, usedLabels);
+    const labelPos = pickLabelPosition(finalPieces, trimmedWaypoints, boxes, usedLabels);
 
     results.set(edge.id, {
       path,
@@ -1538,7 +1901,7 @@ export function computeSmartEdgeRoutes(
       fullCurve,
       trimmedAtStart,
       trimmedAtEnd,
-      junctionPoints,
+      junctionPoints: [],
       labelX: labelPos.x,
       labelY: labelPos.y,
       crossings,

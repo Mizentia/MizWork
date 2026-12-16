@@ -61,6 +61,35 @@ export function matchesCardFilters(
   );
 }
 
+function hasEdgeLabel(edge: WorkflowEdge): boolean {
+  return typeof edge.label === 'string' && edge.label.trim().length > 0;
+}
+
+/**
+ * Collapses accidental duplicate edges between the same source/target handles,
+ * preserving the labeled edge when both labeled and unlabeled duplicates exist.
+ */
+export function deduplicateProjectEdges(edges: WorkflowEdge[]): WorkflowEdge[] {
+  const indexByKey = new Map<string, number>();
+  const deduped: WorkflowEdge[] = [];
+
+  for (const edge of edges) {
+    const sHandle = edge.sourceHandle || 'right';
+    const tHandle = edge.targetHandle || 'left';
+    const key = `${edge.source}|${sHandle}|${edge.target}|${tHandle}`;
+    const existingIdx = indexByKey.get(key);
+
+    if (existingIdx === undefined) {
+      indexByKey.set(key, deduped.length);
+      deduped.push(edge);
+    } else if (!hasEdgeLabel(deduped[existingIdx]) && hasEdgeLabel(edge)) {
+      deduped[existingIdx] = edge;
+    }
+  }
+
+  return deduped;
+}
+
 function sanitizeColor(value: unknown, fallback: string): string {
   if (typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value.trim())) {
     return value.trim();
@@ -265,7 +294,7 @@ export function normalizeImportedProject(
     updatedAt: new Date().toISOString(),
     boardColumnOrder,
     nodes: sanitizedNodes,
-    edges: sanitizedEdges,
+    edges: deduplicateProjectEdges(sanitizedEdges),
   };
 
   return { ok: true, project };

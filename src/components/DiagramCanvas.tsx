@@ -504,12 +504,13 @@ export function DiagramCanvas() {
         selectionOnDrag={interactionMode === 'select'}
         panOnDrag={interactionMode === 'pan' ? true : [1, 2]}
         deleteKeyCode={['Backspace', 'Delete']}
+        colorMode={darkMode ? 'dark' : 'light'}
         className="bg-slate-50 dark:bg-slate-950"
       >
         <Background
           variant={BackgroundVariant.Dots}
           gap={20}
-          size={1.25}
+          size={1.35}
           color={darkMode ? '#334155' : '#cbd5e1'}
         />
 
@@ -522,11 +523,17 @@ export function DiagramCanvas() {
         {showMiniMap && (
           <MiniMap
             position="bottom-right"
-            className="hidden md:block"
+            className="hidden md:block !mb-6"
             pannable
             zoomable
+            bgColor={darkMode ? '#1e293b' : '#ffffff'}
+            maskColor={darkMode ? 'rgba(2, 6, 23, 0.74)' : 'rgba(15, 23, 42, 0.22)'}
+            maskStrokeColor={darkMode ? '#818cf8' : '#4f46e5'}
+            maskStrokeWidth={2.5}
+            nodeBorderRadius={4}
             nodeColor={(node) => (node.data as WorkflowNode['data'])?.color || '#6366f1'}
-            maskColor={darkMode ? 'rgba(15, 23, 42, 0.7)' : 'rgba(248, 250, 252, 0.7)'}
+            nodeStrokeColor={darkMode ? 'rgba(255, 255, 255, 0.2)' : 'rgba(15, 23, 42, 0.16)'}
+            nodeStrokeWidth={1}
           />
         )}
 

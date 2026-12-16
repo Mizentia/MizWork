@@ -96,8 +96,8 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
           selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
         } ${
           layoutDirection === 'LR'
-            ? 'top-1/2 -right-8 -translate-y-1/2'
-            : '-bottom-8 left-1/2 -translate-x-1/2'
+            ? 'top-3 -right-8'
+            : '-bottom-8 right-3'
         }`}
       >
         <Plus className="h-3.5 w-3.5" />
