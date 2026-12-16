@@ -1,0 +1,842 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import {
+  Background,
+  BackgroundVariant,
+  ConnectionMode,
+  Controls,
+  MiniMap,
+  Panel,
+  ReactFlow,
+  useReactFlow,
+  type EdgeMouseHandler,
+  type NodeMouseHandler,
+  type OnNodeDrag,
+} from '@xyflow/react';
+import {
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
+  CheckCheck,
+  CheckSquare,
+  Columns3,
+  Flag,
+  GitBranch,
+  Hand,
+  Magnet,
+  Map as MapIcon,
+  Maximize2,
+  MousePointer2,
+  Plus,
+  Rows3,
+  ShieldCheck,
+  StickyNote,
+  Trash2,
+} from 'lucide-react';
+import { useWorkflowStore } from '../store/useWorkflowStore';
+import { WorkflowCardNode } from './WorkflowCardNode';
+import { ContextMenu } from './ContextMenu';
+import type {
+  CardType,
+  ContextMenuState,
+  LayoutDirection,
+  ProjectHistorySnapshot,
+  WorkflowEdge,
+  WorkflowNode,
+} from '../types/workflow';
+import { findOverlappingNodeIds, getNodeHeight, getNodeWidth } from '../utils/collision';
+import { matchesCardFilters } from '../utils/projectValidation';
+
+const PALETTE_ITEMS: { type: CardType; label: string; color: string; Icon: typeof CheckSquare }[] = [
+  { type: 'task', label: 'Task', color: '#6366f1', Icon: CheckSquare },
+  { type: 'milestone', label: 'Milestone', color: '#10b981', Icon: Flag },
+  { type: 'decision', label: 'Decision', color: '#f59e0b', Icon: GitBranch },
+  { type: 'note', label: 'Note', color: '#0ea5e9', Icon: StickyNote },
+];
+
+export function DiagramCanvas() {
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const dragStartRef = useRef<{
+    projectId: string;
+    snapshot: ProjectHistorySnapshot;
+    positions: Map<string, { x: number; y: number }>;
+  } | null>(null);
+
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [draggingOverlapIds, setDraggingOverlapIds] = useState<Set<string>>(() => new Set());
+  const [settlingIds, setSettlingIds] = useState<Set<string>>(() => new Set());
+
+  const { screenToFlowPosition, fitView, setCenter, getZoom } = useReactFlow();
+
+  const projects = useWorkflowStore((s) => s.projects);
+  const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
+  const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
+  const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
+  const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
+  const onNodesChange = useWorkflowStore((s) => s.onNodesChange);
+  const onEdgesChange = useWorkflowStore((s) => s.onEdgesChange);
+  const onConnect = useWorkflowStore((s) => s.onConnect);
+  const addCard = useWorkflowStore((s) => s.addCard);
+  const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
+  const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
+  const requestTitleFocus = useWorkflowStore((s) => s.requestTitleFocus);
+  const autoLayout = useWorkflowStore((s) => s.autoLayout);
+  const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
+  const snapToGrid = useWorkflowStore((s) => s.snapToGrid);
+  const showMiniMap = useWorkflowStore((s) => s.showMiniMap);
+  const preventOverlap = useWorkflowStore((s) => s.preventOverlap);
+  const interactionMode = useWorkflowStore((s) => s.interactionMode);
+  const toggleSnapToGrid = useWorkflowStore((s) => s.toggleSnapToGrid);
+  const toggleShowMiniMap = useWorkflowStore((s) => s.toggleShowMiniMap);
+  const togglePreventOverlap = useWorkflowStore((s) => s.togglePreventOverlap);
+  const setInteractionMode = useWorkflowStore((s) => s.setInteractionMode);
+  const alignSelectedNodes = useWorkflowStore((s) => s.alignSelectedNodes);
+  const distributeSelectedNodes = useWorkflowStore((s) => s.distributeSelectedNodes);
+  const updateSelectedNodesStatus = useWorkflowStore((s) => s.updateSelectedNodesStatus);
+  const deleteSelectedNodes = useWorkflowStore((s) => s.deleteSelectedNodes);
+  const resolveNodeDragOverlaps = useWorkflowStore((s) => s.resolveNodeDragOverlaps);
+  const recordHistorySnapshot = useWorkflowStore((s) => s.recordHistorySnapshot);
+  const darkMode = useWorkflowStore((s) => s.darkMode);
+  const searchQuery = useWorkflowStore((s) => s.searchQuery);
+  const statusFilter = useWorkflowStore((s) => s.statusFilter);
+  const priorityFilter = useWorkflowStore((s) => s.priorityFilter);
+  const cardTypeFilter = useWorkflowStore((s) => s.cardTypeFilter);
+  const clearFilters = useWorkflowStore((s) => s.clearFilters);
+  const addToast = useWorkflowStore((s) => s.addToast);
+  const undo = useWorkflowStore((s) => s.undo);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId),
+    [projects, activeProjectId]
+  );
+
+  const nodeTypes = useMemo(() => ({ workflowCard: WorkflowCardNode }), []);
+
+  // Re-center viewport when switching projects
+  useEffect(() => {
+    if (!activeProjectId) return;
+    setContextMenu(null);
+    const timer = setTimeout(() => {
+      fitView({ padding: 0.2, duration: 300 });
+    }, 45);
+    return () => clearTimeout(timer);
+  }, [activeProjectId, fitView]);
+
+  // Listen for keyboard "0" Fit View event
+  useEffect(() => {
+    const handleFitEvent = () => {
+      fitView({ padding: 0.2, duration: 350 });
+    };
+    window.addEventListener('flowgrid:fit-view', handleFitEvent);
+    return () => window.removeEventListener('flowgrid:fit-view', handleFitEvent);
+  }, [fitView]);
+
+  // Smoothly pan camera when jumping to a card via keyboard or Command Palette
+  useEffect(() => {
+    if (panToNodeTick === 0 || !selectedNodeId || !activeProject) return;
+    const node = activeProject.nodes.find((n) => n.id === selectedNodeId);
+    if (!node) return;
+    const w = getNodeWidth(node);
+    const h = getNodeHeight(node);
+    const zoom = Math.max(getZoom(), 0.85);
+    setCenter(node.position.x + w / 2, node.position.y + h / 2, {
+      zoom,
+      duration: 280,
+    });
+  }, [panToNodeTick, selectedNodeId, activeProject, getZoom, setCenter]);
+
+  const hasActiveFilter =
+    searchQuery.trim().length > 0 ||
+    statusFilter !== 'all' ||
+    priorityFilter !== 'all' ||
+    cardTypeFilter !== 'all';
+
+  const selectedNodes = useMemo(
+    () => activeProject?.nodes.filter((n) => n.selected) ?? [],
+    [activeProject]
+  );
+
+  const { filteredNodes, filteredEdges, matchCount } = useMemo(() => {
+    if (!activeProject) {
+      return {
+        filteredNodes: [] as WorkflowNode[],
+        filteredEdges: [] as WorkflowEdge[],
+        matchCount: 0,
+      };
+    }
+    const matchedIds = new Set<string>();
+    const nextNodes: WorkflowNode[] = activeProject.nodes.map((node) => {
+      const matches = matchesCardFilters(
+        node,
+        searchQuery,
+        statusFilter,
+        priorityFilter,
+        cardTypeFilter
+      );
+      if (matches) matchedIds.add(node.id);
+      const isOverlapping = draggingOverlapIds.has(node.id);
+      const isSettling = settlingIds.has(node.id);
+      return {
+        ...node,
+        className: isOverlapping
+          ? 'workflow-card-overlapping'
+          : isSettling
+          ? 'workflow-card-settling'
+          : undefined,
+        style: matches
+          ? { opacity: 1, transition: 'opacity 150ms ease' }
+          : { opacity: 0.22, transition: 'opacity 150ms ease' },
+      };
+    });
+
+    const nextEdges: WorkflowEdge[] = activeProject.edges.map((edge) => {
+      const visible =
+        !hasActiveFilter || (matchedIds.has(edge.source) && matchedIds.has(edge.target));
+      return {
+        ...edge,
+        style: {
+          ...(edge.style ?? {}),
+          opacity: visible ? 1 : 0.18,
+          transition: 'opacity 150ms ease',
+        },
+      };
+    });
+
+    return {
+      filteredNodes: nextNodes,
+      filteredEdges: nextEdges,
+      matchCount: matchedIds.size,
+    };
+  }, [
+    activeProject,
+    searchQuery,
+    statusFilter,
+    priorityFilter,
+    cardTypeFilter,
+    hasActiveFilter,
+    draggingOverlapIds,
+    settlingIds,
+  ]);
+
+  const onDragStart = (event: DragEvent<HTMLButtonElement>, cardType: CardType) => {
+    event.dataTransfer.setData('application/flowgrid-card', cardType);
+    event.dataTransfer.effectAllowed = 'move';
+  };
+
+  const onDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  }, []);
+
+  const onDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const cardType = event.dataTransfer.getData('application/flowgrid-card') as CardType;
+      if (!cardType) return;
+
+      const position = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      addCard({
+        cardType,
+        position: { x: position.x - 132, y: position.y - 60 },
+      });
+    },
+    [screenToFlowPosition, addCard]
+  );
+
+  const handleNodeClick: NodeMouseHandler<WorkflowNode> = useCallback(
+    (event, node) => {
+      setContextMenu(null);
+      if (event.shiftKey) return;
+      setSelectedNodeId(node.id);
+    },
+    [setSelectedNodeId]
+  );
+
+  const handleNodeDoubleClick: NodeMouseHandler<WorkflowNode> = useCallback(
+    (_event, node) => {
+      setContextMenu(null);
+      setSelectedNodeId(node.id);
+      requestTitleFocus();
+    },
+    [setSelectedNodeId, requestTitleFocus]
+  );
+
+  const handleEdgeClick: EdgeMouseHandler<WorkflowEdge> = useCallback(
+    (_event, edge) => {
+      setContextMenu(null);
+      setSelectedEdgeId(edge.id);
+    },
+    [setSelectedEdgeId]
+  );
+
+  const handleNodeContextMenu: NodeMouseHandler<WorkflowNode> = useCallback(
+    (event, node) => {
+      event.preventDefault();
+      setContextMenu({
+        kind: 'node',
+        x: event.clientX,
+        y: event.clientY,
+        nodeId: node.id,
+      });
+    },
+    []
+  );
+
+  const handleEdgeContextMenu: EdgeMouseHandler<WorkflowEdge> = useCallback(
+    (event, edge) => {
+      event.preventDefault();
+      setContextMenu({
+        kind: 'edge',
+        x: event.clientX,
+        y: event.clientY,
+        edgeId: edge.id,
+      });
+    },
+    []
+  );
+
+  const handlePaneContextMenu = useCallback(
+    (event: ReactMouseEvent | MouseEvent) => {
+      event.preventDefault();
+      const flowPosition = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      });
+      setContextMenu({
+        kind: 'pane',
+        x: event.clientX,
+        y: event.clientY,
+        flowPosition,
+      });
+    },
+    [screenToFlowPosition]
+  );
+
+  const handleNodeDragStart: OnNodeDrag<WorkflowNode> = useCallback(() => {
+    setContextMenu(null);
+    if (!activeProject) return;
+    const positions = new Map<string, { x: number; y: number }>();
+    activeProject.nodes.forEach((n) => positions.set(n.id, { ...n.position }));
+
+    dragStartRef.current = {
+      projectId: activeProject.id,
+      snapshot: {
+        nodes: activeProject.nodes.map((n) => ({
+          ...n,
+          position: { ...n.position },
+          data: {
+            ...n.data,
+            tags: [...n.data.tags],
+            subtasks: n.data.subtasks.map((st) => ({ ...st })),
+          },
+        })),
+        edges: activeProject.edges.map((e) => ({
+          ...e,
+          style: e.style ? { ...e.style } : undefined,
+        })),
+      },
+      positions,
+    };
+  }, [activeProject]);
+
+  const handleNodeDrag: OnNodeDrag<WorkflowNode> = useCallback(
+    (_event, draggedNode, draggedNodes) => {
+      if (!preventOverlap || !activeProject) {
+        if (draggingOverlapIds.size > 0) setDraggingOverlapIds(new Set());
+        return;
+      }
+      const draggedMap = new Map<string, WorkflowNode>();
+      draggedNodes.forEach((n) => draggedMap.set(n.id, n));
+      if (!draggedMap.has(draggedNode.id)) draggedMap.set(draggedNode.id, draggedNode);
+
+      const liveNodes = activeProject.nodes.map((n) => draggedMap.get(n.id) ?? n);
+      const overlaps = findOverlappingNodeIds(liveNodes, 24);
+
+      const relevant = new Set<string>();
+      overlaps.forEach((id) => {
+        if (draggedMap.has(id)) relevant.add(id);
+      });
+      if (relevant.size > 0) {
+        overlaps.forEach((id) => relevant.add(id));
+      }
+      setDraggingOverlapIds(relevant);
+    },
+    [activeProject, preventOverlap, draggingOverlapIds.size]
+  );
+
+  const handleNodeDragStop: OnNodeDrag<WorkflowNode> = useCallback(
+    (_event, draggedNode, draggedNodes) => {
+      setDraggingOverlapIds(new Set());
+      const started = dragStartRef.current;
+      dragStartRef.current = null;
+      if (!started || !activeProject || started.projectId !== activeProject.id) return;
+
+      const movedIds: string[] = [];
+      activeProject.nodes.forEach((n) => {
+        const orig = started.positions.get(n.id);
+        if (!orig) return;
+        if (Math.abs(n.position.x - orig.x) > 0.5 || Math.abs(n.position.y - orig.y) > 0.5) {
+          movedIds.push(n.id);
+        }
+      });
+
+      if (movedIds.length === 0) return;
+
+      recordHistorySnapshot(started.snapshot);
+
+      const targetIds = Array.from(
+        new Set([...movedIds, ...draggedNodes.map((d) => d.id), draggedNode.id])
+      );
+      if (preventOverlap) {
+        const adjusted = resolveNodeDragOverlaps(targetIds);
+        if (adjusted > 0) {
+          addToast({
+            message: 'Auto-placed card to prevent overlap',
+            type: 'info',
+          });
+        }
+      }
+
+      setSettlingIds(new Set(targetIds));
+      window.setTimeout(() => setSettlingIds(new Set()), 480);
+    },
+    [activeProject, preventOverlap, recordHistorySnapshot, resolveNodeDragOverlaps, addToast]
+  );
+
+  const handleQuickAdd = (cardType: CardType) => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    if (rect) {
+      const center = screenToFlowPosition({
+        x: rect.left + rect.width / 2 + (Math.random() * 80 - 40),
+        y: rect.top + rect.height / 2 + (Math.random() * 80 - 40),
+      });
+      addCard({ cardType, position: { x: center.x - 132, y: center.y - 60 } });
+    } else {
+      addCard({ cardType });
+    }
+  };
+
+  const handleAutoLayout = useCallback(
+    (direction: LayoutDirection) => {
+      autoLayout(direction);
+      setTimeout(() => fitView({ padding: 0.2, duration: 400 }), 45);
+      addToast({
+        message: `Arranged ${direction === 'LR' ? 'left-to-right' : 'top-to-bottom'}`,
+        type: 'info',
+      });
+    },
+    [autoLayout, fitView, addToast]
+  );
+
+  if (!activeProject) {
+    return (
+      <div className="flex h-full flex-1 flex-col items-center justify-center p-6 text-center text-slate-500 dark:text-slate-400">
+        <p className="text-base font-semibold">No project selected</p>
+        <p className="mt-1 text-sm">
+          Create or select a project from the sidebar to start diagramming.
+        </p>
+      </div>
+    );
+  }
+
+  const inspectorOpen = Boolean(selectedNodeId || selectedEdgeId);
+
+  return (
+    <div ref={wrapperRef} className="relative h-full w-full flex-1">
+      <ReactFlow
+        nodes={filteredNodes}
+        edges={filteredEdges}
+        nodeTypes={nodeTypes}
+        connectionMode={ConnectionMode.Loose}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        onNodeClick={handleNodeClick}
+        onNodeDoubleClick={handleNodeDoubleClick}
+        onNodeContextMenu={handleNodeContextMenu}
+        onEdgeClick={handleEdgeClick}
+        onEdgeContextMenu={handleEdgeContextMenu}
+        onPaneContextMenu={handlePaneContextMenu}
+        onNodeDragStart={handleNodeDragStart}
+        onNodeDrag={handleNodeDrag}
+        onNodeDragStop={handleNodeDragStop}
+        onPaneClick={() => {
+          setContextMenu(null);
+          setSelectedNodeId(null);
+          setSelectedEdgeId(null);
+        }}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        fitView
+        fitViewOptions={{ padding: 0.2 }}
+        snapToGrid={snapToGrid}
+        snapGrid={[16, 16]}
+        selectionOnDrag={interactionMode === 'select'}
+        panOnDrag={interactionMode === 'pan' ? true : [1, 2]}
+        deleteKeyCode={['Backspace', 'Delete']}
+        className="bg-slate-50 dark:bg-slate-950"
+      >
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={20}
+          size={1.25}
+          color={darkMode ? '#334155' : '#cbd5e1'}
+        />
+
+        <Controls
+          position="bottom-left"
+          showInteractive={false}
+          className="!mb-4"
+        />
+
+        {showMiniMap && (
+          <MiniMap
+            position="bottom-right"
+            className="hidden md:block"
+            pannable
+            zoomable
+            nodeColor={(node) => (node.data as WorkflowNode['data'])?.color || '#6366f1'}
+            maskColor={darkMode ? 'rgba(15, 23, 42, 0.7)' : 'rgba(248, 250, 252, 0.7)'}
+          />
+        )}
+
+        {/* Dragging Overlap Notice */}
+        {draggingOverlapIds.size > 0 && (
+          <Panel position="bottom-center" className="!mb-14">
+            <div className="rounded-full border border-rose-200 bg-rose-50/95 px-3 py-1 text-[11px] font-semibold text-rose-600 shadow-md backdrop-blur-md dark:border-rose-900/60 dark:bg-rose-950/90 dark:text-rose-300">
+              Overlap detected — releasing will place card cleanly nearby
+            </div>
+          </Panel>
+        )}
+
+        {/* Multi-Select Alignment & Batch Action Bar */}
+        {selectedNodes.length >= 2 && (
+          <Panel position="bottom-center" className="!mb-4 max-w-[calc(100vw-24px)]">
+            <div className="flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white/95 p-1.5 text-xs shadow-xl backdrop-blur-md dark:border-indigo-900/70 dark:bg-slate-900/95">
+              <span className="px-2 font-bold text-indigo-600 dark:text-indigo-400">
+                {selectedNodes.length} selected
+              </span>
+              <div className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
+              <button
+                type="button"
+                onClick={() => alignSelectedNodes('left')}
+                title="Align Left Edges"
+                className="rounded-xl p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <AlignStartVertical className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => alignSelectedNodes('top')}
+                title="Align Top Edges"
+                className="rounded-xl p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <AlignStartHorizontal className="h-3.5 w-3.5" />
+              </button>
+              {selectedNodes.length >= 3 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => distributeSelectedNodes('horizontal')}
+                    title="Distribute Horizontally"
+                    className="rounded-xl p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <AlignHorizontalSpaceAround className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => distributeSelectedNodes('vertical')}
+                    title="Distribute Vertically"
+                    className="rounded-xl p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <AlignVerticalSpaceAround className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+              <div className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
+              <button
+                type="button"
+                onClick={() => {
+                  updateSelectedNodesStatus('done');
+                  addToast({
+                    message: `Marked ${selectedNodes.length} cards Done`,
+                    type: 'success',
+                  });
+                }}
+                title="Mark Selected Done"
+                className="flex items-center gap-1 rounded-xl px-2 py-1 font-semibold text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/60"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Done</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const count = selectedNodes.length;
+                  deleteSelectedNodes();
+                  addToast({
+                    message: `Deleted ${count} cards`,
+                    type: 'info',
+                    actionLabel: 'Undo',
+                    onAction: () => {
+                      undo();
+                    },
+                  });
+                }}
+                title="Delete Selected"
+                className="flex items-center gap-1 rounded-xl px-2 py-1 font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </Panel>
+        )}
+
+        {/* Active Filter Indicator */}
+        {hasActiveFilter && selectedNodes.length < 2 && (
+          <Panel position="bottom-center" className="!mb-4 max-w-[calc(100vw-24px)]">
+            <div className="flex items-center gap-2 rounded-full border border-indigo-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-lg backdrop-blur-md dark:border-indigo-900/60 dark:bg-slate-900/95 dark:text-slate-200">
+              <span>
+                Showing <strong className="text-indigo-600 dark:text-indigo-400">{matchCount}</strong>{' '}
+                of {activeProject.nodes.length} cards
+              </span>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300"
+              >
+                Clear
+              </button>
+            </div>
+          </Panel>
+        )}
+
+        {/* Subtle Discovery Hint */}
+        {!hasActiveFilter && selectedNodes.length < 2 && draggingOverlapIds.size === 0 && (
+          <Panel position="bottom-center" className="!mb-3 hidden lg:block">
+            <div className="pointer-events-none rounded-full border border-slate-200/70 bg-white/75 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-xs backdrop-blur-sm dark:border-slate-800/80 dark:bg-slate-900/75 dark:text-slate-400">
+              Right-click any card or empty space for quick actions · Arrow keys navigate cards
+            </div>
+          </Panel>
+        )}
+
+        {/* Floating Drag-and-Drop Card Palette & Studio Toolbar */}
+        <Panel position="top-center" className="!mt-2.5 max-w-[calc(100vw-16px)] sm:!mt-3">
+          <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white/90 p-1 shadow-lg backdrop-blur-md sm:gap-1 sm:p-1.5 dark:border-slate-800 dark:bg-slate-900/90">
+            {PALETTE_ITEMS.map(({ type, label, color, Icon }) => (
+              <button
+                key={type}
+                type="button"
+                draggable
+                onDragStart={(e) => onDragStart(e, type)}
+                onClick={() => handleQuickAdd(type)}
+                title={`Drag onto canvas or click to add ${label}`}
+                className="flex cursor-grab items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 active:cursor-grabbing sm:px-2.5 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Icon className="h-3.5 w-3.5" style={{ color }} />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
+
+            <div className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-700" />
+
+            {/* Pan vs Multi-Select Cursor Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                setInteractionMode(interactionMode === 'pan' ? 'select' : 'pan')
+              }
+              title={
+                interactionMode === 'pan'
+                  ? 'Hand Pan Mode (Click for Box Select)'
+                  : 'Box Select Mode (Click for Hand Pan)'
+              }
+              className={`rounded-xl p-1.5 transition ${
+                interactionMode === 'select'
+                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              {interactionMode === 'select' ? (
+                <MousePointer2 className="h-3.5 w-3.5" />
+              ) : (
+                <Hand className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            {/* Auto Layout LR / TB */}
+            <button
+              type="button"
+              onClick={() => handleAutoLayout('LR')}
+              title="Auto-arrange Left to Right"
+              className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
+                layoutDirection === 'LR'
+                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">LR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleAutoLayout('TB')}
+              title="Auto-arrange Top to Bottom"
+              className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
+                layoutDirection === 'TB'
+                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Rows3 className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">TB</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fitView({ padding: 0.2, duration: 350 })}
+              title="Fit diagram to screen (0)"
+              aria-label="Fit diagram to screen"
+              className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+
+            <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
+
+            {/* Snap-to-Grid, Overlap Guard & MiniMap Toggles */}
+            <button
+              type="button"
+              onClick={() => {
+                toggleSnapToGrid();
+                addToast({
+                  message: !snapToGrid ? 'Snap to grid enabled' : 'Free positioning enabled',
+                  type: 'info',
+                });
+              }}
+              title={snapToGrid ? 'Snap to Grid: ON' : 'Snap to Grid: OFF'}
+              className={`hidden rounded-xl p-1.5 transition sm:flex ${
+                snapToGrid
+                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                  : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Magnet className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                togglePreventOverlap();
+                addToast({
+                  message: !preventOverlap
+                    ? 'Overlap protection enabled'
+                    : 'Overlap protection paused',
+                  type: 'info',
+                });
+              }}
+              title={
+                preventOverlap
+                  ? 'Overlap Protection: ON (Prevents cards stacking)'
+                  : 'Overlap Protection: OFF'
+              }
+              className={`rounded-xl p-1.5 transition ${
+                preventOverlap
+                  ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleShowMiniMap}
+              title={showMiniMap ? 'Hide MiniMap' : 'Show MiniMap'}
+              className={`hidden rounded-xl p-1.5 transition md:flex ${
+                showMiniMap
+                  ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </Panel>
+      </ReactFlow>
+
+      {/* Empty Canvas Onboarding Overlay */}
+      {activeProject.nodes.length === 0 && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+          <div className="pointer-events-auto max-w-sm rounded-3xl border border-dashed border-slate-300 bg-white/95 p-6 text-center shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-slate-900/95">
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Start mapping "{activeProject.name}"
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              Right-click anywhere on the canvas or add your first card below to start diagramming.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleQuickAdd('milestone')}
+                className="flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
+              >
+                <Flag className="h-3.5 w-3.5" />
+                Milestone
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickAdd('task')}
+                className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                Add Task
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickAdd('decision')}
+                className="flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700 transition hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300"
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                Decision
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Right-Click Context Menu */}
+      <ContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+        onFitView={() => fitView({ padding: 0.2, duration: 350 })}
+        onAutoLayout={handleAutoLayout}
+      />
+
+      {/* Mobile Floating Action Button (hidden while inspector sheet is open) */}
+      {!inspectorOpen && (
+        <button
+          type="button"
+          onClick={() => handleQuickAdd('task')}
+          aria-label="Add new card"
+          className="fixed right-4 bottom-4 z-20 flex h-13 w-13 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xl shadow-indigo-600/30 transition hover:bg-indigo-700 active:scale-95 sm:hidden"
+        >
+          <Plus className="h-6 w-6" />
+        </button>
+      )}
+    </div>
+  );
+}

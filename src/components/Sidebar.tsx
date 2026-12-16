@@ -1,0 +1,406 @@
+import { useMemo } from 'react';
+import {
+  Copy,
+  FolderKanban,
+  Layers,
+  PanelLeftClose,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Workflow,
+  X,
+} from 'lucide-react';
+import { useWorkflowStore } from '../store/useWorkflowStore';
+import { WORKSPACE_ICON_MAP, type ModalState } from './CreateModal';
+
+interface ConfirmRequest {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  variant?: 'danger' | 'warning';
+  onConfirm: () => void;
+}
+
+interface SidebarProps {
+  open: boolean;
+  onClose: () => void;
+  onOpenModal: (modal: ModalState) => void;
+  onRequestConfirm: (req: ConfirmRequest) => void;
+}
+
+export function Sidebar({ open, onClose, onOpenModal, onRequestConfirm }: SidebarProps) {
+  const workspaces = useWorkflowStore((s) => s.workspaces);
+  const projects = useWorkflowStore((s) => s.projects);
+  const activeWorkspaceId = useWorkflowStore((s) => s.activeWorkspaceId);
+  const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
+  const sidebarCollapsed = useWorkflowStore((s) => s.sidebarCollapsed);
+  const toggleSidebarCollapsed = useWorkflowStore((s) => s.toggleSidebarCollapsed);
+  const setActiveWorkspace = useWorkflowStore((s) => s.setActiveWorkspace);
+  const deleteWorkspace = useWorkflowStore((s) => s.deleteWorkspace);
+  const setActiveProject = useWorkflowStore((s) => s.setActiveProject);
+  const duplicateProject = useWorkflowStore((s) => s.duplicateProject);
+  const deleteProject = useWorkflowStore((s) => s.deleteProject);
+  const resetDemoData = useWorkflowStore((s) => s.resetDemoData);
+  const addToast = useWorkflowStore((s) => s.addToast);
+
+  const workspaceProjects = useMemo(
+    () => projects.filter((p) => p.workspaceId === activeWorkspaceId),
+    [projects, activeWorkspaceId]
+  );
+
+  return (
+    <>
+      {/* Mobile overlay */}
+      {open && (
+        <div
+          onClick={onClose}
+          className="fixed inset-0 z-30 bg-slate-900/45 backdrop-blur-[2px] lg:hidden"
+        />
+      )}
+
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex w-[min(280px,86vw)] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:w-[280px] dark:border-slate-800 dark:bg-slate-900 ${
+          open ? 'translate-x-0' : '-translate-x-full'
+        } ${sidebarCollapsed ? 'lg:hidden' : 'lg:static lg:translate-x-0'}`}
+      >
+        {/* Brand Header */}
+        <div className="flex h-14 items-center justify-between border-b border-slate-100 px-4 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
+              <Workflow className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <span className="font-display text-sm font-extrabold tracking-tight text-slate-900 dark:text-white">
+                FlowGrid
+              </span>
+              <span className="block text-[10px] font-medium text-slate-400">
+                Workflow Studio
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              title="Hide Sidebar (Ctrl+B)"
+              aria-label="Hide sidebar"
+              className="hidden rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 lg:flex dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close sidebar"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden dark:hover:bg-slate-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto p-3.5">
+          {/* Workspaces Section */}
+          <div className="mb-5">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Workspaces
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenModal({ action: 'create', entity: 'workspace' })}
+                title="New Workspace"
+                className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                New
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {workspaces.map((ws) => {
+                const isActive = ws.id === activeWorkspaceId;
+                const Icon =
+                  WORKSPACE_ICON_MAP[ws.icon as keyof typeof WORKSPACE_ICON_MAP] ?? Layers;
+                const count = projects.filter((p) => p.workspaceId === ws.id).length;
+
+                return (
+                  <div
+                    key={ws.id}
+                    className={`group flex items-center gap-1 rounded-xl pr-1.5 transition ${
+                      isActive
+                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveWorkspace(ws.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left text-xs font-semibold"
+                    >
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
+                        style={{ backgroundColor: ws.color }}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="flex-1 truncate">{ws.name}</span>
+                      <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                        {count}
+                      </span>
+                    </button>
+
+                    <div
+                      className={`flex shrink-0 items-center gap-0.5 transition ${
+                        isActive ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenModal({
+                            action: 'edit',
+                            entity: 'workspace',
+                            targetId: ws.id,
+                            initialData: {
+                              name: ws.name,
+                              description: ws.description,
+                              color: ws.color,
+                              icon: ws.icon,
+                            },
+                          })
+                        }
+                        title="Edit workspace"
+                        className="rounded p-1 text-slate-400 transition hover:bg-white/70 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+
+                      {workspaces.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestConfirm({
+                              title: `Delete "${ws.name}"?`,
+                              description: `This permanently deletes the workspace and all ${count} project(s) inside it.`,
+                              confirmLabel: 'Delete Workspace',
+                              variant: 'danger',
+                              onConfirm: () => {
+                                deleteWorkspace(ws.id);
+                                addToast({ message: `Deleted workspace "${ws.name}"`, type: 'info' });
+                              },
+                            })
+                          }
+                          title="Delete workspace"
+                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Projects Section */}
+          <div>
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Projects
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenModal({ action: 'create', entity: 'project' })}
+                title="New Project"
+                className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              {workspaceProjects.map((proj) => {
+                const isActive = proj.id === activeProjectId;
+                const totalCards = proj.nodes.length;
+                const doneCards = proj.nodes.filter((n) => n.data.status === 'done').length;
+                const pct = totalCards > 0 ? Math.round((doneCards / totalCards) * 100) : 0;
+
+                return (
+                  <div
+                    key={proj.id}
+                    className={`group rounded-xl transition ${
+                      isActive
+                        ? 'bg-slate-900 font-semibold text-white shadow-xs dark:bg-indigo-600'
+                        : 'font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 pr-1.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveProject(proj.id);
+                          onClose();
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left"
+                      >
+                        <FolderKanban
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: isActive ? '#ffffff' : proj.color }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate">{proj.name}</p>
+                          <p
+                            className={`text-[10px] ${
+                              isActive ? 'text-slate-300 dark:text-indigo-100' : 'text-slate-400'
+                            }`}
+                          >
+                            {totalCards} cards · {proj.edges.length} links
+                            {totalCards > 0 ? ` · ${pct}%` : ''}
+                          </p>
+                        </div>
+                      </button>
+
+                      <div
+                        className={`flex shrink-0 items-center gap-0.5 transition ${
+                          isActive
+                            ? 'opacity-100'
+                            : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenModal({
+                              action: 'edit',
+                              entity: 'project',
+                              targetId: proj.id,
+                              initialData: {
+                                name: proj.name,
+                                description: proj.description,
+                                color: proj.color,
+                              },
+                            })
+                          }
+                          title="Edit project"
+                          className={`rounded p-1 transition ${
+                            isActive
+                              ? 'text-white/80 hover:bg-white/20 hover:text-white'
+                              : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
+                          }`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            duplicateProject(proj.id);
+                            addToast({ message: `Duplicated "${proj.name}"`, type: 'success' });
+                          }}
+                          title="Duplicate project"
+                          className={`rounded p-1 transition ${
+                            isActive
+                              ? 'text-white/80 hover:bg-white/20 hover:text-white'
+                              : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
+                          }`}
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestConfirm({
+                              title: `Delete "${proj.name}"?`,
+                              description: `This removes the project and its ${totalCards} card(s) permanently.`,
+                              confirmLabel: 'Delete Project',
+                              variant: 'danger',
+                              onConfirm: () => {
+                                deleteProject(proj.id);
+                                addToast({ message: `Deleted project "${proj.name}"`, type: 'info' });
+                              },
+                            })
+                          }
+                          title="Delete project"
+                          className={`rounded p-1 transition ${
+                            isActive
+                              ? 'text-white/80 hover:bg-white/20 hover:text-white'
+                              : 'text-slate-400 hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50'
+                          }`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {totalCards > 0 && (
+                      <div className="px-2.5 pb-2">
+                        <div
+                          className={`h-1 w-full overflow-hidden rounded-full ${
+                            isActive
+                              ? 'bg-white/20'
+                              : 'bg-slate-200/80 dark:bg-slate-800'
+                          }`}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: isActive ? '#34d399' : proj.color || '#6366f1',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {workspaceProjects.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenModal({ action: 'create', entity: 'project' })}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 py-3 text-xs font-semibold text-slate-500 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700"
+                >
+                  <Plus className="h-4 w-4" /> Create first project
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="border-t border-slate-100 p-3 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() =>
+              onRequestConfirm({
+                title: 'Reset Demo Templates?',
+                description:
+                  'This will replace all custom workspaces, projects, and cards with the original demo templates.',
+                confirmLabel: 'Reset Data',
+                variant: 'warning',
+                onConfirm: () => {
+                  resetDemoData();
+                  onClose();
+                  addToast({ message: 'Demo templates restored', type: 'info' });
+                },
+              })
+            }
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Demo Templates
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+}

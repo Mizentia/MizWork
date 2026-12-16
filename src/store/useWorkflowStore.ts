@@ -1,0 +1,1759 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import {
+  addEdge,
+  applyEdgeChanges,
+  applyNodeChanges,
+  MarkerType,
+  type Connection,
+  type EdgeChange,
+  type NodeChange,
+} from '@xyflow/react';
+import type {
+  CardType,
+  CardTypeFilter,
+  EdgeStyleType,
+  LayoutDirection,
+  PriorityFilter,
+  Project,
+  ProjectHistorySnapshot,
+  TaskPriority,
+  TaskStatus,
+  ToastItem,
+  ViewMode,
+  WorkflowCardData,
+  WorkflowEdge,
+  WorkflowNode,
+  Workspace,
+} from '../types/workflow';
+import { INITIAL_PROJECTS, INITIAL_WORKSPACES } from '../data/seedData';
+import { computeAutoLayout } from '../utils/autoLayout';
+import {
+  findNonOverlappingPosition,
+  getNodeHeight,
+  getNodeWidth,
+  resolveAllOverlaps,
+  resolveMovedNodesOverlap,
+} from '../utils/collision';
+import { normalizeImportedProject } from '../utils/projectValidation';
+
+const uid = (prefix: string) =>
+  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+const MAX_HISTORY = 40;
+const TEXT_COALESCE_MS = 1000;
+
+let lastTextEdit: {
+  projectId: string;
+  targetId: string;
+  fieldKey: string;
+  timestamp: number;
+} | null = null;
+
+function cloneSnapshot(nodes: WorkflowNode[], edges: WorkflowEdge[]): ProjectHistorySnapshot {
+  return {
+    nodes: nodes.map((n) => ({
+      ...n,
+      position: { ...n.position },
+      data: {
+        ...n.data,
+        tags: [...(n.data.tags ?? [])],
+        subtasks: (n.data.subtasks ?? []).map((st) => ({ ...st })),
+      },
+    })),
+    edges: edges.map((e) => ({
+      ...e,
+      style: e.style ? { ...e.style } : undefined,
+      markerEnd:
+        typeof e.markerEnd === 'object' && e.markerEnd !== null
+          ? { ...e.markerEnd }
+          : e.markerEnd,
+    })),
+  };
+}
+
+function flipHandle(handle?: string | null): string | undefined {
+  switch (handle) {
+    case 'left':
+      return 'right';
+    case 'right':
+      return 'left';
+    case 'top':
+      return 'bottom';
+    case 'bottom':
+      return 'top';
+    default:
+      return handle ?? undefined;
+  }
+}
+
+export interface EdgeUpdatePatch {
+  label?: string;
+  type?: EdgeStyleType;
+  animated?: boolean;
+  color?: string;
+  dashed?: boolean;
+}
+
+interface ProjectHistoryEntry {
+  past: ProjectHistorySnapshot[];
+  future: ProjectHistorySnapshot[];
+}
+
+interface WorkflowState {
+  workspaces: Workspace[];
+  projects: Project[];
+  activeWorkspaceId: string;
+  activeProjectId: string;
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  viewMode: ViewMode;
+  darkMode: boolean;
+  searchQuery: string;
+  statusFilter: TaskStatus | 'all';
+  priorityFilter: PriorityFilter;
+  cardTypeFilter: CardTypeFilter;
+  layoutDirection: LayoutDirection;
+  snapToGrid: boolean;
+  showMiniMap: boolean;
+  preventOverlap: boolean;
+  sidebarCollapsed: boolean;
+  interactionMode: 'pan' | 'select';
+  clipboardCard: WorkflowNode | null;
+  focusTitleTick: number;
+  panToNodeTick: number;
+  history: Record<string, ProjectHistoryEntry>;
+  toasts: ToastItem[];
+
+  // Hydration / integrity
+  sanitizeState: () => void;
+
+  // Workspace actions
+  setActiveWorkspace: (workspaceId: string) => void;
+  addWorkspace: (workspace: Omit<Workspace, 'id'>) => void;
+  updateWorkspace: (workspaceId: string, patch: Partial<Omit<Workspace, 'id'>>) => void;
+  deleteWorkspace: (workspaceId: string) => void;
+
+  // Project actions
+  setActiveProject: (projectId: string) => void;
+  addProject: (project: {
+    workspaceId: string;
+    name: string;
+    description: string;
+    color: string;
+  }) => void;
+  updateProject: (
+    projectId: string,
+    patch: Partial<Pick<Project, 'name' | 'description' | 'color'>>
+  ) => void;
+  duplicateProject: (projectId: string) => void;
+  deleteProject: (projectId: string) => void;
+
+  // Selection & Diagram / Card actions
+  setSelectedNodeId: (nodeId: string | null) => void;
+  setSelectedEdgeId: (edgeId: string | null) => void;
+  requestTitleFocus: () => void;
+  requestPanToSelected: () => void;
+  navigateCard: (direction: 'left' | 'right' | 'up' | 'down' | 'prev' | 'next') => string | null;
+  resolveNodeDragOverlaps: (movedIds: string[]) => number;
+  fixAllOverlaps: () => number;
+  onNodesChange: (changes: NodeChange<WorkflowNode>[]) => void;
+  onEdgesChange: (changes: EdgeChange<WorkflowEdge>[]) => void;
+  onConnect: (connection: Connection) => void;
+  connectNodes: (sourceId: string, targetId: string, label?: string) => boolean;
+  addCard: (options?: {
+    cardType?: CardType;
+    title?: string;
+    status?: TaskStatus;
+    position?: { x: number; y: number };
+    color?: string;
+  }) => string;
+  addConnectedCard: (sourceNodeId: string, cardType?: CardType) => string;
+  updateCardData: (nodeId: string, patch: Partial<WorkflowCardData>) => void;
+  cycleCardStatus: (nodeId: string) => void;
+  copyCard: (nodeId: string) => boolean;
+  pasteCard: (position?: { x: number; y: number }) => string | null;
+  duplicateCard: (nodeId: string) => string | null;
+  deleteCard: (nodeId: string) => void;
+  selectAllNodes: () => void;
+  alignSelectedNodes: (mode: 'left' | 'top' | 'centerX' | 'centerY') => void;
+  distributeSelectedNodes: (axis: 'horizontal' | 'vertical') => void;
+  updateSelectedNodesStatus: (status: TaskStatus) => void;
+  deleteSelectedNodes: () => void;
+  reorderBoardColumns: (fromStatus: TaskStatus, toStatus: TaskStatus) => void;
+  moveBoardCard: (nodeId: string, targetStatus: TaskStatus, targetIndex: number) => void;
+  updateEdge: (edgeId: string, patch: EdgeUpdatePatch) => void;
+  reverseEdge: (edgeId: string) => void;
+  deleteEdge: (edgeId: string) => void;
+  autoLayout: (direction?: LayoutDirection) => void;
+
+  // History
+  recordHistorySnapshot: (snapshot: ProjectHistorySnapshot) => void;
+  undo: () => boolean;
+  redo: () => boolean;
+
+  // Subtask helpers
+  addSubtask: (nodeId: string, title: string) => void;
+  toggleSubtask: (nodeId: string, subtaskId: string) => void;
+  deleteSubtask: (nodeId: string, subtaskId: string) => void;
+
+  // UI state
+  setViewMode: (mode: ViewMode) => void;
+  toggleDarkMode: () => void;
+  toggleSnapToGrid: () => void;
+  toggleShowMiniMap: () => void;
+  togglePreventOverlap: () => void;
+  toggleSidebarCollapsed: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  setInteractionMode: (mode: 'pan' | 'select') => void;
+  setSearchQuery: (q: string) => void;
+  setStatusFilter: (status: TaskStatus | 'all') => void;
+  setPriorityFilter: (priority: PriorityFilter) => void;
+  setCardTypeFilter: (cardType: CardTypeFilter) => void;
+  clearFilters: () => void;
+
+  // Toasts
+  addToast: (toast: Omit<ToastItem, 'id'>) => void;
+  dismissToast: (id: string) => void;
+
+  // Import / Export / Reset
+  exportProjectJson: () => string | null;
+  importProjectJson: (jsonText: string) => { ok: boolean; error?: string; projectName?: string };
+  resetDemoData: () => void;
+}
+
+const DEFAULT_CARD_COLORS: Record<CardType, string> = {
+  task: '#6366f1',
+  milestone: '#10b981',
+  decision: '#f59e0b',
+  note: '#0ea5e9',
+};
+
+const DEFAULT_CARD_TITLES: Record<CardType, string> = {
+  task: 'New Workflow Task',
+  milestone: 'Key Milestone',
+  decision: 'Approval / Decision Gate',
+  note: 'Reference Note',
+};
+
+export const useWorkflowStore = create<WorkflowState>()(
+  persist(
+    (set, get) => {
+      const updateActiveProject = (
+        updater: (proj: Project) => Project,
+        options?: { touchTimestamp?: boolean }
+      ) => {
+        const { activeProjectId, projects } = get();
+        const touch = options?.touchTimestamp ?? true;
+        set({
+          projects: projects.map((p) =>
+            p.id === activeProjectId
+              ? {
+                  ...updater(p),
+                  updatedAt: touch ? new Date().toISOString() : p.updatedAt,
+                }
+              : p
+          ),
+        });
+      };
+
+      const pushHistory = (snapshotOverride?: ProjectHistorySnapshot) => {
+        const { activeProjectId, projects, history } = get();
+        const proj = projects.find((p) => p.id === activeProjectId);
+        if (!proj) return;
+
+        const snap = snapshotOverride ?? cloneSnapshot(proj.nodes, proj.edges);
+        const existing = history[activeProjectId] ?? { past: [], future: [] };
+        const nextPast = [...existing.past, snap].slice(-MAX_HISTORY);
+
+        set({
+          history: {
+            ...history,
+            [activeProjectId]: {
+              past: nextPast,
+              future: [],
+            },
+          },
+        });
+      };
+
+      return {
+        workspaces: INITIAL_WORKSPACES,
+        projects: INITIAL_PROJECTS,
+        activeWorkspaceId: INITIAL_WORKSPACES[0].id,
+        activeProjectId: INITIAL_PROJECTS[0].id,
+        selectedNodeId: null,
+        selectedEdgeId: null,
+        viewMode: 'diagram',
+        darkMode: false,
+        searchQuery: '',
+        statusFilter: 'all',
+        priorityFilter: 'all',
+        cardTypeFilter: 'all',
+        layoutDirection: 'LR',
+        snapToGrid: true,
+        showMiniMap: true,
+        preventOverlap: true,
+        sidebarCollapsed: false,
+        interactionMode: 'pan',
+        clipboardCard: null,
+        focusTitleTick: 0,
+        panToNodeTick: 0,
+        history: {},
+        toasts: [],
+
+        sanitizeState: () => {
+          const state = get();
+          const workspaces =
+            Array.isArray(state.workspaces) && state.workspaces.length > 0
+              ? state.workspaces
+              : INITIAL_WORKSPACES;
+          const projects = Array.isArray(state.projects) ? state.projects : INITIAL_PROJECTS;
+          const validWs = workspaces.some((w) => w.id === state.activeWorkspaceId)
+            ? state.activeWorkspaceId
+            : workspaces[0].id;
+          const wsProjects = projects.filter((p) => p.workspaceId === validWs);
+          const validProj = wsProjects.some((p) => p.id === state.activeProjectId)
+            ? state.activeProjectId
+            : wsProjects[0]?.id ?? '';
+
+          set({
+            workspaces,
+            projects,
+            activeWorkspaceId: validWs,
+            activeProjectId: validProj,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            layoutDirection: state.layoutDirection === 'TB' ? 'TB' : 'LR',
+            snapToGrid: typeof state.snapToGrid === 'boolean' ? state.snapToGrid : true,
+            showMiniMap: typeof state.showMiniMap === 'boolean' ? state.showMiniMap : true,
+            preventOverlap: typeof state.preventOverlap === 'boolean' ? state.preventOverlap : true,
+            sidebarCollapsed: typeof state.sidebarCollapsed === 'boolean' ? state.sidebarCollapsed : false,
+          });
+        },
+
+        setActiveWorkspace: (workspaceId) => {
+          const { projects } = get();
+          const wsProjects = projects.filter((p) => p.workspaceId === workspaceId);
+          lastTextEdit = null;
+          set({
+            activeWorkspaceId: workspaceId,
+            activeProjectId: wsProjects[0]?.id ?? '',
+            selectedNodeId: null,
+            selectedEdgeId: null,
+          });
+        },
+
+        addWorkspace: (ws) => {
+          const newWs: Workspace = { ...ws, id: uid('ws') };
+          const starterProject: Project = {
+            id: uid('proj'),
+            workspaceId: newWs.id,
+            name: `${ws.name} Roadmap`,
+            description: 'Starter workflow diagram',
+            color: ws.color,
+            updatedAt: new Date().toISOString(),
+            nodes: [
+              {
+                id: uid('node'),
+                type: 'workflowCard',
+                position: { x: 100, y: 140 },
+                data: {
+                  title: 'Kickoff & Planning',
+                  description: 'Define your initial workflow steps and connect new cards.',
+                  cardType: 'milestone',
+                  status: 'todo',
+                  priority: 'medium',
+                  assignee: 'Owner',
+                  dueDate: '',
+                  color: ws.color,
+                  tags: ['Start'],
+                  subtasks: [],
+                },
+              },
+            ],
+            edges: [],
+          };
+          set((state) => ({
+            workspaces: [...state.workspaces, newWs],
+            projects: [...state.projects, starterProject],
+            activeWorkspaceId: newWs.id,
+            activeProjectId: starterProject.id,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+          }));
+        },
+
+        updateWorkspace: (workspaceId, patch) => {
+          set((state) => ({
+            workspaces: state.workspaces.map((w) =>
+              w.id === workspaceId ? { ...w, ...patch } : w
+            ),
+          }));
+        },
+
+        deleteWorkspace: (workspaceId) => {
+          const { workspaces, projects, activeWorkspaceId, history } = get();
+          if (workspaces.length <= 1) return;
+          const remainingWs = workspaces.filter((w) => w.id !== workspaceId);
+          const removedProjIds = new Set(
+            projects.filter((p) => p.workspaceId === workspaceId).map((p) => p.id)
+          );
+          const remainingProjects = projects.filter((p) => p.workspaceId !== workspaceId);
+          const nextWsId =
+            activeWorkspaceId === workspaceId ? remainingWs[0].id : activeWorkspaceId;
+          const nextProjId =
+            activeWorkspaceId === workspaceId
+              ? remainingProjects.find((p) => p.workspaceId === nextWsId)?.id ?? ''
+              : get().activeProjectId;
+
+          const nextHistory = { ...history };
+          removedProjIds.forEach((id) => delete nextHistory[id]);
+
+          set({
+            workspaces: remainingWs,
+            projects: remainingProjects,
+            activeWorkspaceId: nextWsId,
+            activeProjectId: nextProjId,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            history: nextHistory,
+          });
+        },
+
+        setActiveProject: (projectId) => {
+          const proj = get().projects.find((p) => p.id === projectId);
+          if (!proj) return;
+          lastTextEdit = null;
+          set({
+            activeWorkspaceId: proj.workspaceId,
+            activeProjectId: projectId,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+          });
+        },
+
+        addProject: ({ workspaceId, name, description, color }) => {
+          const newProj: Project = {
+            id: uid('proj'),
+            workspaceId,
+            name,
+            description,
+            color,
+            updatedAt: new Date().toISOString(),
+            nodes: [
+              {
+                id: uid('node'),
+                type: 'workflowCard',
+                position: { x: 100, y: 140 },
+                data: {
+                  title: 'Project Kickoff',
+                  description: 'Start adding cards and dragging connectors to map your workflow.',
+                  cardType: 'milestone',
+                  status: 'todo',
+                  priority: 'high',
+                  assignee: 'Team',
+                  dueDate: '',
+                  color,
+                  tags: ['Phase 1'],
+                  subtasks: [],
+                },
+              },
+            ],
+            edges: [],
+          };
+          set((state) => ({
+            projects: [...state.projects, newProj],
+            activeWorkspaceId: workspaceId,
+            activeProjectId: newProj.id,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+          }));
+        },
+
+        updateProject: (projectId, patch) => {
+          set((state) => ({
+            projects: state.projects.map((p) =>
+              p.id === projectId ? { ...p, ...patch, updatedAt: new Date().toISOString() } : p
+            ),
+          }));
+        },
+
+        duplicateProject: (projectId) => {
+          const proj = get().projects.find((p) => p.id === projectId);
+          if (!proj) return;
+
+          const idMap = new Map<string, string>();
+          const clonedNodes: WorkflowNode[] = proj.nodes.map((n) => {
+            const nextId = uid('node');
+            idMap.set(n.id, nextId);
+            return {
+              ...n,
+              id: nextId,
+              selected: false,
+              position: { ...n.position },
+              data: {
+                ...n.data,
+                tags: [...n.data.tags],
+                subtasks: n.data.subtasks.map((st) => ({ ...st, id: uid('sub') })),
+              },
+            };
+          });
+
+          const clonedEdges: WorkflowEdge[] = proj.edges
+            .filter((e) => idMap.has(e.source) && idMap.has(e.target))
+            .map((e) => ({
+              ...e,
+              id: uid('edge'),
+              source: idMap.get(e.source)!,
+              target: idMap.get(e.target)!,
+              selected: false,
+              style: e.style ? { ...e.style } : undefined,
+              markerEnd:
+                typeof e.markerEnd === 'object' && e.markerEnd !== null
+                  ? { ...e.markerEnd }
+                  : e.markerEnd,
+            }));
+
+          const copyProj: Project = {
+            ...proj,
+            id: uid('proj'),
+            name: `${proj.name} (Copy)`,
+            updatedAt: new Date().toISOString(),
+            nodes: clonedNodes,
+            edges: clonedEdges,
+          };
+
+          set((state) => ({
+            projects: [...state.projects, copyProj],
+            activeWorkspaceId: copyProj.workspaceId,
+            activeProjectId: copyProj.id,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+          }));
+        },
+
+        deleteProject: (projectId) => {
+          const { projects, activeWorkspaceId, activeProjectId, history } = get();
+          const remaining = projects.filter((p) => p.id !== projectId);
+          // Stay strictly within the active workspace so workspace/project state never desyncs
+          const nextActive =
+            activeProjectId === projectId
+              ? remaining.find((p) => p.workspaceId === activeWorkspaceId)?.id ?? ''
+              : activeProjectId;
+
+          const nextHistory = { ...history };
+          delete nextHistory[projectId];
+
+          set({
+            projects: remaining,
+            activeProjectId: nextActive,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            history: nextHistory,
+          });
+        },
+
+        setSelectedNodeId: (nodeId) => {
+          set({ selectedNodeId: nodeId, selectedEdgeId: null });
+          updateActiveProject(
+            (proj) => ({
+              ...proj,
+              nodes: proj.nodes.map((n) =>
+                Boolean(n.selected) === (n.id === nodeId)
+                  ? n
+                  : { ...n, selected: n.id === nodeId }
+              ),
+              edges: proj.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+            }),
+            { touchTimestamp: false }
+          );
+        },
+
+        setSelectedEdgeId: (edgeId) => {
+          set({ selectedEdgeId: edgeId, selectedNodeId: null });
+          updateActiveProject(
+            (proj) => ({
+              ...proj,
+              nodes: proj.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+              edges: proj.edges.map((e) =>
+                Boolean(e.selected) === (e.id === edgeId)
+                  ? e
+                  : { ...e, selected: e.id === edgeId }
+              ),
+            }),
+            { touchTimestamp: false }
+          );
+        },
+
+        requestTitleFocus: () => set((s) => ({ focusTitleTick: s.focusTitleTick + 1 })),
+        requestPanToSelected: () => set((s) => ({ panToNodeTick: s.panToNodeTick + 1 })),
+
+        navigateCard: (direction) => {
+          const { projects, activeProjectId, selectedNodeId, viewMode } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!proj || proj.nodes.length === 0) return null;
+
+          let nextNode: WorkflowNode | null = null;
+
+          if (viewMode === 'board') {
+            const defaultOrder: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
+            const existing = proj.boardColumnOrder?.filter((s) => defaultOrder.includes(s)) ?? [];
+            const columns: TaskStatus[] = [
+              ...Array.from(new Set(existing)),
+              ...defaultOrder.filter((s) => !existing.includes(s)),
+            ];
+            const byCol = new Map<TaskStatus, WorkflowNode[]>();
+            columns.forEach((c) => byCol.set(c, []));
+            proj.nodes.forEach((n) => {
+              const list = byCol.get(n.data.status) ?? byCol.get('todo')!;
+              list.push(n);
+            });
+            const flat = columns.flatMap((c) => byCol.get(c) ?? []);
+
+            if (!selectedNodeId) {
+              nextNode = flat[0] ?? null;
+            } else if (direction === 'prev' || direction === 'next') {
+              const idx = flat.findIndex((n) => n.id === selectedNodeId);
+              const safeIdx = idx === -1 ? 0 : idx;
+              nextNode =
+                direction === 'next'
+                  ? flat[(safeIdx + 1) % flat.length]
+                  : flat[(safeIdx - 1 + flat.length) % flat.length];
+            } else {
+              const cur = proj.nodes.find((n) => n.id === selectedNodeId);
+              if (!cur) {
+                nextNode = flat[0] ?? null;
+              } else {
+                const colIdx = columns.indexOf(cur.data.status);
+                const colCards = byCol.get(cur.data.status) ?? [];
+                const rowIdx = Math.max(0, colCards.findIndex((n) => n.id === cur.id));
+                if (direction === 'up') {
+                  nextNode = colCards[Math.max(0, rowIdx - 1)] ?? cur;
+                } else if (direction === 'down') {
+                  nextNode = colCards[Math.min(colCards.length - 1, rowIdx + 1)] ?? cur;
+                } else {
+                  const step = direction === 'right' ? 1 : -1;
+                  for (let c = colIdx + step; c >= 0 && c < columns.length; c += step) {
+                    const targetCol = byCol.get(columns[c]) ?? [];
+                    if (targetCol.length > 0) {
+                      nextNode = targetCol[Math.min(rowIdx, targetCol.length - 1)];
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            const sorted = [...proj.nodes].sort(
+              (a, b) => a.position.x - b.position.x || a.position.y - b.position.y
+            );
+            if (!selectedNodeId) {
+              nextNode = sorted[0] ?? null;
+            } else if (direction === 'prev' || direction === 'next') {
+              const idx = sorted.findIndex((n) => n.id === selectedNodeId);
+              const safeIdx = idx === -1 ? 0 : idx;
+              nextNode =
+                direction === 'next'
+                  ? sorted[(safeIdx + 1) % sorted.length]
+                  : sorted[(safeIdx - 1 + sorted.length) % sorted.length];
+            } else {
+              const cur = proj.nodes.find((n) => n.id === selectedNodeId);
+              if (!cur) {
+                nextNode = sorted[0] ?? null;
+              } else {
+                const curCx = cur.position.x + getNodeWidth(cur) / 2;
+                const curCy = cur.position.y + getNodeHeight(cur) / 2;
+                let bestScore = Infinity;
+
+                for (const cand of proj.nodes) {
+                  if (cand.id === cur.id) continue;
+                  const candCx = cand.position.x + getNodeWidth(cand) / 2;
+                  const candCy = cand.position.y + getNodeHeight(cand) / 2;
+                  const dx = candCx - curCx;
+                  const dy = candCy - curCy;
+
+                  if (direction === 'left' && dx >= -12) continue;
+                  if (direction === 'right' && dx <= 12) continue;
+                  if (direction === 'up' && dy >= -12) continue;
+                  if (direction === 'down' && dy <= 12) continue;
+
+                  const score =
+                    direction === 'left' || direction === 'right'
+                      ? Math.abs(dx) + Math.abs(dy) * 2.2
+                      : Math.abs(dy) + Math.abs(dx) * 2.2;
+
+                  if (score < bestScore) {
+                    bestScore = score;
+                    nextNode = cand;
+                  }
+                }
+              }
+            }
+          }
+
+          if (!nextNode) return null;
+          get().setSelectedNodeId(nextNode.id);
+          get().requestPanToSelected();
+          return nextNode.id;
+        },
+
+        resolveNodeDragOverlaps: (movedIds) => {
+          const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
+          if (!preventOverlap || movedIds.length === 0) return 0;
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!proj) return 0;
+
+          const grid = snapToGrid ? 16 : undefined;
+          const { nodes, adjustedCount } = resolveMovedNodesOverlap(
+            proj.nodes,
+            new Set(movedIds),
+            24,
+            grid
+          );
+          if (adjustedCount === 0) return 0;
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes,
+          }));
+          return adjustedCount;
+        },
+
+        fixAllOverlaps: () => {
+          const { projects, activeProjectId, snapToGrid } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!proj || proj.nodes.length < 2) return 0;
+
+          const grid = snapToGrid ? 16 : undefined;
+          const { nodes, adjustedCount } = resolveAllOverlaps(proj.nodes, 24, grid);
+          if (adjustedCount === 0) return 0;
+
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes,
+          }));
+          return adjustedCount;
+        },
+
+        onNodesChange: (changes) => {
+          const removedIds = changes
+            .filter((c) => c.type === 'remove')
+            .map((c) => c.id);
+
+          if (removedIds.length > 0) {
+            lastTextEdit = null;
+            pushHistory();
+          }
+
+          const hasMeaningfulChange = changes.some(
+            (c) => c.type === 'remove' || (c.type === 'position' && !c.dragging)
+          );
+          const removedSet = new Set(removedIds);
+
+          updateActiveProject(
+            (proj) => ({
+              ...proj,
+              nodes: applyNodeChanges(changes, proj.nodes),
+              edges:
+                removedSet.size > 0
+                  ? proj.edges.filter(
+                      (e) => !removedSet.has(e.source) && !removedSet.has(e.target)
+                    )
+                  : proj.edges,
+            }),
+            { touchTimestamp: hasMeaningfulChange }
+          );
+
+          if (removedSet.size > 0) {
+            const { selectedNodeId, selectedEdgeId, activeProjectId, projects } = get();
+            const currentProj = projects.find((p) => p.id === activeProjectId);
+            const updates: Partial<WorkflowState> = {};
+            if (selectedNodeId && removedSet.has(selectedNodeId)) {
+              updates.selectedNodeId = null;
+            }
+            if (
+              selectedEdgeId &&
+              currentProj &&
+              !currentProj.edges.some((e) => e.id === selectedEdgeId)
+            ) {
+              updates.selectedEdgeId = null;
+            }
+            if (Object.keys(updates).length > 0) {
+              set(updates);
+            }
+          } else if (changes.some((c) => c.type === 'select')) {
+            const currentProj = get().projects.find((p) => p.id === get().activeProjectId);
+            const selectedNodes = currentProj?.nodes.filter((n) => n.selected) ?? [];
+            if (selectedNodes.length > 1) {
+              set({ selectedNodeId: null, selectedEdgeId: null });
+            } else if (selectedNodes.length === 1 && get().selectedNodeId !== selectedNodes[0].id) {
+              set({ selectedNodeId: selectedNodes[0].id, selectedEdgeId: null });
+            } else if (selectedNodes.length === 0 && get().selectedNodeId !== null) {
+              set({ selectedNodeId: null });
+            }
+          }
+        },
+
+        onEdgesChange: (changes) => {
+          const removedIds = changes
+            .filter((c) => c.type === 'remove')
+            .map((c) => c.id);
+
+          if (removedIds.length > 0) {
+            lastTextEdit = null;
+            pushHistory();
+          }
+
+          const removedSet = new Set(removedIds);
+
+          updateActiveProject(
+            (proj) => ({
+              ...proj,
+              edges: applyEdgeChanges(changes, proj.edges),
+            }),
+            { touchTimestamp: removedIds.length > 0 }
+          );
+
+          if (removedSet.size > 0) {
+            const { selectedEdgeId } = get();
+            if (selectedEdgeId && removedSet.has(selectedEdgeId)) {
+              set({ selectedEdgeId: null });
+            }
+          }
+        },
+
+        onConnect: (connection) => {
+          if (!connection.source || !connection.target) return;
+          if (connection.source === connection.target) {
+            get().addToast({ message: 'Cannot connect a card to itself.', type: 'info' });
+            return;
+          }
+
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return;
+
+          const duplicate = proj.edges.some(
+            (e) =>
+              e.source === connection.source &&
+              e.target === connection.target &&
+              (e.sourceHandle ?? null) === (connection.sourceHandle ?? null) &&
+              (e.targetHandle ?? null) === (connection.targetHandle ?? null)
+          );
+          if (duplicate) {
+            get().addToast({ message: 'This connection already exists.', type: 'info' });
+            return;
+          }
+
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((p) => ({
+            ...p,
+            edges: addEdge(
+              {
+                ...connection,
+                id: uid('edge'),
+                type: 'smoothstep',
+                animated: true,
+                markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 },
+                style: { strokeWidth: 2 },
+              },
+              p.edges
+            ),
+          }));
+        },
+
+        connectNodes: (sourceId, targetId, label) => {
+          if (!sourceId || !targetId || sourceId === targetId) return false;
+          const { projects, activeProjectId, layoutDirection } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!proj) return false;
+
+          const sourceExists = proj.nodes.some((n) => n.id === sourceId);
+          const targetExists = proj.nodes.some((n) => n.id === targetId);
+          if (!sourceExists || !targetExists) return false;
+
+          const sourceHandle = layoutDirection === 'LR' ? 'right' : 'bottom';
+          const targetHandle = layoutDirection === 'LR' ? 'left' : 'top';
+
+          const duplicate = proj.edges.some(
+            (e) =>
+              e.source === sourceId &&
+              e.target === targetId &&
+              (e.sourceHandle ?? sourceHandle) === sourceHandle &&
+              (e.targetHandle ?? targetHandle) === targetHandle
+          );
+          if (duplicate) {
+            get().addToast({ message: 'This connection already exists.', type: 'info' });
+            return false;
+          }
+
+          lastTextEdit = null;
+          pushHistory();
+
+          const newEdge: WorkflowEdge = {
+            id: uid('edge'),
+            source: sourceId,
+            target: targetId,
+            sourceHandle,
+            targetHandle,
+            ...(label?.trim() ? { label: label.trim() } : {}),
+            type: 'smoothstep',
+            animated: true,
+            markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 },
+            style: { strokeWidth: 2 },
+          };
+
+          updateActiveProject((p) => ({
+            ...p,
+            edges: [...p.edges, newEdge],
+          }));
+          return true;
+        },
+
+        addCard: (options) => {
+          lastTextEdit = null;
+          pushHistory();
+
+          const cardType: CardType = options?.cardType ?? 'task';
+          const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          const count = proj?.nodes.length ?? 0;
+          const newId = uid('node');
+
+          const rawPos = options?.position ?? {
+            x: 100 + (count % 4) * 320,
+            y: 100 + Math.floor(count / 4) * 240,
+          };
+
+          const safePos =
+            preventOverlap && proj
+              ? findNonOverlappingPosition(
+                  rawPos,
+                  264,
+                  144,
+                  proj.nodes,
+                  24,
+                  snapToGrid ? 16 : undefined
+                )
+              : rawPos;
+
+          const newNode: WorkflowNode = {
+            id: newId,
+            type: 'workflowCard',
+            selected: true,
+            position: safePos,
+            data: {
+              title: options?.title ?? DEFAULT_CARD_TITLES[cardType],
+              description: '',
+              cardType,
+              status: options?.status ?? 'todo',
+              priority: 'medium' as TaskPriority,
+              assignee: '',
+              dueDate: '',
+              color: options?.color ?? DEFAULT_CARD_COLORS[cardType],
+              tags: [],
+              subtasks: [],
+            },
+          };
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: [...p.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), newNode],
+            edges: p.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+          }));
+
+          set({ selectedNodeId: newId, selectedEdgeId: null });
+          return newId;
+        },
+
+        addConnectedCard: (sourceNodeId, cardType = 'task') => {
+          const { projects, activeProjectId, layoutDirection, preventOverlap, snapToGrid } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          const sourceNode = proj?.nodes.find((n) => n.id === sourceNodeId);
+          if (!proj || !sourceNode) {
+            return get().addCard({ cardType });
+          }
+
+          lastTextEdit = null;
+          pushHistory();
+
+          const candidate =
+            layoutDirection === 'LR'
+              ? { x: sourceNode.position.x + 350, y: sourceNode.position.y }
+              : { x: sourceNode.position.x, y: sourceNode.position.y + 260 };
+
+          const safePos = preventOverlap
+            ? findNonOverlappingPosition(
+                candidate,
+                264,
+                144,
+                proj.nodes,
+                24,
+                snapToGrid ? 16 : undefined
+              )
+            : candidate;
+
+          const newId = uid('node');
+          const newNode: WorkflowNode = {
+            id: newId,
+            type: 'workflowCard',
+            selected: true,
+            position: safePos,
+            data: {
+              title: DEFAULT_CARD_TITLES[cardType],
+              description: '',
+              cardType,
+              status: 'todo',
+              priority: 'medium',
+              assignee: '',
+              dueDate: '',
+              color: DEFAULT_CARD_COLORS[cardType],
+              tags: [],
+              subtasks: [],
+            },
+          };
+
+          const newEdge: WorkflowEdge = {
+            id: uid('edge'),
+            source: sourceNodeId,
+            target: newId,
+            sourceHandle: layoutDirection === 'LR' ? 'right' : 'bottom',
+            targetHandle: layoutDirection === 'LR' ? 'left' : 'top',
+            type: 'smoothstep',
+            animated: true,
+            markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 },
+            style: { strokeWidth: 2 },
+          };
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: [...p.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), newNode],
+            edges: [...p.edges.map((e) => (e.selected ? { ...e, selected: false } : e)), newEdge],
+          }));
+
+          set({ selectedNodeId: newId, selectedEdgeId: null });
+          return newId;
+        },
+
+        updateCardData: (nodeId, patch) => {
+          const { activeProjectId } = get();
+          const keys = Object.keys(patch);
+          const isSingleTextEdit =
+            keys.length === 1 &&
+            (keys[0] === 'title' || keys[0] === 'description' || keys[0] === 'assignee');
+
+          if (isSingleTextEdit) {
+            const now = Date.now();
+            const fieldKey = keys[0];
+            const isSameBurst =
+              lastTextEdit &&
+              lastTextEdit.projectId === activeProjectId &&
+              lastTextEdit.targetId === nodeId &&
+              lastTextEdit.fieldKey === fieldKey &&
+              now - lastTextEdit.timestamp < TEXT_COALESCE_MS;
+
+            if (!isSameBurst) {
+              pushHistory();
+            }
+            lastTextEdit = {
+              projectId: activeProjectId,
+              targetId: nodeId,
+              fieldKey,
+              timestamp: now,
+            };
+          } else {
+            lastTextEdit = null;
+            pushHistory();
+          }
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            nodes: proj.nodes.map((n) =>
+              n.id === nodeId ? { ...n, data: { ...n.data, ...patch } } : n
+            ),
+          }));
+        },
+
+        duplicateCard: (nodeId) => {
+          const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          const target = proj?.nodes.find((n) => n.id === nodeId);
+          if (!proj || !target) return null;
+
+          lastTextEdit = null;
+          pushHistory();
+
+          const rawPos = { x: target.position.x + 48, y: target.position.y + 48 };
+          const safePos = preventOverlap
+            ? findNonOverlappingPosition(
+                rawPos,
+                getNodeWidth(target),
+                getNodeHeight(target),
+                proj.nodes,
+                24,
+                snapToGrid ? 16 : undefined
+              )
+            : rawPos;
+
+          const newId = uid('node');
+          const clone: WorkflowNode = {
+            ...target,
+            id: newId,
+            selected: true,
+            position: safePos,
+            data: {
+              ...target.data,
+              title: `${target.data.title} (Copy)`,
+              tags: [...target.data.tags],
+              subtasks: target.data.subtasks.map((st) => ({ ...st, id: uid('sub') })),
+            },
+          };
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: [...p.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), clone],
+            edges: p.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+          }));
+          set({ selectedNodeId: newId, selectedEdgeId: null });
+          return newId;
+        },
+
+        cycleCardStatus: (nodeId) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          const target = proj?.nodes.find((n) => n.id === nodeId);
+          if (!target) return;
+          const order: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
+          const next = order[(order.indexOf(target.data.status) + 1) % order.length];
+          get().updateCardData(nodeId, { status: next });
+        },
+
+        copyCard: (nodeId) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          const target = proj?.nodes.find((n) => n.id === nodeId);
+          if (!target) return false;
+          set({
+            clipboardCard: {
+              ...target,
+              position: { ...target.position },
+              data: {
+                ...target.data,
+                tags: [...target.data.tags],
+                subtasks: target.data.subtasks.map((st) => ({ ...st })),
+              },
+            },
+          });
+          return true;
+        },
+
+        pasteCard: (position) => {
+          const { clipboardCard, projects, activeProjectId, preventOverlap, snapToGrid } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!clipboardCard || !proj) return null;
+
+          lastTextEdit = null;
+          pushHistory();
+
+          const rawPos = position ?? {
+            x: clipboardCard.position.x + 48,
+            y: clipboardCard.position.y + 48,
+          };
+          const safePos = preventOverlap
+            ? findNonOverlappingPosition(
+                rawPos,
+                getNodeWidth(clipboardCard),
+                getNodeHeight(clipboardCard),
+                proj.nodes,
+                24,
+                snapToGrid ? 16 : undefined
+              )
+            : rawPos;
+
+          const newId = uid('node');
+          const newNode: WorkflowNode = {
+            ...clipboardCard,
+            id: newId,
+            selected: true,
+            position: safePos,
+            data: {
+              ...clipboardCard.data,
+              title: `${clipboardCard.data.title} (Copy)`,
+              tags: [...clipboardCard.data.tags],
+              subtasks: clipboardCard.data.subtasks.map((st) => ({ ...st, id: uid('sub') })),
+            },
+          };
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: [...p.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), newNode],
+            edges: p.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+          }));
+          set({ selectedNodeId: newId, selectedEdgeId: null });
+          return newId;
+        },
+
+        selectAllNodes: () => {
+          updateActiveProject(
+            (proj) => ({
+              ...proj,
+              nodes: proj.nodes.map((n) => (n.selected ? n : { ...n, selected: true })),
+              edges: proj.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+            }),
+            { touchTimestamp: false }
+          );
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          set({
+            selectedNodeId: proj && proj.nodes.length === 1 ? proj.nodes[0].id : null,
+            selectedEdgeId: null,
+          });
+        },
+
+        alignSelectedNodes: (mode) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return;
+          const selected = proj.nodes.filter((n) => n.selected);
+          if (selected.length < 2) return;
+
+          lastTextEdit = null;
+          pushHistory();
+
+          const getW = (n: WorkflowNode) => n.measured?.width ?? 264;
+          const getH = (n: WorkflowNode) => n.measured?.height ?? 160;
+
+          let targetVal = 0;
+          if (mode === 'left') {
+            targetVal = Math.min(...selected.map((n) => n.position.x));
+          } else if (mode === 'top') {
+            targetVal = Math.min(...selected.map((n) => n.position.y));
+          } else if (mode === 'centerX') {
+            const centers = selected.map((n) => n.position.x + getW(n) / 2);
+            targetVal = centers.reduce((a, b) => a + b, 0) / centers.length;
+          } else {
+            const centers = selected.map((n) => n.position.y + getH(n) / 2);
+            targetVal = centers.reduce((a, b) => a + b, 0) / centers.length;
+          }
+
+          const selectedSet = new Set(selected.map((n) => n.id));
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: p.nodes.map((n) => {
+              if (!selectedSet.has(n.id)) return n;
+              if (mode === 'left') return { ...n, position: { ...n.position, x: Math.round(targetVal) } };
+              if (mode === 'top') return { ...n, position: { ...n.position, y: Math.round(targetVal) } };
+              if (mode === 'centerX') {
+                return { ...n, position: { ...n.position, x: Math.round(targetVal - getW(n) / 2) } };
+              }
+              return { ...n, position: { ...n.position, y: Math.round(targetVal - getH(n) / 2) } };
+            }),
+          }));
+        },
+
+        distributeSelectedNodes: (axis) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return;
+          const selected = proj.nodes.filter((n) => n.selected);
+          if (selected.length < 3) return;
+
+          lastTextEdit = null;
+          pushHistory();
+
+          const sorted = [...selected].sort((a, b) =>
+            axis === 'horizontal' ? a.position.x - b.position.x : a.position.y - b.position.y
+          );
+          const first = sorted[0].position[axis === 'horizontal' ? 'x' : 'y'];
+          const last = sorted[sorted.length - 1].position[axis === 'horizontal' ? 'x' : 'y'];
+          const step = (last - first) / (sorted.length - 1);
+
+          const posMap = new Map<string, number>();
+          sorted.forEach((n, idx) => posMap.set(n.id, Math.round(first + idx * step)));
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: p.nodes.map((n) => {
+              if (!posMap.has(n.id)) return n;
+              return {
+                ...n,
+                position:
+                  axis === 'horizontal'
+                    ? { ...n.position, x: posMap.get(n.id)! }
+                    : { ...n.position, y: posMap.get(n.id)! },
+              };
+            }),
+          }));
+        },
+
+        updateSelectedNodesStatus: (status) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return;
+          const selectedSet = new Set(proj.nodes.filter((n) => n.selected).map((n) => n.id));
+          if (selectedSet.size === 0) return;
+
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: p.nodes.map((n) =>
+              selectedSet.has(n.id) ? { ...n, data: { ...n.data, status } } : n
+            ),
+          }));
+        },
+
+        deleteSelectedNodes: () => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return;
+          const selectedSet = new Set(proj.nodes.filter((n) => n.selected).map((n) => n.id));
+          if (selectedSet.size === 0) return;
+
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: p.nodes.filter((n) => !selectedSet.has(n.id)),
+            edges: p.edges.filter(
+              (e) => !selectedSet.has(e.source) && !selectedSet.has(e.target)
+            ),
+          }));
+          set({ selectedNodeId: null, selectedEdgeId: null });
+        },
+
+        reorderBoardColumns: (fromStatus, toStatus) => {
+          if (fromStatus === toStatus) return;
+          const defaultOrder: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
+          updateActiveProject((proj) => {
+            const existing = proj.boardColumnOrder?.filter((s) => defaultOrder.includes(s)) ?? [];
+            const base = [
+              ...Array.from(new Set(existing)),
+              ...defaultOrder.filter((s) => !existing.includes(s)),
+            ];
+            const fromIdx = base.indexOf(fromStatus);
+            const toIdx = base.indexOf(toStatus);
+            if (fromIdx === -1 || toIdx === -1) return proj;
+            const nextOrder = [...base];
+            const [moved] = nextOrder.splice(fromIdx, 1);
+            nextOrder.splice(toIdx, 0, moved);
+            return { ...proj, boardColumnOrder: nextOrder };
+          });
+        },
+
+        moveBoardCard: (nodeId, targetStatus, targetIndex) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return;
+          const card = proj.nodes.find((n) => n.id === nodeId);
+          if (!card) return;
+
+          // Check whether anything actually changed before pushing history
+          const currentTargetCards = proj.nodes.filter((n) => n.data.status === targetStatus);
+          if (card.data.status === targetStatus) {
+            const currentIdx = currentTargetCards.findIndex((n) => n.id === nodeId);
+            const remainingLen = Math.max(0, currentTargetCards.length - 1);
+            const clamped = Math.max(0, Math.min(targetIndex, remainingLen));
+            if (currentIdx === clamped) return;
+          }
+
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((p) => {
+            const sourceCard = p.nodes.find((n) => n.id === nodeId);
+            if (!sourceCard) return p;
+
+            const updatedCard: WorkflowNode =
+              sourceCard.data.status === targetStatus
+                ? sourceCard
+                : { ...sourceCard, data: { ...sourceCard.data, status: targetStatus } };
+
+            const withoutCard = p.nodes.filter((n) => n.id !== nodeId);
+            const otherStatusNodes = withoutCard.filter((n) => n.data.status !== targetStatus);
+            const targetColNodes = withoutCard.filter((n) => n.data.status === targetStatus);
+            const clampedIndex = Math.max(0, Math.min(targetIndex, targetColNodes.length));
+            targetColNodes.splice(clampedIndex, 0, updatedCard);
+
+            return {
+              ...p,
+              nodes: [...otherStatusNodes, ...targetColNodes],
+            };
+          });
+        },
+
+        deleteCard: (nodeId) => {
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            nodes: proj.nodes.filter((n) => n.id !== nodeId),
+            edges: proj.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+          }));
+          if (get().selectedNodeId === nodeId) {
+            set({ selectedNodeId: null });
+          }
+        },
+
+        updateEdge: (edgeId, patch) => {
+          const { activeProjectId } = get();
+          const keys = Object.keys(patch);
+          const isLabelOnly = keys.length === 1 && keys[0] === 'label';
+
+          if (isLabelOnly) {
+            const now = Date.now();
+            const isSameBurst =
+              lastTextEdit &&
+              lastTextEdit.projectId === activeProjectId &&
+              lastTextEdit.targetId === edgeId &&
+              lastTextEdit.fieldKey === 'edge-label' &&
+              now - lastTextEdit.timestamp < TEXT_COALESCE_MS;
+
+            if (!isSameBurst) {
+              pushHistory();
+            }
+            lastTextEdit = {
+              projectId: activeProjectId,
+              targetId: edgeId,
+              fieldKey: 'edge-label',
+              timestamp: now,
+            };
+          } else {
+            lastTextEdit = null;
+            pushHistory();
+          }
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            edges: proj.edges.map((e) => {
+              if (e.id !== edgeId) return e;
+
+              const nextStyle: Record<string, unknown> = { ...(e.style ?? {}), strokeWidth: 2 };
+              if (patch.color !== undefined) {
+                if (patch.color) {
+                  nextStyle.stroke = patch.color;
+                } else {
+                  delete nextStyle.stroke;
+                }
+              }
+              if (patch.dashed !== undefined) {
+                if (patch.dashed) {
+                  nextStyle.strokeDasharray = '6 4';
+                } else {
+                  delete nextStyle.strokeDasharray;
+                }
+              }
+
+              const activeStroke =
+                typeof nextStyle.stroke === 'string' && nextStyle.stroke
+                  ? nextStyle.stroke
+                  : undefined;
+
+              return {
+                ...e,
+                ...(patch.label !== undefined ? { label: patch.label || undefined } : {}),
+                ...(patch.type !== undefined ? { type: patch.type } : {}),
+                ...(patch.animated !== undefined ? { animated: patch.animated } : {}),
+                style: nextStyle as WorkflowEdge['style'],
+                markerEnd: {
+                  type: MarkerType.ArrowClosed,
+                  width: 18,
+                  height: 18,
+                  ...(activeStroke ? { color: activeStroke } : {}),
+                },
+              };
+            }),
+          }));
+        },
+
+        reverseEdge: (edgeId) => {
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            edges: proj.edges.map((e) => {
+              if (e.id !== edgeId) return e;
+              return {
+                ...e,
+                source: e.target,
+                target: e.source,
+                sourceHandle: flipHandle(e.targetHandle),
+                targetHandle: flipHandle(e.sourceHandle),
+              };
+            }),
+          }));
+        },
+
+        deleteEdge: (edgeId) => {
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            edges: proj.edges.filter((e) => e.id !== edgeId),
+          }));
+          if (get().selectedEdgeId === edgeId) {
+            set({ selectedEdgeId: null });
+          }
+        },
+
+        autoLayout: (direction) => {
+          const dir = direction ?? get().layoutDirection;
+          lastTextEdit = null;
+          pushHistory();
+          set({ layoutDirection: dir });
+
+          updateActiveProject((proj) => {
+            const laidOut = computeAutoLayout(proj.nodes, proj.edges, dir);
+            return {
+              ...proj,
+              nodes: laidOut.nodes,
+              edges: laidOut.edges,
+            };
+          });
+        },
+
+        recordHistorySnapshot: (snapshot) => {
+          lastTextEdit = null;
+          pushHistory(snapshot);
+        },
+
+        undo: () => {
+          lastTextEdit = null;
+          const { activeProjectId, projects, history, selectedNodeId, selectedEdgeId } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          const entry = history[activeProjectId];
+          if (!proj || !entry || entry.past.length === 0) return false;
+
+          const prev = entry.past[entry.past.length - 1];
+          const nextPast = entry.past.slice(0, -1);
+          const currentSnap = cloneSnapshot(proj.nodes, proj.edges);
+          const nextFuture = [...entry.future, currentSnap].slice(-MAX_HISTORY);
+
+          const nextNodeSet = new Set(prev.nodes.map((n) => n.id));
+          const nextEdgeSet = new Set(prev.edges.map((e) => e.id));
+
+          set({
+            projects: projects.map((p) =>
+              p.id === activeProjectId
+                ? {
+                    ...p,
+                    nodes: prev.nodes,
+                    edges: prev.edges,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : p
+            ),
+            history: {
+              ...history,
+              [activeProjectId]: { past: nextPast, future: nextFuture },
+            },
+            selectedNodeId: selectedNodeId && nextNodeSet.has(selectedNodeId) ? selectedNodeId : null,
+            selectedEdgeId: selectedEdgeId && nextEdgeSet.has(selectedEdgeId) ? selectedEdgeId : null,
+          });
+          return true;
+        },
+
+        redo: () => {
+          lastTextEdit = null;
+          const { activeProjectId, projects, history, selectedNodeId, selectedEdgeId } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          const entry = history[activeProjectId];
+          if (!proj || !entry || entry.future.length === 0) return false;
+
+          const next = entry.future[entry.future.length - 1];
+          const nextFuture = entry.future.slice(0, -1);
+          const currentSnap = cloneSnapshot(proj.nodes, proj.edges);
+          const nextPast = [...entry.past, currentSnap].slice(-MAX_HISTORY);
+
+          const nextNodeSet = new Set(next.nodes.map((n) => n.id));
+          const nextEdgeSet = new Set(next.edges.map((e) => e.id));
+
+          set({
+            projects: projects.map((p) =>
+              p.id === activeProjectId
+                ? {
+                    ...p,
+                    nodes: next.nodes,
+                    edges: next.edges,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : p
+            ),
+            history: {
+              ...history,
+              [activeProjectId]: { past: nextPast, future: nextFuture },
+            },
+            selectedNodeId: selectedNodeId && nextNodeSet.has(selectedNodeId) ? selectedNodeId : null,
+            selectedEdgeId: selectedEdgeId && nextEdgeSet.has(selectedEdgeId) ? selectedEdgeId : null,
+          });
+          return true;
+        },
+
+        addSubtask: (nodeId, title) => {
+          const trimmed = title.trim();
+          if (!trimmed) return;
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            nodes: proj.nodes.map((n) =>
+              n.id === nodeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      subtasks: [
+                        ...n.data.subtasks,
+                        { id: uid('sub'), title: trimmed, done: false },
+                      ],
+                    },
+                  }
+                : n
+            ),
+          }));
+        },
+
+        toggleSubtask: (nodeId, subtaskId) => {
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            nodes: proj.nodes.map((n) =>
+              n.id === nodeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      subtasks: n.data.subtasks.map((s) =>
+                        s.id === subtaskId ? { ...s, done: !s.done } : s
+                      ),
+                    },
+                  }
+                : n
+            ),
+          }));
+        },
+
+        deleteSubtask: (nodeId, subtaskId) => {
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((proj) => ({
+            ...proj,
+            nodes: proj.nodes.map((n) =>
+              n.id === nodeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      subtasks: n.data.subtasks.filter((s) => s.id !== subtaskId),
+                    },
+                  }
+                : n
+            ),
+          }));
+        },
+
+        setViewMode: (mode) => set({ viewMode: mode }),
+        toggleDarkMode: () => set((s) => ({ darkMode: !s.darkMode })),
+        toggleSnapToGrid: () => set((s) => ({ snapToGrid: !s.snapToGrid })),
+        toggleShowMiniMap: () => set((s) => ({ showMiniMap: !s.showMiniMap })),
+        togglePreventOverlap: () => set((s) => ({ preventOverlap: !s.preventOverlap })),
+        toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+        setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
+        setInteractionMode: (mode) => set({ interactionMode: mode }),
+        setSearchQuery: (q) => set({ searchQuery: q }),
+        setStatusFilter: (status) => set({ statusFilter: status }),
+        setPriorityFilter: (priority) => set({ priorityFilter: priority }),
+        setCardTypeFilter: (cardType) => set({ cardTypeFilter: cardType }),
+        clearFilters: () =>
+          set({
+            searchQuery: '',
+            statusFilter: 'all',
+            priorityFilter: 'all',
+            cardTypeFilter: 'all',
+          }),
+
+        addToast: (toast) => {
+          const id = uid('toast');
+          set((state) => ({
+            toasts: [...state.toasts.slice(-2), { ...toast, id }],
+          }));
+          setTimeout(() => {
+            get().dismissToast(id);
+          }, 4000);
+        },
+
+        dismissToast: (id) => {
+          set((state) => ({
+            toasts: state.toasts.filter((t) => t.id !== id),
+          }));
+        },
+
+        exportProjectJson: () => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return null;
+          return JSON.stringify(proj, null, 2);
+        },
+
+        importProjectJson: (jsonText) => {
+          try {
+            const parsed = JSON.parse(jsonText) as unknown;
+            const res = normalizeImportedProject(parsed, get().activeWorkspaceId, uid);
+            if (!res.ok) {
+              return { ok: false, error: res.error };
+            }
+            set((state) => ({
+              projects: [...state.projects, res.project],
+              activeProjectId: res.project.id,
+              selectedNodeId: null,
+              selectedEdgeId: null,
+            }));
+            return { ok: true, projectName: res.project.name };
+          } catch {
+            return { ok: false, error: 'Could not parse JSON file.' };
+          }
+        },
+
+        resetDemoData: () => {
+          lastTextEdit = null;
+          set({
+            workspaces: INITIAL_WORKSPACES,
+            projects: INITIAL_PROJECTS,
+            activeWorkspaceId: INITIAL_WORKSPACES[0].id,
+            activeProjectId: INITIAL_PROJECTS[0].id,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            searchQuery: '',
+            statusFilter: 'all',
+            priorityFilter: 'all',
+            cardTypeFilter: 'all',
+            history: {},
+          });
+        },
+      };
+    },
+    {
+      name: 'flowgrid-workflow-storage-v1',
+      partialize: (state) => ({
+        workspaces: state.workspaces,
+        projects: state.projects,
+        activeWorkspaceId: state.activeWorkspaceId,
+        activeProjectId: state.activeProjectId,
+        darkMode: state.darkMode,
+        layoutDirection: state.layoutDirection,
+        snapToGrid: state.snapToGrid,
+        showMiniMap: state.showMiniMap,
+        preventOverlap: state.preventOverlap,
+        sidebarCollapsed: state.sidebarCollapsed,
+      }),
+      onRehydrateStorage: () => (state) => {
+        state?.sanitizeState();
+      },
+    }
+  )
+);

@@ -1,0 +1,272 @@
+import { MarkerType } from '@xyflow/react';
+import type {
+  CardType,
+  CardTypeFilter,
+  EdgeStyleType,
+  PriorityFilter,
+  Project,
+  Subtask,
+  TaskPriority,
+  TaskStatus,
+  WorkflowEdge,
+  WorkflowNode,
+} from '../types/workflow';
+
+const VALID_CARD_TYPES = new Set<CardType>(['task', 'milestone', 'decision', 'note']);
+const VALID_STATUSES = new Set<TaskStatus>(['todo', 'in_progress', 'review', 'done']);
+const VALID_PRIORITIES = new Set<TaskPriority>(['low', 'medium', 'high', 'urgent']);
+const VALID_EDGE_TYPES = new Set<EdgeStyleType>(['smoothstep', 'default', 'straight', 'step']);
+
+export function getInitials(name: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return '?';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return parts[0].slice(0, 2).toUpperCase();
+}
+
+export function isOverdue(dueDate: string, status: TaskStatus): boolean {
+  if (!dueDate || status === 'done') return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return false;
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return dueDate < `${yyyy}-${mm}-${dd}`;
+}
+
+export function matchesCardFilters(
+  node: WorkflowNode,
+  searchQuery: string,
+  statusFilter: TaskStatus | 'all',
+  priorityFilter: PriorityFilter,
+  cardTypeFilter: CardTypeFilter
+): boolean {
+  const { data } = node;
+  if (statusFilter !== 'all' && data.status !== statusFilter) return false;
+  if (priorityFilter !== 'all' && data.priority !== priorityFilter) return false;
+  if (cardTypeFilter !== 'all' && data.cardType !== cardTypeFilter) return false;
+
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return true;
+
+  return (
+    (data.title ?? '').toLowerCase().includes(q) ||
+    (data.description ?? '').toLowerCase().includes(q) ||
+    (data.assignee ?? '').toLowerCase().includes(q) ||
+    (data.tags ?? []).some((tag) => tag.toLowerCase().includes(q)) ||
+    (data.subtasks ?? []).some((st) => st.title.toLowerCase().includes(q))
+  );
+}
+
+function sanitizeColor(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value.trim())) {
+    return value.trim();
+  }
+  return fallback;
+}
+
+export function normalizeImportedProject(
+  parsed: unknown,
+  workspaceId: string,
+  uid: (prefix: string) => string
+): { ok: true; project: Project } | { ok: false; error: string } {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, error: 'Invalid project JSON: expected an object.' };
+  }
+
+  const raw = parsed as Record<string, unknown>;
+  if (typeof raw.name !== 'string' || !raw.name.trim()) {
+    return { ok: false, error: 'Invalid project JSON: missing project name.' };
+  }
+  if (!Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) {
+    return { ok: false, error: 'Invalid project JSON: nodes and edges must be arrays.' };
+  }
+
+  const idMap = new Map<string, string>();
+  const usedNodeIds = new Set<string>();
+  const sanitizedNodes: WorkflowNode[] = [];
+
+  raw.nodes.forEach((item, index) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return;
+    const rawNode = item as Record<string, unknown>;
+
+    const originalId =
+      typeof rawNode.id === 'string' && rawNode.id.trim() ? rawNode.id.trim() : uid('node');
+    let nextId = originalId;
+    if (usedNodeIds.has(nextId)) {
+      nextId = uid('node');
+    }
+    usedNodeIds.add(nextId);
+    if (!idMap.has(originalId)) {
+      idMap.set(originalId, nextId);
+    }
+
+    const rawPos =
+      typeof rawNode.position === 'object' && rawNode.position !== null
+        ? (rawNode.position as Record<string, unknown>)
+        : {};
+    const posX =
+      typeof rawPos.x === 'number' && Number.isFinite(rawPos.x)
+        ? rawPos.x
+        : 100 + (index % 4) * 320;
+    const posY =
+      typeof rawPos.y === 'number' && Number.isFinite(rawPos.y)
+        ? rawPos.y
+        : 100 + Math.floor(index / 4) * 240;
+
+    const rawData =
+      typeof rawNode.data === 'object' && rawNode.data !== null
+        ? (rawNode.data as Record<string, unknown>)
+        : {};
+
+    const cardType: CardType = VALID_CARD_TYPES.has(rawData.cardType as CardType)
+      ? (rawData.cardType as CardType)
+      : 'task';
+    const status: TaskStatus = VALID_STATUSES.has(rawData.status as TaskStatus)
+      ? (rawData.status as TaskStatus)
+      : 'todo';
+    const priority: TaskPriority = VALID_PRIORITIES.has(rawData.priority as TaskPriority)
+      ? (rawData.priority as TaskPriority)
+      : 'medium';
+
+    const tags = Array.isArray(rawData.tags)
+      ? Array.from(
+          new Set(
+            rawData.tags
+              .filter((t): t is string => typeof t === 'string')
+              .map((t) => t.trim())
+              .filter(Boolean)
+          )
+        )
+      : [];
+
+    const subtasks: Subtask[] = Array.isArray(rawData.subtasks)
+      ? rawData.subtasks
+          .filter(
+            (st): st is Record<string, unknown> =>
+              typeof st === 'object' && st !== null && !Array.isArray(st)
+          )
+          .map((st) => ({
+            id: typeof st.id === 'string' && st.id.trim() ? st.id.trim() : uid('sub'),
+            title: typeof st.title === 'string' && st.title.trim() ? st.title.trim() : 'Subtask',
+            done: Boolean(st.done),
+          }))
+      : [];
+
+    sanitizedNodes.push({
+      id: nextId,
+      type: 'workflowCard',
+      position: { x: posX, y: posY },
+      selected: false,
+      data: {
+        title:
+          typeof rawData.title === 'string' && rawData.title.trim()
+            ? rawData.title.trim()
+            : 'Imported Card',
+        description: typeof rawData.description === 'string' ? rawData.description : '',
+        cardType,
+        status,
+        priority,
+        assignee: typeof rawData.assignee === 'string' ? rawData.assignee : '',
+        dueDate:
+          typeof rawData.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawData.dueDate)
+            ? rawData.dueDate
+            : '',
+        color: sanitizeColor(rawData.color, '#6366f1'),
+        tags,
+        subtasks,
+      },
+    });
+  });
+
+  const usedEdgeIds = new Set<string>();
+  const sanitizedEdges: WorkflowEdge[] = [];
+
+  raw.edges.forEach((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return;
+    const rawEdge = item as Record<string, unknown>;
+    if (typeof rawEdge.source !== 'string' || typeof rawEdge.target !== 'string') return;
+
+    const source = idMap.get(rawEdge.source.trim()) ?? rawEdge.source.trim();
+    const target = idMap.get(rawEdge.target.trim()) ?? rawEdge.target.trim();
+    if (!usedNodeIds.has(source) || !usedNodeIds.has(target) || source === target) return;
+
+    let edgeId =
+      typeof rawEdge.id === 'string' && rawEdge.id.trim() ? rawEdge.id.trim() : uid('edge');
+    if (usedEdgeIds.has(edgeId)) {
+      edgeId = uid('edge');
+    }
+    usedEdgeIds.add(edgeId);
+
+    const edgeType: EdgeStyleType = VALID_EDGE_TYPES.has(rawEdge.type as EdgeStyleType)
+      ? (rawEdge.type as EdgeStyleType)
+      : 'smoothstep';
+
+    const rawStyle =
+      typeof rawEdge.style === 'object' && rawEdge.style !== null && !Array.isArray(rawEdge.style)
+        ? (rawEdge.style as Record<string, unknown>)
+        : {};
+    const stroke =
+      typeof rawStyle.stroke === 'string' && rawStyle.stroke.trim()
+        ? rawStyle.stroke.trim()
+        : undefined;
+    const strokeDasharray =
+      typeof rawStyle.strokeDasharray === 'string' && rawStyle.strokeDasharray.trim()
+        ? rawStyle.strokeDasharray.trim()
+        : undefined;
+    const strokeWidth =
+      typeof rawStyle.strokeWidth === 'number' && Number.isFinite(rawStyle.strokeWidth)
+        ? rawStyle.strokeWidth
+        : 2;
+
+    sanitizedEdges.push({
+      id: edgeId,
+      source,
+      target,
+      sourceHandle: typeof rawEdge.sourceHandle === 'string' ? rawEdge.sourceHandle : undefined,
+      targetHandle: typeof rawEdge.targetHandle === 'string' ? rawEdge.targetHandle : undefined,
+      label: typeof rawEdge.label === 'string' ? rawEdge.label : undefined,
+      type: edgeType,
+      animated: typeof rawEdge.animated === 'boolean' ? rawEdge.animated : true,
+      selected: false,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 18,
+        height: 18,
+        ...(stroke ? { color: stroke } : {}),
+      },
+      style: {
+        strokeWidth,
+        ...(stroke ? { stroke } : {}),
+        ...(strokeDasharray ? { strokeDasharray } : {}),
+      },
+    });
+  });
+
+  const defaultOrder: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
+  const rawOrder = Array.isArray(raw.boardColumnOrder)
+    ? raw.boardColumnOrder.filter((s): s is TaskStatus => VALID_STATUSES.has(s as TaskStatus))
+    : [];
+  const uniqueOrder = Array.from(new Set(rawOrder));
+  const boardColumnOrder = [
+    ...uniqueOrder,
+    ...defaultOrder.filter((s) => !uniqueOrder.includes(s)),
+  ];
+
+  const project: Project = {
+    id: uid('proj'),
+    workspaceId,
+    name: `${raw.name.trim()} (Imported)`,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    color: sanitizeColor(raw.color, '#6366f1'),
+    updatedAt: new Date().toISOString(),
+    boardColumnOrder,
+    nodes: sanitizedNodes,
+    edges: sanitizedEdges,
+  };
+
+  return { ok: true, project };
+}
