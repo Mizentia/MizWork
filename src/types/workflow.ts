@@ -58,6 +58,12 @@ export interface Workspace {
 
 export type ViewMode = 'diagram' | 'board';
 
+export interface CanvasViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 export interface ProjectHistorySnapshot {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];

@@ -1,5 +1,6 @@
-import type { WorkflowNode } from '../types/workflow';
+import type { WorkflowEdge, WorkflowNode } from '../types/workflow';
 import { estimateCardHeight } from './autoLayout';
+import { normalizeHandleSide } from './projectValidation';
 
 export const DEFAULT_CARD_WIDTH = 264;
 export const CARD_GAP = 24;
@@ -10,6 +11,13 @@ export interface CardBox {
   y: number;
   w: number;
   h: number;
+}
+
+export interface NodeMovementBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
 }
 
 export function getNodeWidth(node: WorkflowNode): number {
@@ -80,29 +88,193 @@ function snapDown(value: number, grid?: number): number {
   return Math.floor(value / grid) * grid;
 }
 
+function resolveAxisBounds(
+  minPeers: { end: number; center: number }[],
+  maxPeers: { start: number; center: number }[],
+  nodeSize: number,
+  gap: number
+): { min: number; max: number } {
+  const hasMin = minPeers.length > 0;
+  const hasMax = maxPeers.length > 0;
+  if (!hasMin && !hasMax) {
+    return { min: -Infinity, max: Infinity };
+  }
+
+  const minRaw = hasMin ? Math.max(...minPeers.map((p) => p.end)) : -Infinity;
+  const maxRaw = hasMax ? Math.min(...maxPeers.map((p) => p.start - nodeSize)) : Infinity;
+
+  if (hasMin && !hasMax) {
+    return { min: minRaw + gap, max: Infinity };
+  }
+  if (!hasMin && hasMax) {
+    return { min: -Infinity, max: maxRaw - gap };
+  }
+
+  if (minRaw + gap <= maxRaw - gap) {
+    return { min: minRaw + gap, max: maxRaw - gap };
+  }
+  if (minRaw <= maxRaw) {
+    const equalMargin = Math.floor((maxRaw - minRaw) / 2);
+    return { min: minRaw + equalMargin, max: maxRaw - equalMargin };
+  }
+
+  const minCenter = Math.max(...minPeers.map((p) => p.center));
+  const maxCenter = Math.min(...maxPeers.map((p) => p.center));
+  if (minCenter <= maxCenter) {
+    const minByCenter = Math.round(minCenter - nodeSize / 2);
+    const maxByCenter = Math.round(maxCenter - nodeSize / 2);
+    return {
+      min: Math.min(minByCenter, maxByCenter),
+      max: Math.max(minByCenter, maxByCenter),
+    };
+  }
+
+  return { min: -Infinity, max: Infinity };
+}
+
+function clampAxisCoord(value: number, min: number, max: number, snapGrid?: number): number {
+  let clamped = value;
+  if (Number.isFinite(min) && clamped < min) clamped = min;
+  if (Number.isFinite(max) && clamped > max) clamped = max;
+
+  if (snapGrid && snapGrid > 0 && clamped !== value) {
+    const nearest = Math.round(clamped / snapGrid) * snapGrid;
+    if ((!Number.isFinite(min) || nearest >= min) && (!Number.isFinite(max) || nearest <= max)) {
+      return nearest;
+    }
+    const up = Math.ceil(clamped / snapGrid) * snapGrid;
+    if ((!Number.isFinite(min) || up >= min) && (!Number.isFinite(max) || up <= max)) {
+      return up;
+    }
+    const down = Math.floor(clamped / snapGrid) * snapGrid;
+    if ((!Number.isFinite(min) || down >= min) && (!Number.isFinite(max) || down <= max)) {
+      return down;
+    }
+  }
+
+  return Math.round(clamped);
+}
+
+/**
+ * Computes axis bounds for a node based on its connected neighbors' handle sides
+ * so middle nodes stay strictly between connected outer nodes.
+ */
+export function computeNodeMovementBounds(
+  node: WorkflowNode,
+  allNodes: WorkflowNode[],
+  edges: WorkflowEdge[],
+  ignoreNodeIds?: Set<string>,
+  gap: number = CARD_GAP
+): NodeMovementBounds {
+  const nodeMap = new Map<string, WorkflowNode>();
+  allNodes.forEach((n) => nodeMap.set(n.id, n));
+
+  const w = getNodeWidth(node);
+  const h = getNodeHeight(node);
+
+  const leftPeers: { end: number; center: number }[] = [];
+  const rightPeers: { start: number; center: number }[] = [];
+  const topPeers: { end: number; center: number }[] = [];
+  const bottomPeers: { start: number; center: number }[] = [];
+
+  for (const edge of edges) {
+    if (edge.source === edge.target) continue;
+
+    let peerId: string | null = null;
+    let mySide: 'left' | 'right' | 'top' | 'bottom' | null = null;
+
+    if (edge.source === node.id) {
+      peerId = edge.target;
+      mySide = normalizeHandleSide(edge.sourceHandle, 'right');
+    } else if (edge.target === node.id) {
+      peerId = edge.source;
+      mySide = normalizeHandleSide(edge.targetHandle, 'left');
+    }
+
+    if (!peerId || !mySide || ignoreNodeIds?.has(peerId)) continue;
+    const peerNode = nodeMap.get(peerId);
+    if (!peerNode) continue;
+
+    const peerBox = getNodeBox(peerNode);
+    if (mySide === 'left') {
+      leftPeers.push({ end: peerBox.x + peerBox.w, center: peerBox.x + peerBox.w / 2 });
+    } else if (mySide === 'right') {
+      rightPeers.push({ start: peerBox.x, center: peerBox.x + peerBox.w / 2 });
+    } else if (mySide === 'top') {
+      topPeers.push({ end: peerBox.y + peerBox.h, center: peerBox.y + peerBox.h / 2 });
+    } else if (mySide === 'bottom') {
+      bottomPeers.push({ start: peerBox.y, center: peerBox.y + peerBox.h / 2 });
+    }
+  }
+
+  const xBounds = resolveAxisBounds(leftPeers, rightPeers, w, gap);
+  const yBounds = resolveAxisBounds(topPeers, bottomPeers, h, gap);
+
+  return {
+    minX: xBounds.min,
+    maxX: xBounds.max,
+    minY: yBounds.min,
+    maxY: yBounds.max,
+  };
+}
+
+export function isPositionInsideBounds(
+  pos: { x: number; y: number },
+  bounds?: NodeMovementBounds
+): boolean {
+  if (!bounds) return true;
+  if (Number.isFinite(bounds.minX) && pos.x < bounds.minX - 0.5) return false;
+  if (Number.isFinite(bounds.maxX) && pos.x > bounds.maxX + 0.5) return false;
+  if (Number.isFinite(bounds.minY) && pos.y < bounds.minY - 0.5) return false;
+  if (Number.isFinite(bounds.maxY) && pos.y > bounds.maxY + 0.5) return false;
+  return true;
+}
+
+export function clampPositionToBounds(
+  pos: { x: number; y: number },
+  bounds: NodeMovementBounds,
+  snapGrid?: number
+): { position: { x: number; y: number }; clamped: boolean } {
+  const nextX = clampAxisCoord(pos.x, bounds.minX, bounds.maxX, snapGrid);
+  const nextY = clampAxisCoord(pos.y, bounds.minY, bounds.maxY, snapGrid);
+  const clamped = Math.abs(nextX - pos.x) > 0.5 || Math.abs(nextY - pos.y) > 0.5;
+  return {
+    position: clamped ? { x: nextX, y: nextY } : pos,
+    clamped,
+  };
+}
+
 export function findNonOverlappingPosition(
   desiredPos: { x: number; y: number },
   width: number,
   height: number,
   obstacles: WorkflowNode[],
   gap: number = CARD_GAP,
-  snapGrid?: number
+  snapGrid?: number,
+  bounds?: NodeMovementBounds
 ): { x: number; y: number } {
+  const clampedRaw = bounds
+    ? clampPositionToBounds(desiredPos, bounds, snapGrid).position
+    : desiredPos;
   const desired = {
-    x: snapNearest(desiredPos.x, snapGrid),
-    y: snapNearest(desiredPos.y, snapGrid),
+    x: snapNearest(clampedRaw.x, snapGrid),
+    y: snapNearest(clampedRaw.y, snapGrid),
   };
+  const boundedDesired = bounds
+    ? clampPositionToBounds(desired, bounds, snapGrid).position
+    : desired;
 
-  if (obstacles.length === 0) return desired;
+  if (obstacles.length === 0) return boundedDesired;
 
   const obstacleBoxes = obstacles.map((n) => getNodeBox(n));
 
   const isFree = (pos: { x: number; y: number }): boolean => {
+    if (!isPositionInsideBounds(pos, bounds)) return false;
     const candidateBox: CardBox = { id: '__candidate__', x: pos.x, y: pos.y, w: width, h: height };
     return obstacleBoxes.every((obs) => !boxesOverlap(candidateBox, obs, gap));
   };
 
-  if (isFree(desired)) return desired;
+  if (isFree(boundedDesired)) return boundedDesired;
 
   const candidates: { x: number; y: number }[] = [];
 
@@ -114,10 +286,10 @@ export function findNonOverlappingPosition(
     const aboveY = snapDown(obs.y - height - gap, snapGrid);
 
     candidates.push(
-      { x: rightX, y: desired.y },
-      { x: leftX, y: desired.y },
-      { x: desired.x, y: belowY },
-      { x: desired.x, y: aboveY },
+      { x: rightX, y: boundedDesired.y },
+      { x: leftX, y: boundedDesired.y },
+      { x: boundedDesired.x, y: belowY },
+      { x: boundedDesired.x, y: aboveY },
       { x: rightX, y: snapNearest(obs.y, snapGrid) },
       { x: leftX, y: snapNearest(obs.y, snapGrid) },
       { x: snapNearest(obs.x, snapGrid), y: belowY },
@@ -136,23 +308,27 @@ export function findNonOverlappingPosition(
     const angles = 16;
     for (let a = 0; a < angles; a += 1) {
       const theta = (a / angles) * Math.PI * 2;
-      candidates.push({
-        x: snapNearest(desiredPos.x + Math.cos(theta) * radius, snapGrid),
-        y: snapNearest(desiredPos.y + Math.sin(theta) * radius, snapGrid),
-      });
+      const rawPt = {
+        x: snapNearest(boundedDesired.x + Math.cos(theta) * radius, snapGrid),
+        y: snapNearest(boundedDesired.y + Math.sin(theta) * radius, snapGrid),
+      };
+      candidates.push(
+        bounds ? clampPositionToBounds(rawPt, bounds, snapGrid).position : rawPt
+      );
     }
   }
 
   const valid = candidates.filter(isFree);
   if (valid.length === 0) {
-    // Ultimate fallback below the lowest obstacle
+    // Ultimate fallback below the lowest obstacle, still respecting bounds
     const maxBottom = Math.max(...obstacleBoxes.map((b) => b.y + b.h));
-    return { x: desired.x, y: snapUp(maxBottom + gap, snapGrid) };
+    const fallback = { x: boundedDesired.x, y: snapUp(maxBottom + gap, snapGrid) };
+    return bounds ? clampPositionToBounds(fallback, bounds, snapGrid).position : fallback;
   }
 
   valid.sort((a, b) => {
-    const da = (a.x - desiredPos.x) ** 2 + (a.y - desiredPos.y) ** 2;
-    const db = (b.x - desiredPos.x) ** 2 + (b.y - desiredPos.y) ** 2;
+    const da = (a.x - boundedDesired.x) ** 2 + (a.y - boundedDesired.y) ** 2;
+    const db = (b.x - boundedDesired.x) ** 2 + (b.y - boundedDesired.y) ** 2;
     return da - db;
   });
 
@@ -163,7 +339,8 @@ export function resolveMovedNodesOverlap(
   nodes: WorkflowNode[],
   movedIds: Set<string>,
   gap: number = CARD_GAP,
-  snapGrid?: number
+  snapGrid?: number,
+  edges?: WorkflowEdge[]
 ): { nodes: WorkflowNode[]; adjustedCount: number } {
   if (movedIds.size === 0 || nodes.length < 2) {
     return { nodes, adjustedCount: 0 };
@@ -175,13 +352,20 @@ export function resolveMovedNodesOverlap(
   const resolvedMap = new Map<string, WorkflowNode>();
   let adjustedCount = 0;
 
-  for (const node of moved) {
+  for (let idx = 0; idx < moved.length; idx += 1) {
+    const node = moved[idx];
+    const remainingMoved = new Set(moved.slice(idx + 1).map((m) => m.id));
+    const bounds = edges
+      ? computeNodeMovementBounds(node, placed, edges, remainingMoved, gap)
+      : undefined;
+
     const w = getNodeWidth(node);
     const h = getNodeHeight(node);
     const currentBox = getNodeBox(node);
     const hasCollision = placed.some((obs) => boxesOverlap(currentBox, getNodeBox(obs), gap));
+    const outOfBounds = bounds ? !isPositionInsideBounds(node.position, bounds) : false;
 
-    if (!hasCollision) {
+    if (!hasCollision && !outOfBounds) {
       placed.push(node);
       resolvedMap.set(node.id, node);
     } else {
@@ -191,7 +375,8 @@ export function resolveMovedNodesOverlap(
         h,
         placed,
         gap,
-        snapGrid
+        snapGrid,
+        bounds
       );
       const nextNode = { ...node, position: safePos };
       placed.push(nextNode);

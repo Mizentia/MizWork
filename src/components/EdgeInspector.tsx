@@ -146,6 +146,9 @@ export function EdgeInspector() {
                 {targetNode?.data.title ?? 'Target Card'}
               </button>
             </div>
+            <p className="mt-2 text-[11px] text-slate-400 dark:text-slate-500">
+              Drag either line endpoint on the canvas to reconnect to another card or handle.
+            </p>
           </div>
 
           {/* Label */}

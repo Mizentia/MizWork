@@ -90,6 +90,10 @@ export function BoardView() {
   const requestTitleFocus = useWorkflowStore((s) => s.requestTitleFocus);
   const reorderBoardColumns = useWorkflowStore((s) => s.reorderBoardColumns);
   const moveBoardCard = useWorkflowStore((s) => s.moveBoardCard);
+  const setBoardScrollLeft = useWorkflowStore((s) => s.setBoardScrollLeft);
+
+  const scrollSaveTimerRef = useRef<number | null>(null);
+  const pendingScrollRef = useRef<{ projectId: string; scrollLeft: number } | null>(null);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
@@ -109,6 +113,60 @@ export function BoardView() {
     () => projects.find((p) => p.id === activeProjectId),
     [projects, activeProjectId]
   );
+
+  const flushScroll = useCallback(() => {
+    if (scrollSaveTimerRef.current !== null) {
+      window.clearTimeout(scrollSaveTimerRef.current);
+      scrollSaveTimerRef.current = null;
+    }
+    const pending = pendingScrollRef.current;
+    if (pending) {
+      pendingScrollRef.current = null;
+      useWorkflowStore.getState().setBoardScrollLeft(pending.projectId, pending.scrollLeft);
+    }
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('beforeunload', flushScroll);
+    window.addEventListener('pagehide', flushScroll);
+    return () => {
+      flushScroll();
+      window.removeEventListener('beforeunload', flushScroll);
+      window.removeEventListener('pagehide', flushScroll);
+    };
+  }, [flushScroll]);
+
+  useEffect(() => {
+    const el = boardScrollRef.current;
+    if (!el || !activeProjectId) return;
+    flushScroll();
+    const saved = useWorkflowStore.getState().boardScrollLeftByProject[activeProjectId] ?? 0;
+    const raf = requestAnimationFrame(() => {
+      el.scrollLeft = saved;
+    });
+    return () => {
+      flushScroll();
+      cancelAnimationFrame(raf);
+    };
+  }, [activeProjectId, flushScroll]);
+
+  const handleBoardScroll = useCallback(() => {
+    const el = boardScrollRef.current;
+    if (!el || !activeProjectId) return;
+    const projId = activeProjectId;
+    pendingScrollRef.current = { projectId: projId, scrollLeft: el.scrollLeft };
+    if (scrollSaveTimerRef.current !== null) {
+      window.clearTimeout(scrollSaveTimerRef.current);
+    }
+    scrollSaveTimerRef.current = window.setTimeout(() => {
+      scrollSaveTimerRef.current = null;
+      const pending = pendingScrollRef.current;
+      if (pending && pending.projectId === projId) {
+        pendingScrollRef.current = null;
+        setBoardScrollLeft(pending.projectId, pending.scrollLeft);
+      }
+    }, 80);
+  }, [activeProjectId, setBoardScrollLeft]);
 
   const orderedColumns = useMemo(() => {
     const saved = activeProject?.boardColumnOrder ?? [];
@@ -599,6 +657,7 @@ export function BoardView() {
 
       <div
         ref={boardScrollRef}
+        onScroll={handleBoardScroll}
         onPointerDown={handleBoardPanPointerDown}
         onWheel={handleBoardWheel}
         className={`flex flex-1 overflow-x-auto touch-pan-x p-3 sm:p-6 ${

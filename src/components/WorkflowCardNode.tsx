@@ -77,10 +77,10 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
         style={{ backgroundColor: data.color || '#6366f1' }}
       />
 
-      {/* Handles on all 4 sides for flexible diagramming */}
-      <Handle type="target" position={Position.Left} id="left" />
+      {/* Handles on all 4 sides — all type="source" for React Flow ConnectionMode.Loose */}
+      <Handle type="source" position={Position.Left} id="left" />
       <Handle type="source" position={Position.Right} id="right" />
-      <Handle type="target" position={Position.Top} id="top" />
+      <Handle type="source" position={Position.Top} id="top" />
       <Handle type="source" position={Position.Bottom} id="bottom" />
 
       {/* 1-Click Quick-Add Connected Step */}

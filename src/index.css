@@ -45,7 +45,7 @@
 .react-flow__handle::after {
   content: '';
   position: absolute;
-  inset: -10px;
+  inset: -3px;
   border-radius: 9999px;
 }
 
@@ -55,6 +55,26 @@
 
 .react-flow__handle:hover {
   transform: scale(1.35);
+  background: #4f46e5 !important;
+}
+
+/* Highlight only the matching opposite handle while dragging a new or reconnected edge */
+[data-expected-handle]:not([data-expected-handle=""]) .react-flow__handle {
+  opacity: 0.35;
+}
+
+[data-expected-handle="top"] .react-flow__handle[data-handleid="top"],
+[data-expected-handle="bottom"] .react-flow__handle[data-handleid="bottom"],
+[data-expected-handle="left"] .react-flow__handle[data-handleid="left"],
+[data-expected-handle="right"] .react-flow__handle[data-handleid="right"] {
+  opacity: 1;
+  background: #10b981 !important;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.28);
+  transform: scale(1.35);
+}
+
+.react-flow__handle.connectingfrom {
+  opacity: 1 !important;
   background: #4f46e5 !important;
 }
 
@@ -109,6 +129,48 @@
 .react-flow__edge.selected .react-flow__edge-path {
   stroke: var(--xy-edge-stroke-selected) !important;
   stroke-width: 3 !important;
+}
+
+.react-flow__edgeupdater {
+  cursor: grab !important;
+}
+
+.react-flow__edgeupdater:active {
+  cursor: grabbing !important;
+}
+
+.react-flow__edge.updating .react-flow__edge-path {
+  stroke: var(--xy-edge-stroke-selected) !important;
+  stroke-width: 3 !important;
+}
+
+.flowgrid-edge-endpoint {
+  fill: #ffffff;
+  stroke: #4f46e5;
+  stroke-width: 2;
+  opacity: 0;
+  transition: opacity 0.15s ease, fill 0.15s ease, stroke 0.15s ease;
+}
+
+.dark .flowgrid-edge-endpoint {
+  fill: #0f172a;
+  stroke: #818cf8;
+}
+
+.react-flow__edge:hover .flowgrid-edge-endpoint:not(.flowgrid-edge-endpoint--trimmed),
+.react-flow__edge.selected .flowgrid-edge-endpoint,
+.react-flow__edge.updating .flowgrid-edge-endpoint {
+  opacity: 1;
+}
+
+.react-flow__edge.updating .flowgrid-edge-endpoint {
+  fill: #4f46e5;
+  stroke: #ffffff;
+}
+
+.dark .react-flow__edge.updating .flowgrid-edge-endpoint {
+  fill: #818cf8;
+  stroke: #0f172a;
 }
 
 .react-flow__edge-textbg {

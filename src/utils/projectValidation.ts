@@ -17,6 +17,54 @@ const VALID_STATUSES = new Set<TaskStatus>(['todo', 'in_progress', 'review', 'do
 const VALID_PRIORITIES = new Set<TaskPriority>(['low', 'medium', 'high', 'urgent']);
 const VALID_EDGE_TYPES = new Set<EdgeStyleType>(['smoothstep', 'default', 'straight', 'step']);
 
+export type HandleSide = 'left' | 'right' | 'top' | 'bottom';
+
+const OPPOSITE_HANDLE_MAP: Record<HandleSide, HandleSide> = {
+  bottom: 'top',
+  top: 'bottom',
+  left: 'right',
+  right: 'left',
+};
+
+export function normalizeHandleSide(
+  handleId?: string | null,
+  fallback: HandleSide = 'right'
+): HandleSide {
+  if (
+    handleId === 'left' ||
+    handleId === 'right' ||
+    handleId === 'top' ||
+    handleId === 'bottom'
+  ) {
+    return handleId;
+  }
+  return fallback;
+}
+
+export function getOppositeHandle(handleId?: string | null): HandleSide | null {
+  if (
+    handleId === 'left' ||
+    handleId === 'right' ||
+    handleId === 'top' ||
+    handleId === 'bottom'
+  ) {
+    return OPPOSITE_HANDLE_MAP[handleId];
+  }
+  return null;
+}
+
+export function isValidDirectionalConnection(
+  source?: string | null,
+  target?: string | null,
+  sourceHandle?: string | null,
+  targetHandle?: string | null
+): boolean {
+  if (!source || !target || source === target) return false;
+  const srcSide = normalizeHandleSide(sourceHandle, 'right');
+  const tgtSide = normalizeHandleSide(targetHandle, 'left');
+  return getOppositeHandle(srcSide) === tgtSide;
+}
+
 export function getInitials(name: string): string {
   const cleaned = name.trim();
   if (!cleaned) return '?';

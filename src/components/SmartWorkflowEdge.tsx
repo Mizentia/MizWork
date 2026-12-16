@@ -2,6 +2,7 @@ import { createContext, memo, useContext } from 'react';
 import {
   BaseEdge,
   EdgeLabelRenderer,
+  Position,
   getSmoothStepPath,
   type EdgeProps,
 } from '@xyflow/react';
@@ -11,7 +12,22 @@ import {
   type RoutedEdgeResult,
 } from '../utils/smartEdgeRouter';
 
+export const EDGE_RECONNECT_RADIUS = 12;
+
 export const SmartEdgeRoutesContext = createContext<Map<string, RoutedEdgeResult>>(new Map());
+
+function shiftAnchor(
+  x: number,
+  y: number,
+  position: Position,
+  offset: number
+): { x: number; y: number } {
+  if (position === Position.Left) return { x: x - offset, y };
+  if (position === Position.Right) return { x: x + offset, y };
+  if (position === Position.Top) return { x, y: y - offset };
+  if (position === Position.Bottom) return { x, y: y + offset };
+  return { x, y };
+}
 
 function SmartWorkflowEdgeComponent({
   id,
@@ -80,6 +96,11 @@ function SmartWorkflowEdgeComponent({
     });
   }
 
+  const srcKnob = shiftAnchor(sourceX, sourceY, sourcePosition, EDGE_RECONNECT_RADIUS);
+  const tgtKnob = shiftAnchor(targetX, targetY, targetPosition, EDGE_RECONNECT_RADIUS);
+  const isStartTrimmed = Boolean(route?.trimmedAtStart && !selected);
+  const isEndTrimmed = Boolean(route?.trimmedAtEnd && !selected);
+
   return (
     <>
       {edgePath && (
@@ -91,6 +112,20 @@ function SmartWorkflowEdgeComponent({
           interactionWidth={24}
         />
       )}
+      <circle
+        cx={srcKnob.x}
+        cy={srcKnob.y}
+        r={5}
+        pointerEvents="none"
+        className={`flowgrid-edge-endpoint ${isStartTrimmed ? 'flowgrid-edge-endpoint--trimmed' : ''}`}
+      />
+      <circle
+        cx={tgtKnob.x}
+        cy={tgtKnob.y}
+        r={5}
+        pointerEvents="none"
+        className={`flowgrid-edge-endpoint ${isEndTrimmed ? 'flowgrid-edge-endpoint--trimmed' : ''}`}
+      />
       {label && (
         <EdgeLabelRenderer>
           <div

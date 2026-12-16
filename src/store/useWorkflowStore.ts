@@ -10,6 +10,7 @@ import {
   type NodeChange,
 } from '@xyflow/react';
 import type {
+  CanvasViewport,
   CardType,
   CardTypeFilter,
   EdgeStyleType,
@@ -29,13 +30,19 @@ import type {
 import { INITIAL_PROJECTS, INITIAL_WORKSPACES } from '../data/seedData';
 import { computeAutoLayout } from '../utils/autoLayout';
 import {
+  clampPositionToBounds,
+  computeNodeMovementBounds,
   findNonOverlappingPosition,
   getNodeHeight,
   getNodeWidth,
   resolveAllOverlaps,
   resolveMovedNodesOverlap,
 } from '../utils/collision';
-import { deduplicateProjectEdges, normalizeImportedProject } from '../utils/projectValidation';
+import {
+  deduplicateProjectEdges,
+  isValidDirectionalConnection,
+  normalizeImportedProject,
+} from '../utils/projectValidation';
 
 const uid = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -70,21 +77,6 @@ function cloneSnapshot(nodes: WorkflowNode[], edges: WorkflowEdge[]): ProjectHis
           : e.markerEnd,
     })),
   };
-}
-
-function flipHandle(handle?: string | null): string | undefined {
-  switch (handle) {
-    case 'left':
-      return 'right';
-    case 'right':
-      return 'left';
-    case 'top':
-      return 'bottom';
-    case 'bottom':
-      return 'top';
-    default:
-      return handle ?? undefined;
-  }
 }
 
 export interface EdgeUpdatePatch {
@@ -122,6 +114,8 @@ interface WorkflowState {
   clipboardCard: WorkflowNode | null;
   focusTitleTick: number;
   panToNodeTick: number;
+  projectViewports: Record<string, CanvasViewport>;
+  boardScrollLeftByProject: Record<string, number>;
   history: Record<string, ProjectHistoryEntry>;
   toasts: ToastItem[];
 
@@ -160,6 +154,7 @@ interface WorkflowState {
   onNodesChange: (changes: NodeChange<WorkflowNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<WorkflowEdge>[]) => void;
   onConnect: (connection: Connection) => void;
+  onReconnect: (oldEdge: WorkflowEdge, newConnection: Connection) => boolean;
   connectNodes: (sourceId: string, targetId: string, label?: string) => boolean;
   addCard: (options?: {
     cardType?: CardType;
@@ -199,6 +194,8 @@ interface WorkflowState {
 
   // UI state
   setViewMode: (mode: ViewMode) => void;
+  setProjectViewport: (projectId: string, viewport: CanvasViewport) => void;
+  setBoardScrollLeft: (projectId: string, scrollLeft: number) => void;
   toggleDarkMode: () => void;
   toggleSnapToGrid: () => void;
   toggleShowMiniMap: () => void;
@@ -299,6 +296,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         clipboardCard: null,
         focusTitleTick: 0,
         panToNodeTick: 0,
+        projectViewports: {},
+        boardScrollLeftByProject: {},
         history: {},
         toasts: [],
 
@@ -320,14 +319,67 @@ export const useWorkflowStore = create<WorkflowState>()(
           const validProj = wsProjects.some((p) => p.id === state.activeProjectId)
             ? state.activeProjectId
             : wsProjects[0]?.id ?? '';
+          const activeProj = projects.find((p) => p.id === validProj);
+          const projectIdSet = new Set(projects.map((p) => p.id));
+
+          const validSelectedNodeId =
+            state.selectedNodeId && activeProj?.nodes.some((n) => n.id === state.selectedNodeId)
+              ? state.selectedNodeId
+              : null;
+          const validSelectedEdgeId =
+            !validSelectedNodeId &&
+            state.selectedEdgeId &&
+            activeProj?.edges.some((e) => e.id === state.selectedEdgeId)
+              ? state.selectedEdgeId
+              : null;
+
+          const cleanViewports: Record<string, CanvasViewport> = {};
+          if (state.projectViewports && typeof state.projectViewports === 'object') {
+            for (const [projId, vp] of Object.entries(state.projectViewports)) {
+              if (
+                projectIdSet.has(projId) &&
+                vp &&
+                typeof vp.x === 'number' &&
+                Number.isFinite(vp.x) &&
+                typeof vp.y === 'number' &&
+                Number.isFinite(vp.y) &&
+                typeof vp.zoom === 'number' &&
+                Number.isFinite(vp.zoom) &&
+                vp.zoom > 0
+              ) {
+                cleanViewports[projId] = { x: vp.x, y: vp.y, zoom: vp.zoom };
+              }
+            }
+          }
+
+          const cleanBoardScrolls: Record<string, number> = {};
+          if (
+            state.boardScrollLeftByProject &&
+            typeof state.boardScrollLeftByProject === 'object'
+          ) {
+            for (const [projId, scrollLeft] of Object.entries(state.boardScrollLeftByProject)) {
+              if (
+                projectIdSet.has(projId) &&
+                typeof scrollLeft === 'number' &&
+                Number.isFinite(scrollLeft) &&
+                scrollLeft >= 0
+              ) {
+                cleanBoardScrolls[projId] = scrollLeft;
+              }
+            }
+          }
 
           set({
             workspaces,
             projects,
             activeWorkspaceId: validWs,
             activeProjectId: validProj,
-            selectedNodeId: null,
-            selectedEdgeId: null,
+            viewMode: state.viewMode === 'board' ? 'board' : 'diagram',
+            interactionMode: state.interactionMode === 'select' ? 'select' : 'pan',
+            selectedNodeId: validSelectedNodeId,
+            selectedEdgeId: validSelectedEdgeId,
+            projectViewports: cleanViewports,
+            boardScrollLeftByProject: cleanBoardScrolls,
             layoutDirection: state.layoutDirection === 'TB' ? 'TB' : 'LR',
             snapToGrid: typeof state.snapToGrid === 'boolean' ? state.snapToGrid : true,
             showMiniMap: typeof state.showMiniMap === 'boolean' ? state.showMiniMap : true,
@@ -397,7 +449,14 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteWorkspace: (workspaceId) => {
-          const { workspaces, projects, activeWorkspaceId, history } = get();
+          const {
+            workspaces,
+            projects,
+            activeWorkspaceId,
+            history,
+            projectViewports,
+            boardScrollLeftByProject,
+          } = get();
           if (workspaces.length <= 1) return;
           const remainingWs = workspaces.filter((w) => w.id !== workspaceId);
           const removedProjIds = new Set(
@@ -412,7 +471,13 @@ export const useWorkflowStore = create<WorkflowState>()(
               : get().activeProjectId;
 
           const nextHistory = { ...history };
-          removedProjIds.forEach((id) => delete nextHistory[id]);
+          const nextViewports = { ...projectViewports };
+          const nextBoardScrolls = { ...boardScrollLeftByProject };
+          removedProjIds.forEach((id) => {
+            delete nextHistory[id];
+            delete nextViewports[id];
+            delete nextBoardScrolls[id];
+          });
 
           set({
             workspaces: remainingWs,
@@ -422,6 +487,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             selectedNodeId: null,
             selectedEdgeId: null,
             history: nextHistory,
+            projectViewports: nextViewports,
+            boardScrollLeftByProject: nextBoardScrolls,
           });
         },
 
@@ -534,11 +601,24 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: copyProj.id,
             selectedNodeId: null,
             selectedEdgeId: null,
+            projectViewports: state.projectViewports[projectId]
+              ? {
+                  ...state.projectViewports,
+                  [copyProj.id]: { ...state.projectViewports[projectId] },
+                }
+              : state.projectViewports,
           }));
         },
 
         deleteProject: (projectId) => {
-          const { projects, activeWorkspaceId, activeProjectId, history } = get();
+          const {
+            projects,
+            activeWorkspaceId,
+            activeProjectId,
+            history,
+            projectViewports,
+            boardScrollLeftByProject,
+          } = get();
           const remaining = projects.filter((p) => p.id !== projectId);
           // Stay strictly within the active workspace so workspace/project state never desyncs
           const nextActive =
@@ -548,6 +628,10 @@ export const useWorkflowStore = create<WorkflowState>()(
 
           const nextHistory = { ...history };
           delete nextHistory[projectId];
+          const nextViewports = { ...projectViewports };
+          delete nextViewports[projectId];
+          const nextBoardScrolls = { ...boardScrollLeftByProject };
+          delete nextBoardScrolls[projectId];
 
           set({
             projects: remaining,
@@ -555,6 +639,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             selectedNodeId: null,
             selectedEdgeId: null,
             history: nextHistory,
+            projectViewports: nextViewports,
+            boardScrollLeftByProject: nextBoardScrolls,
           });
         },
 
@@ -704,16 +790,37 @@ export const useWorkflowStore = create<WorkflowState>()(
 
         resolveNodeDragOverlaps: (movedIds) => {
           const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
-          if (!preventOverlap || movedIds.length === 0) return 0;
+          if (movedIds.length === 0) return 0;
           const proj = projects.find((p) => p.id === activeProjectId);
           if (!proj) return 0;
 
           const grid = snapToGrid ? 16 : undefined;
+          const movedSet = new Set(movedIds);
+
+          if (!preventOverlap) {
+            let adjusted = 0;
+            const nextNodes = proj.nodes.map((n) => {
+              if (!movedSet.has(n.id)) return n;
+              const bounds = computeNodeMovementBounds(n, proj.nodes, proj.edges, movedSet, 24);
+              const { position, clamped } = clampPositionToBounds(n.position, bounds, grid);
+              if (!clamped) return n;
+              adjusted += 1;
+              return { ...n, position };
+            });
+            if (adjusted === 0) return 0;
+            updateActiveProject((p) => ({
+              ...p,
+              nodes: nextNodes,
+            }));
+            return adjusted;
+          }
+
           const { nodes, adjustedCount } = resolveMovedNodesOverlap(
             proj.nodes,
-            new Set(movedIds),
+            movedSet,
             24,
-            grid
+            grid,
+            proj.edges
           );
           if (adjustedCount === 0) return 0;
 
@@ -757,18 +864,52 @@ export const useWorkflowStore = create<WorkflowState>()(
             (c) => c.type === 'remove' || (c.type === 'position' && !c.dragging)
           );
           const removedSet = new Set(removedIds);
+          const movingIds = new Set(
+            changes
+              .filter(
+                (c): c is Extract<NodeChange<WorkflowNode>, { type: 'position' }> =>
+                  c.type === 'position' && Boolean(c.position)
+              )
+              .map((c) => c.id)
+          );
+          const grid = get().snapToGrid ? 16 : undefined;
 
           updateActiveProject(
-            (proj) => ({
-              ...proj,
-              nodes: applyNodeChanges(changes, proj.nodes),
-              edges:
-                removedSet.size > 0
-                  ? proj.edges.filter(
-                      (e) => !removedSet.has(e.source) && !removedSet.has(e.target)
-                    )
-                  : proj.edges,
-            }),
+            (proj) => {
+              let constrainedChanges = changes;
+              if (movingIds.size > 0 && proj.edges.length > 0) {
+                const nodeMap = new Map(proj.nodes.map((n) => [n.id, n]));
+                constrainedChanges = changes.map((change) => {
+                  if (change.type !== 'position' || !change.position) return change;
+                  const node = nodeMap.get(change.id);
+                  if (!node) return change;
+                  const bounds = computeNodeMovementBounds(
+                    node,
+                    proj.nodes,
+                    proj.edges,
+                    movingIds,
+                    24
+                  );
+                  const { position, clamped } = clampPositionToBounds(
+                    change.position,
+                    bounds,
+                    grid
+                  );
+                  return clamped ? { ...change, position } : change;
+                });
+              }
+
+              return {
+                ...proj,
+                nodes: applyNodeChanges(constrainedChanges, proj.nodes),
+                edges:
+                  removedSet.size > 0
+                    ? proj.edges.filter(
+                        (e) => !removedSet.has(e.source) && !removedSet.has(e.target)
+                      )
+                    : proj.edges,
+              };
+            },
             { touchTimestamp: hasMeaningfulChange }
           );
 
@@ -842,6 +983,20 @@ export const useWorkflowStore = create<WorkflowState>()(
 
           const connSourceHandle = connection.sourceHandle || 'right';
           const connTargetHandle = connection.targetHandle || 'left';
+          if (
+            !isValidDirectionalConnection(
+              connection.source,
+              connection.target,
+              connSourceHandle,
+              connTargetHandle
+            )
+          ) {
+            get().addToast({
+              message: 'Connect opposite points: Bottom→Top, Top→Bottom, Left→Right, Right→Left.',
+              type: 'info',
+            });
+            return;
+          }
           const duplicate = proj.edges.some(
             (e) =>
               e.source === connection.source &&
@@ -862,6 +1017,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             edges: addEdge(
               {
                 ...connection,
+                sourceHandle: connSourceHandle,
+                targetHandle: connTargetHandle,
                 id: uid('edge'),
                 type: 'smoothstep',
                 animated: true,
@@ -871,6 +1028,80 @@ export const useWorkflowStore = create<WorkflowState>()(
               p.edges
             ),
           }));
+        },
+
+        onReconnect: (oldEdge, newConnection) => {
+          if (!newConnection.source || !newConnection.target) return false;
+          if (newConnection.source === newConnection.target) {
+            get().addToast({ message: 'Cannot connect a card to itself.', type: 'info' });
+            return false;
+          }
+
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return false;
+
+          const existingEdge = proj.edges.find((e) => e.id === oldEdge.id);
+          if (!existingEdge) return false;
+
+          const nextSourceHandle = newConnection.sourceHandle || 'right';
+          const nextTargetHandle = newConnection.targetHandle || 'left';
+          if (
+            !isValidDirectionalConnection(
+              newConnection.source,
+              newConnection.target,
+              nextSourceHandle,
+              nextTargetHandle
+            )
+          ) {
+            get().addToast({
+              message: 'Connect opposite points: Bottom→Top, Top→Bottom, Left→Right, Right→Left.',
+              type: 'info',
+            });
+            return false;
+          }
+          const prevSourceHandle = existingEdge.sourceHandle || 'right';
+          const prevTargetHandle = existingEdge.targetHandle || 'left';
+
+          if (
+            existingEdge.source === newConnection.source &&
+            existingEdge.target === newConnection.target &&
+            prevSourceHandle === nextSourceHandle &&
+            prevTargetHandle === nextTargetHandle
+          ) {
+            return false;
+          }
+
+          const duplicate = proj.edges.some(
+            (e) =>
+              e.id !== existingEdge.id &&
+              e.source === newConnection.source &&
+              e.target === newConnection.target &&
+              (e.sourceHandle || 'right') === nextSourceHandle &&
+              (e.targetHandle || 'left') === nextTargetHandle
+          );
+          if (duplicate) {
+            get().addToast({ message: 'This connection already exists.', type: 'info' });
+            return false;
+          }
+
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((p) => ({
+            ...p,
+            edges: p.edges.map((e) =>
+              e.id === existingEdge.id
+                ? {
+                    ...e,
+                    source: newConnection.source!,
+                    target: newConnection.target!,
+                    sourceHandle: nextSourceHandle,
+                    targetHandle: nextTargetHandle,
+                  }
+                : e
+            ),
+          }));
+          return true;
         },
 
         connectNodes: (sourceId, targetId, label) => {
@@ -993,6 +1224,21 @@ export const useWorkflowStore = create<WorkflowState>()(
               ? { x: sourceNode.position.x + 350, y: sourceNode.position.y }
               : { x: sourceNode.position.x, y: sourceNode.position.y + 260 };
 
+          const directionalBounds =
+            layoutDirection === 'LR'
+              ? {
+                  minX: sourceNode.position.x + getNodeWidth(sourceNode) + 24,
+                  maxX: Infinity,
+                  minY: -Infinity,
+                  maxY: Infinity,
+                }
+              : {
+                  minX: -Infinity,
+                  maxX: Infinity,
+                  minY: sourceNode.position.y + getNodeHeight(sourceNode) + 24,
+                  maxY: Infinity,
+                };
+
           const safePos = preventOverlap
             ? findNonOverlappingPosition(
                 candidate,
@@ -1000,7 +1246,8 @@ export const useWorkflowStore = create<WorkflowState>()(
                 144,
                 proj.nodes,
                 24,
-                snapToGrid ? 16 : undefined
+                snapToGrid ? 16 : undefined,
+                directionalBounds
               )
             : candidate;
 
@@ -1484,8 +1731,8 @@ export const useWorkflowStore = create<WorkflowState>()(
                 ...e,
                 source: e.target,
                 target: e.source,
-                sourceHandle: flipHandle(e.targetHandle),
-                targetHandle: flipHandle(e.sourceHandle),
+                sourceHandle: e.targetHandle || 'left',
+                targetHandle: e.sourceHandle || 'right',
               };
             }),
           }));
@@ -1665,6 +1912,46 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         setViewMode: (mode) => set({ viewMode: mode }),
+        setProjectViewport: (projectId, viewport) => {
+          if (
+            !projectId ||
+            !Number.isFinite(viewport.x) ||
+            !Number.isFinite(viewport.y) ||
+            !Number.isFinite(viewport.zoom) ||
+            viewport.zoom <= 0
+          ) {
+            return;
+          }
+          set((state) => {
+            const prev = state.projectViewports[projectId];
+            if (
+              prev &&
+              Math.abs(prev.x - viewport.x) < 0.01 &&
+              Math.abs(prev.y - viewport.y) < 0.01 &&
+              Math.abs(prev.zoom - viewport.zoom) < 0.0001
+            ) {
+              return state;
+            }
+            return {
+              projectViewports: {
+                ...state.projectViewports,
+                [projectId]: { x: viewport.x, y: viewport.y, zoom: viewport.zoom },
+              },
+            };
+          });
+        },
+        setBoardScrollLeft: (projectId, scrollLeft) => {
+          if (!projectId || !Number.isFinite(scrollLeft) || scrollLeft < 0) return;
+          set((state) => {
+            if (state.boardScrollLeftByProject[projectId] === scrollLeft) return state;
+            return {
+              boardScrollLeftByProject: {
+                ...state.boardScrollLeftByProject,
+                [projectId]: scrollLeft,
+              },
+            };
+          });
+        },
         toggleDarkMode: () => set((s) => ({ darkMode: !s.darkMode })),
         toggleSnapToGrid: () => set((s) => ({ snapToGrid: !s.snapToGrid })),
         toggleShowMiniMap: () => set((s) => ({ showMiniMap: !s.showMiniMap })),
@@ -1738,6 +2025,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             statusFilter: 'all',
             priorityFilter: 'all',
             cardTypeFilter: 'all',
+            projectViewports: {},
+            boardScrollLeftByProject: {},
             history: {},
           });
         },
@@ -1750,12 +2039,18 @@ export const useWorkflowStore = create<WorkflowState>()(
         projects: state.projects,
         activeWorkspaceId: state.activeWorkspaceId,
         activeProjectId: state.activeProjectId,
+        viewMode: state.viewMode,
         darkMode: state.darkMode,
         layoutDirection: state.layoutDirection,
         snapToGrid: state.snapToGrid,
         showMiniMap: state.showMiniMap,
         preventOverlap: state.preventOverlap,
         sidebarCollapsed: state.sidebarCollapsed,
+        interactionMode: state.interactionMode,
+        selectedNodeId: state.selectedNodeId,
+        selectedEdgeId: state.selectedEdgeId,
+        projectViewports: state.projectViewports,
+        boardScrollLeftByProject: state.boardScrollLeftByProject,
       }),
       onRehydrateStorage: () => (state) => {
         state?.sanitizeState();
