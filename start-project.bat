@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title FlowGrid - Workflow Diagram Studio
+title MizWork - Workflow Diagram Studio
 
 cd /d "%~dp0"
 
@@ -17,7 +17,7 @@ if "%LOCAL_IP%"=="" (
 )
 
 echo ========================================================
-echo   Starting Workflow Diagram Studio...
+echo   Starting MizWork - Workflow Diagram Studio...
 echo   Localhost : http://localhost:5173
 if not "%LOCAL_IP%"=="" (
 echo   Network   : http://%LOCAL_IP%:5173

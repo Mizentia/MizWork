@@ -340,3 +340,117 @@
 .animate-col-beam {
   animation: colBeamIn 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* MizWork Logo Animations & Light/Dark Polish */
+.mizwork-logo-badge {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow:
+    0 4px 14px -4px rgba(79, 70, 229, 0.38),
+    0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.dark .mizwork-logo-badge {
+  box-shadow:
+    0 0 0 1px rgba(129, 140, 248, 0.28),
+    0 6px 18px -4px rgba(56, 189, 248, 0.26),
+    0 2px 6px rgba(2, 6, 23, 0.55);
+}
+
+.group:hover .mizwork-logo-badge,
+.mizwork-logo-badge:hover {
+  transform: translateY(-1px) scale(1.045);
+  box-shadow:
+    0 8px 20px -4px rgba(99, 102, 241, 0.45),
+    0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+.dark .group:hover .mizwork-logo-badge,
+.dark .mizwork-logo-badge:hover {
+  box-shadow:
+    0 0 0 1px rgba(165, 180, 252, 0.42),
+    0 8px 24px -4px rgba(56, 189, 248, 0.38),
+    0 2px 8px rgba(2, 6, 23, 0.65);
+}
+
+@keyframes mizworkFlowPulse {
+  0% {
+    stroke-dashoffset: 180;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.mizwork-flow-pulse {
+  stroke-dasharray: 28 152;
+  animation: mizworkFlowPulse 2.8s linear infinite;
+}
+
+@keyframes mizworkNodeBreathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+.mizwork-node-core {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: mizworkNodeBreathe 2.6s ease-in-out infinite;
+}
+
+@keyframes mizworkSheen {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.45;
+  }
+  65% {
+    opacity: 0.2;
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.mizwork-logo-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-20deg);
+  opacity: 0;
+}
+
+.group:hover .mizwork-logo-sheen,
+.mizwork-logo-badge:hover .mizwork-logo-sheen {
+  animation: mizworkSheen 750ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mizwork-flow-pulse,
+  .mizwork-node-core,
+  .mizwork-logo-sheen {
+    animation: none !important;
+  }
+  .mizwork-logo-badge {
+    transition: none !important;
+  }
+}

@@ -7,12 +7,13 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Smartphone,
   Trash2,
-  Workflow,
   X,
 } from 'lucide-react';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { WORKSPACE_ICON_MAP, type ModalState } from './CreateModal';
+import { MizWorkLogo } from './MizWorkLogo';
 
 interface ConfirmRequest {
   title: string;
@@ -27,9 +28,18 @@ interface SidebarProps {
   onClose: () => void;
   onOpenModal: (modal: ModalState) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
+  showInstallAction?: boolean;
+  onInstallApp?: () => void;
 }
 
-export function Sidebar({ open, onClose, onOpenModal, onRequestConfirm }: SidebarProps) {
+export function Sidebar({
+  open,
+  onClose,
+  onOpenModal,
+  onRequestConfirm,
+  showInstallAction = false,
+  onInstallApp,
+}: SidebarProps) {
   const workspaces = useWorkflowStore((s) => s.workspaces);
   const projects = useWorkflowStore((s) => s.projects);
   const activeWorkspaceId = useWorkflowStore((s) => s.activeWorkspaceId);
@@ -66,19 +76,7 @@ export function Sidebar({ open, onClose, onOpenModal, onRequestConfirm }: Sideba
       >
         {/* Brand Header */}
         <div className="flex h-14 items-center justify-between border-b border-slate-100 px-4 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
-              <Workflow className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <span className="font-display text-sm font-extrabold tracking-tight text-slate-900 dark:text-white">
-                FlowGrid
-              </span>
-              <span className="block text-[10px] font-medium text-slate-400">
-                Workflow Studio
-              </span>
-            </div>
-          </div>
+          <MizWorkLogo size="md" showWordmark showTagline />
 
           <div className="flex items-center gap-1">
             <button
@@ -377,7 +375,20 @@ export function Sidebar({ open, onClose, onOpenModal, onRequestConfirm }: Sideba
         </div>
 
         {/* Footer */}
-        <div className="border-t border-slate-100 p-3 dark:border-slate-800">
+        <div className="space-y-2 border-t border-slate-100 p-3 dark:border-slate-800">
+          {showInstallAction && onInstallApp && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onInstallApp();
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2 text-xs font-semibold text-white shadow-xs transition hover:from-indigo-500 hover:to-violet-500"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              Install MizWork App
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="mw-bg" x1="32" y1="24" x2="480" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4338ca" />
+      <stop offset="52%" stop-color="#7c3aed" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+    <radialGradient id="mw-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(156 124) rotate(48) scale(340)">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
+      <stop offset="60%" stop-color="#ffffff" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="mw-stroke" x1="128" y1="168" x2="384" y2="368" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="55%" stop-color="#e0f2fe" />
+      <stop offset="100%" stop-color="#cffafe" />
+    </linearGradient>
+    <filter id="mw-shadow" x="88" y="132" width="336" height="284" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1e1b4b" flood-opacity="0.32" />
+    </filter>
+  </defs>
+
+  <!-- Rounded squircle base -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#mw-bg)" />
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#mw-glow)" />
+  <rect x="20" y="20" width="472" height="472" rx="108" stroke="#ffffff" stroke-opacity="0.24" stroke-width="4" />
+
+  <!-- Subtle architectural workflow grid dots -->
+  <g fill="#ffffff" fill-opacity="0.16">
+    <circle cx="112" cy="112" r="5" />
+    <circle cx="184" cy="112" r="5" />
+    <circle cx="256" cy="112" r="5" />
+    <circle cx="328" cy="112" r="5" />
+    <circle cx="400" cy="112" r="5" />
+    <circle cx="112" cy="400" r="5" />
+    <circle cx="184" cy="400" r="5" />
+    <circle cx="256" cy="400" r="5" />
+    <circle cx="328" cy="400" r="5" />
+    <circle cx="400" cy="400" r="5" />
+  </g>
+
+  <!-- Connected workflow M monogram -->
+  <g filter="url(#mw-shadow)">
+    <!-- Soft outer halo behind M -->
+    <path
+      d="M128 364 V172 L256 292 L384 172 V364"
+      stroke="#ffffff"
+      stroke-opacity="0.22"
+      stroke-width="48"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <!-- Core M path -->
+    <path
+      d="M128 364 V172 L256 292 L384 172 V364"
+      stroke="url(#mw-stroke)"
+      stroke-width="34"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </g>
+
+  <!-- 5 workflow vertex nodes -->
+  <g>
+    <!-- Bottom-left node -->
+    <circle cx="128" cy="364" r="24" fill="#4338ca" stroke="#ffffff" stroke-width="10" />
+    <!-- Top-left node -->
+    <circle cx="128" cy="172" r="24" fill="#5b21b6" stroke="#ffffff" stroke-width="10" />
+    <!-- Top-right node -->
+    <circle cx="384" cy="172" r="24" fill="#0891b2" stroke="#ffffff" stroke-width="10" />
+    <!-- Bottom-right node -->
+    <circle cx="384" cy="364" r="24" fill="#0e7490" stroke="#ffffff" stroke-width="10" />
+    <!-- Center nexus energy core -->
+    <circle cx="256" cy="292" r="32" fill="#06b6d4" stroke="#ffffff" stroke-width="12" />
+    <circle cx="256" cy="292" r="11" fill="#ecfeff" />
+  </g>
+</svg>

@@ -1,4 +1,4 @@
-name: Deploy FlowGrid to GitHub Pages
+name: Deploy MizWork to GitHub Pages
 
 on:
   push:

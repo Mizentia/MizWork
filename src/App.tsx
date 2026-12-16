@@ -11,6 +11,8 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { ToastContainer } from './components/ToastContainer';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { CommandPalette } from './components/CommandPalette';
+import { InstallAppModal } from './components/InstallAppModal';
+import { usePwaInstall } from './hooks/usePwaInstall';
 import type { TaskStatus } from './types/workflow';
 
 interface ConfirmState {
@@ -29,7 +31,9 @@ export default function App() {
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
+  const { isIos, showInstallAction, promptInstall } = usePwaInstall();
 
   const viewMode = useWorkflowStore((s) => s.viewMode);
   const darkMode = useWorkflowStore((s) => s.darkMode);
@@ -73,6 +77,10 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    const themeMeta = document.getElementById('mizwork-theme-color');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', darkMode ? '#0f172a' : '#ffffff');
+    }
   }, [darkMode]);
 
   useEffect(() => {
@@ -95,6 +103,15 @@ export default function App() {
       });
     }
   }, [addToast]);
+
+  const handleInstallApp = useCallback(async () => {
+    const outcome = await promptInstall();
+    if (outcome === 'accepted') {
+      addToast({ message: 'MizWork app installed!', type: 'success' });
+    } else if (outcome === 'ios-guide' || outcome === 'unavailable') {
+      setInstallModalOpen(true);
+    }
+  }, [promptInstall, addToast]);
 
   const handleToggleSidebar = useCallback(() => {
     if (window.innerWidth >= 1024) {
@@ -466,6 +483,8 @@ export default function App() {
         onClose={() => setSidebarOpen(false)}
         onOpenModal={(state) => setModalState(state)}
         onRequestConfirm={(req) => setConfirmState(req)}
+        showInstallAction={showInstallAction}
+        onInstallApp={handleInstallApp}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -477,6 +496,8 @@ export default function App() {
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           searchInputRef={searchInputRef}
+          showInstallAction={showInstallAction}
+          onInstallApp={handleInstallApp}
         />
 
         <main className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -519,6 +540,11 @@ export default function App() {
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <InstallAppModal
+        open={installModalOpen}
+        isIos={isIos}
+        onClose={() => setInstallModalOpen(false)}
+      />
       <ToastContainer />
     </div>
   );

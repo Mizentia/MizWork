@@ -27,12 +27,14 @@ import {
   Redo2,
   Search,
   SlidersHorizontal,
+  Smartphone,
   Sun,
   Undo2,
   Upload,
   X,
 } from 'lucide-react';
 import { useWorkflowStore } from '../store/useWorkflowStore';
+import { MizWorkLogo } from './MizWorkLogo';
 import type { CardTypeFilter, PriorityFilter, TaskStatus } from '../types/workflow';
 import {
   downloadProjectPng,
@@ -49,6 +51,8 @@ interface TopBarProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  showInstallAction?: boolean;
+  onInstallApp?: () => void;
 }
 
 export function TopBar({
@@ -59,6 +63,8 @@ export function TopBar({
   isFullscreen,
   onToggleFullscreen,
   searchInputRef,
+  showInstallAction = false,
+  onInstallApp,
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const transferMenuRef = useRef<HTMLDivElement>(null);
@@ -213,8 +219,8 @@ export function TopBar({
   return (
     <div className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
       <header className="flex h-14 items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-4">
-        {/* Left: Sidebar Toggle + Breadcrumb + Progress */}
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+        {/* Left: Sidebar Toggle + Brand + Breadcrumb + Progress */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onToggleSidebar}
@@ -238,8 +244,26 @@ export function TopBar({
             )}
           </button>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('flowgrid:fit-view'))}
+            title="MizWork — Fit Diagram View"
+            aria-label="MizWork logo — fit diagram view"
+            className="flex shrink-0 items-center rounded-xl py-0.5 pr-1 whitespace-nowrap transition hover:opacity-95"
+          >
+            <MizWorkLogo size="sm" showWordmark wordmarkClassName="hidden sm:inline-block" />
+          </button>
+
+          <span className="h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-800" aria-hidden="true" />
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1 text-[11px] font-medium text-slate-400">
+              <span className="font-display shrink-0 font-bold text-indigo-600 sm:hidden dark:text-indigo-400">
+                MizWork
+              </span>
+              <span className="shrink-0 sm:hidden" aria-hidden="true">
+                ·
+              </span>
               <span className="truncate">{activeWorkspace?.name ?? 'Workspace'}</span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -261,7 +285,7 @@ export function TopBar({
           </div>
 
           {activeProject && projectStats.total > 0 && (
-            <div className="hidden items-center gap-1.5 xl:flex">
+            <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap 2xl:flex">
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 {projectStats.done}/{projectStats.total} done · {projectStats.pct}%
               </span>
@@ -275,7 +299,7 @@ export function TopBar({
 
           <span
             title="Changes auto-saved locally"
-            className="hidden items-center gap-1 text-[11px] font-medium text-emerald-600 2xl:flex dark:text-emerald-400"
+            className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-emerald-600 2xl:flex dark:text-emerald-400"
           >
             <CheckCheck className="h-3.5 w-3.5" />
             Saved
@@ -283,7 +307,7 @@ export function TopBar({
         </div>
 
         {/* Center: Search & Filters (Desktop) */}
-        <div className="hidden items-center gap-1.5 md:flex">
+        <div className="hidden shrink-0 items-center gap-1.5 md:flex">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
@@ -292,7 +316,7 @@ export function TopBar({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search cards ( / )..."
-              className="w-40 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:w-52 focus:border-indigo-500 focus:bg-white lg:w-44 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-32 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:w-44 focus:border-indigo-500 focus:bg-white lg:w-36 2xl:w-44 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
             {searchQuery && (
               <button
@@ -323,7 +347,7 @@ export function TopBar({
             value={priorityFilter}
             aria-label="Filter by priority"
             onChange={(e) => setPriorityFilter(e.target.value as PriorityFilter)}
-            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 lg:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             <option value="all">All Priority</option>
             <option value="urgent">Urgent</option>
@@ -336,7 +360,7 @@ export function TopBar({
             value={cardTypeFilter}
             aria-label="Filter by card type"
             onChange={(e) => setCardTypeFilter(e.target.value as CardTypeFilter)}
-            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             <option value="all">All Types</option>
             <option value="task">Task</option>
@@ -435,6 +459,20 @@ export function TopBar({
             onChange={handleImport}
             className="hidden"
           />
+
+          {/* PWA Install App Pill (when browser install prompt is available or iOS Safari) */}
+          {showInstallAction && onInstallApp && (
+            <button
+              type="button"
+              onClick={onInstallApp}
+              title="Install MizWork App"
+              aria-label="Install MizWork App"
+              className="flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">Install</span>
+            </button>
+          )}
 
           {/* Command Palette Pill */}
           <button
