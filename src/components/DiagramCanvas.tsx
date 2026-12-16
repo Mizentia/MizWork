@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { WorkflowCardNode } from './WorkflowCardNode';
+import { SmartEdgeRoutesContext, SmartWorkflowEdge } from './SmartWorkflowEdge';
 import { ContextMenu } from './ContextMenu';
 import type {
   CardType,
@@ -53,6 +54,7 @@ import type {
   WorkflowNode,
 } from '../types/workflow';
 import { findOverlappingNodeIds, getNodeHeight, getNodeWidth } from '../utils/collision';
+import { computeSmartEdgeRoutes } from '../utils/smartEdgeRouter';
 import { matchesCardFilters } from '../utils/projectValidation';
 
 const PALETTE_ITEMS: { type: CardType; label: string; color: string; Icon: typeof CheckSquare }[] = [
@@ -119,6 +121,20 @@ export function DiagramCanvas() {
   );
 
   const nodeTypes = useMemo(() => ({ workflowCard: WorkflowCardNode }), []);
+  const edgeTypes = useMemo(
+    () => ({
+      smoothstep: SmartWorkflowEdge,
+      step: SmartWorkflowEdge,
+      default: SmartWorkflowEdge,
+      straight: SmartWorkflowEdge,
+    }),
+    []
+  );
+
+  const smartEdgeRoutes = useMemo(() => {
+    if (!activeProject) return new Map();
+    return computeSmartEdgeRoutes(activeProject.nodes, activeProject.edges);
+  }, [activeProject]);
 
   // Re-center viewport when switching projects
   useEffect(() => {
@@ -455,11 +471,13 @@ export function DiagramCanvas() {
 
   return (
     <div ref={wrapperRef} className="relative h-full w-full flex-1">
-      <ReactFlow
-        nodes={filteredNodes}
-        edges={filteredEdges}
-        nodeTypes={nodeTypes}
-        connectionMode={ConnectionMode.Loose}
+      <SmartEdgeRoutesContext.Provider value={smartEdgeRoutes}>
+        <ReactFlow
+          nodes={filteredNodes}
+          edges={filteredEdges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          connectionMode={ConnectionMode.Loose}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
@@ -777,6 +795,7 @@ export function DiagramCanvas() {
           </div>
         </Panel>
       </ReactFlow>
+      </SmartEdgeRoutesContext.Provider>
 
       {/* Empty Canvas Onboarding Overlay */}
       {activeProject.nodes.length === 0 && (

@@ -1,6 +1,7 @@
 import type { Project, TaskPriority, TaskStatus, WorkflowEdge, WorkflowNode } from '../types/workflow';
 import { estimateCardHeight } from './autoLayout';
 import { getInitials, isOverdue } from './projectValidation';
+import { computeSmartEdgeRoutes } from './smartEdgeRouter';
 
 const CARD_WIDTH = 264;
 const PADDING = 64;
@@ -154,6 +155,8 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
   let maxX = -Infinity;
   let maxY = -Infinity;
 
+  const routeMap = computeSmartEdgeRoutes(project.nodes, project.edges);
+
   const nodeMap = new Map<string, WorkflowNode>();
   project.nodes.forEach((node) => {
     nodeMap.set(node.id, node);
@@ -163,6 +166,19 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     minY = Math.min(minY, node.position.y);
     maxX = Math.max(maxX, node.position.x + w);
     maxY = Math.max(maxY, node.position.y + h);
+  });
+
+  routeMap.forEach((route) => {
+    route.waypoints.forEach((pt) => {
+      minX = Math.min(minX, pt.x);
+      minY = Math.min(minY, pt.y);
+      maxX = Math.max(maxX, pt.x);
+      maxY = Math.max(maxY, pt.y);
+    });
+    minX = Math.min(minX, route.labelX - 50);
+    minY = Math.min(minY, route.labelY - 16);
+    maxX = Math.max(maxX, route.labelX + 50);
+    maxY = Math.max(maxY, route.labelY + 16);
   });
 
   const vbX = Math.floor(minX - PADDING);
@@ -185,9 +201,19 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     const tgtNode = nodeMap.get(edge.target);
     if (!srcNode || !tgtNode) return;
 
-    const src = getHandleCoords(srcNode, edge.sourceHandle, 'right');
-    const tgt = getHandleCoords(tgtNode, edge.targetHandle, 'left');
-    const { d, labelX, labelY } = buildEdgePath(edge, src, tgt);
+    const smart = routeMap.get(edge.id);
+    let d: string;
+    let labelX: number;
+    let labelY: number;
+    if (smart) {
+      d = smart.path;
+      labelX = smart.labelX;
+      labelY = smart.labelY;
+    } else {
+      const src = getHandleCoords(srcNode, edge.sourceHandle, 'right');
+      const tgt = getHandleCoords(tgtNode, edge.targetHandle, 'left');
+      ({ d, labelX, labelY } = buildEdgePath(edge, src, tgt));
+    }
     const stroke =
       typeof edge.style?.stroke === 'string' && edge.style.stroke ? edge.style.stroke : defaultEdgeColor;
     const strokeWidth = typeof edge.style?.strokeWidth === 'number' ? edge.style.strokeWidth : 2;
