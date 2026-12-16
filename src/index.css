@@ -76,6 +76,15 @@
   stroke-width: 3 !important;
 }
 
+.react-flow__edge-junction {
+  fill: #94a3b8;
+  transition: fill 0.15s ease;
+}
+
+.dark .react-flow__edge-junction {
+  fill: #64748b;
+}
+
 .react-flow__edge-textbg {
   fill: #ffffff;
 }

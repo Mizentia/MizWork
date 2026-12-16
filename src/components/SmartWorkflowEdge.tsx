@@ -7,8 +7,7 @@ import {
 } from '@xyflow/react';
 import type { WorkflowEdge } from '../types/workflow';
 import {
-  buildSvgPathFromWaypoints,
-  type Point,
+  buildPathFromPieces,
   type RoutedEdgeResult,
 } from '../utils/smartEdgeRouter';
 
@@ -34,42 +33,40 @@ function SmartWorkflowEdgeComponent({
   let edgePath = '';
   let labelX = (sourceX + targetX) / 2;
   let labelY = (sourceY + targetY) / 2;
+  let showMarkerEnd = Boolean(markerEnd);
+  let showJunctions = false;
 
   if (route && route.waypoints.length >= 2) {
-    const pts: Point[] = route.waypoints.map((p) => ({ ...p }));
+    const startPt = { x: sourceX, y: sourceY };
+    const endPt = { x: targetX, y: targetY };
 
-    if (pts.length === 2) {
-      pts[0] = { x: sourceX, y: sourceY };
-      pts[1] = { x: targetX, y: targetY };
+    if (selected) {
+      const effectiveType =
+        type === 'straight' && route.waypoints.length === 2
+          ? 'straight'
+          : type === 'straight'
+          ? 'smoothstep'
+          : type ?? 'smoothstep';
+      edgePath = buildPathFromPieces(route.fullPieces, effectiveType, startPt, endPt);
+      showMarkerEnd = Boolean(markerEnd);
+      showJunctions = false;
     } else {
-      const firstHoriz = Math.abs(pts[0].y - pts[1].y) < 1;
-      const firstVert = Math.abs(pts[0].x - pts[1].x) < 1;
-      pts[0] = { x: sourceX, y: sourceY };
-      if (firstHoriz) {
-        pts[1] = { x: pts[1].x, y: sourceY };
-      } else if (firstVert) {
-        pts[1] = { x: sourceX, y: pts[1].y };
-      }
-
-      const lastIdx = pts.length - 1;
-      const lastHoriz = Math.abs(pts[lastIdx].y - pts[lastIdx - 1].y) < 1;
-      const lastVert = Math.abs(pts[lastIdx].x - pts[lastIdx - 1].x) < 1;
-      pts[lastIdx] = { x: targetX, y: targetY };
-      if (lastHoriz) {
-        pts[lastIdx - 1] = { x: pts[lastIdx - 1].x, y: targetY };
-      } else if (lastVert) {
-        pts[lastIdx - 1] = { x: targetX, y: pts[lastIdx - 1].y };
-      }
+      const effectiveType =
+        type === 'straight' && route.trimmedWaypoints.length === 2
+          ? 'straight'
+          : type === 'straight'
+          ? 'smoothstep'
+          : type ?? 'smoothstep';
+      edgePath = buildPathFromPieces(
+        route.pieces,
+        effectiveType,
+        route.trimmedAtStart ? undefined : startPt,
+        route.trimmedAtEnd ? undefined : endPt
+      );
+      showMarkerEnd = Boolean(markerEnd) && !route.trimmedAtEnd;
+      showJunctions = route.junctionPoints.length > 0;
     }
 
-    const effectiveType =
-      type === 'straight' && pts.length === 2
-        ? 'straight'
-        : type === 'straight'
-        ? 'smoothstep'
-        : type ?? 'smoothstep';
-
-    edgePath = buildSvgPathFromWaypoints(pts, effectiveType);
     labelX = route.labelX;
     labelY = route.labelY;
   } else {
@@ -83,15 +80,28 @@ function SmartWorkflowEdgeComponent({
     });
   }
 
+  const customStroke = typeof style?.stroke === 'string' && style.stroke ? style.stroke : undefined;
+
   return (
     <>
       <BaseEdge
         id={id}
         path={edgePath}
-        markerEnd={markerEnd}
+        markerEnd={showMarkerEnd ? markerEnd : undefined}
         style={style}
         interactionWidth={24}
       />
+      {showJunctions &&
+        route?.junctionPoints.map((jp, idx) => (
+          <circle
+            key={`${id}-j-${idx}`}
+            cx={jp.x}
+            cy={jp.y}
+            r={3.2}
+            className="react-flow__edge-junction pointer-events-none"
+            style={customStroke ? { fill: customStroke } : undefined}
+          />
+        ))}
       {label && (
         <EdgeLabelRenderer>
           <div

@@ -205,10 +205,12 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     let d: string;
     let labelX: number;
     let labelY: number;
+    let showMarkerEnd = true;
     if (smart) {
       d = smart.path;
       labelX = smart.labelX;
       labelY = smart.labelY;
+      showMarkerEnd = !smart.trimmedAtEnd;
     } else {
       const src = getHandleCoords(srcNode, edge.sourceHandle, 'right');
       const tgt = getHandleCoords(tgtNode, edge.targetHandle, 'left');
@@ -224,10 +226,19 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
         ? ' stroke-dasharray="6 4"'
         : '';
     const markerId = getMarkerId(stroke);
+    const markerAttr = showMarkerEnd ? ` marker-end="url(#${markerId})"` : '';
 
     edgeSvgs.push(
-      `<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${dash} marker-end="url(#${markerId})" stroke-linecap="round" stroke-linejoin="round" />`
+      `<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${dash}${markerAttr} stroke-linecap="round" stroke-linejoin="round" />`
     );
+
+    if (smart && smart.junctionPoints.length > 0) {
+      smart.junctionPoints.forEach((jp) => {
+        edgeSvgs.push(
+          `<circle cx="${jp.x}" cy="${jp.y}" r="3.2" fill="${escapeXml(stroke)}" />`
+        );
+      });
+    }
 
     if (typeof edge.label === 'string' && edge.label.trim()) {
       const text = edge.label.trim();
