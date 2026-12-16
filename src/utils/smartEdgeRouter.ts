@@ -37,6 +37,8 @@ export interface RoutedEdgeResult {
 type HandleSide = 'left' | 'right' | 'top' | 'bottom';
 
 const OBSTACLE_PAD = 6;
+const HARD_OBSTACLE_PAD = 1;
+const SOFT_PAD_PENALTY = 140;
 const PRIMARY_OFFSET = 12;
 const SECONDARY_OFFSET = 22;
 const SHARED_HUB_TARGET_LEN = 36;
@@ -45,9 +47,9 @@ const OUTER_PAD_2 = 58;
 const BEND_COST = 45;
 const NEAR_WALL_PENALTY = 15;
 const SHARED_ROAD_DISCOUNT = 0.25;
-const UNRELATED_SEGMENT_OVERLAP_COST = 6500;
-const CROSSING_COST = 45000;
-const SHARED_ENDPOINT_CROSS_COST = 24000;
+const UNRELATED_SEGMENT_OVERLAP_COST = 900;
+const CROSSING_COST = 1200;
+const SHARED_ENDPOINT_CROSS_COST = 300;
 const EMERGENCY_OBSTACLE_COST = 500000;
 const MAX_ASTAR_EXPANSIONS = 3500;
 
@@ -160,27 +162,46 @@ function getSafeStubPoint(
   desiredDist: number = PRIMARY_OFFSET
 ): Point {
   let maxDist = desiredDist;
-  const eps = 1;
 
   for (const b of allBoxes) {
     if (b.id === ownerId) continue;
-    const bx0 = b.x - OBSTACLE_PAD;
-    const by0 = b.y - OBSTACLE_PAD;
-    const bx1 = b.x + b.w + OBSTACLE_PAD;
-    const by1 = b.y + b.h + OBSTACLE_PAD;
 
-    if (side === 'right' && anchor.y > by0 + eps && anchor.y < by1 - eps && bx0 >= anchor.x - eps) {
-      maxDist = Math.min(maxDist, Math.max(4, (bx0 - anchor.x) * 0.6));
-    } else if (side === 'left' && anchor.y > by0 + eps && anchor.y < by1 - eps && bx1 <= anchor.x + eps) {
-      maxDist = Math.min(maxDist, Math.max(4, (anchor.x - bx1) * 0.6));
-    } else if (side === 'bottom' && anchor.x > bx0 + eps && anchor.x < bx1 - eps && by0 >= anchor.y - eps) {
-      maxDist = Math.min(maxDist, Math.max(4, (by0 - anchor.y) * 0.6));
-    } else if (side === 'top' && anchor.x > bx0 + eps && anchor.x < bx1 - eps && by1 <= anchor.y + eps) {
-      maxDist = Math.min(maxDist, Math.max(4, (anchor.y - by1) * 0.6));
+    let facingGap: number | null = null;
+    if (side === 'right' && anchor.y > b.y - 2 && anchor.y < b.y + b.h + 2 && b.x >= anchor.x - 1) {
+      facingGap = Math.max(0, b.x - anchor.x);
+    } else if (
+      side === 'left' &&
+      anchor.y > b.y - 2 &&
+      anchor.y < b.y + b.h + 2 &&
+      b.x + b.w <= anchor.x + 1
+    ) {
+      facingGap = Math.max(0, anchor.x - (b.x + b.w));
+    } else if (
+      side === 'bottom' &&
+      anchor.x > b.x - 2 &&
+      anchor.x < b.x + b.w + 2 &&
+      b.y >= anchor.y - 1
+    ) {
+      facingGap = Math.max(0, b.y - anchor.y);
+    } else if (
+      side === 'top' &&
+      anchor.x > b.x - 2 &&
+      anchor.x < b.x + b.w + 2 &&
+      b.y + b.h <= anchor.y + 1
+    ) {
+      facingGap = Math.max(0, anchor.y - (b.y + b.h));
+    }
+
+    if (facingGap !== null) {
+      const safeLimit =
+        facingGap > OBSTACLE_PAD * 2 + 4
+          ? Math.min(facingGap * 0.5, facingGap - OBSTACLE_PAD - 2)
+          : Math.max(0, Math.floor(facingGap * 0.5));
+      maxDist = Math.min(maxDist, safeLimit);
     }
   }
 
-  maxDist = Math.max(Math.min(PRIMARY_OFFSET, desiredDist), maxDist);
+  maxDist = Math.max(0, Math.min(desiredDist, maxDist));
   const vec = getSideVector(side);
   return {
     x: Math.round(anchor.x + vec.x * maxDist),
@@ -482,7 +503,6 @@ function evalCubicAt(curve: CubicSegment, t: number): Point {
 
 function tryBuildSmoothCurve(
   pts: Point[],
-  edgeId: string,
   source: string,
   target: string,
   srcSide: HandleSide,
@@ -490,7 +510,6 @@ function tryBuildSmoothCurve(
   trimmedAtStart: boolean,
   trimmedAtEnd: boolean,
   boxes: CardBox[],
-  routedSegments: { edgeId: string; source: string; target: string; a: Point; b: Point }[],
   blockedHubPoints: Point[],
   overrideStartDir?: Point,
   overrideEndDir?: Point
@@ -515,7 +534,7 @@ function tryBuildSmoothCurve(
   const dx = p1.x - p0.x;
   const dy = p1.y - p0.y;
   const dist = Math.hypot(dx, dy);
-  if (dist < 24) return null;
+  if (dist < 14) return null;
 
   const firstDx = pts[1].x - pts[0].x;
   const firstDy = pts[1].y - pts[0].y;
@@ -539,7 +558,7 @@ function tryBuildSmoothCurve(
 
   const dotStart = dx * dStart.x + dy * dStart.y;
   const dotEnd = dx * dEnd.x + dy * dEnd.y;
-  if (dotStart < 14 || dotEnd < 14) return null;
+  if (dotStart < 4 || dotEnd < 4) return null;
 
   const isParallelEnds = Math.abs(dStart.x * dEnd.y - dStart.y * dEnd.x) < 0.1;
   let c1: Point;
@@ -568,18 +587,8 @@ function tryBuildSmoothCurve(
     const a = sampled[i];
     const b = sampled[i + 1];
     for (const box of boxes) {
-      const pad = box.id === source || box.id === target ? 0 : OBSTACLE_PAD - 1;
+      const pad = box.id === source || box.id === target ? 0 : 2;
       if (segmentIntersectsBox(a, b, box, pad)) {
-        return null;
-      }
-    }
-    for (const prev of routedSegments) {
-      if (
-        prev.edgeId !== edgeId &&
-        prev.source !== source &&
-        prev.target !== target &&
-        segmentsProperlyCross(a, b, prev.a, prev.b)
-      ) {
         return null;
       }
     }
@@ -603,6 +612,7 @@ interface VertexOccupant {
   sourceSide: HandleSide;
   target: string;
   targetSide: HandleSide;
+  styleKey: string;
   hasH: boolean;
   hasV: boolean;
 }
@@ -762,7 +772,7 @@ export function computeSmartEdgeRoutes(
   );
   if (rawValidEdges.length === 0) return results;
 
-  const MAX_SHARED_HUB_LEN = 160;
+  const MAX_SHARED_HUB_LEN = 36;
   const outHandleCounts = new Map<string, number>();
   const inHandleCounts = new Map<string, number>();
   const outMinGap = new Map<string, number>();
@@ -815,12 +825,12 @@ export function computeSmartEdgeRoutes(
 
   const outDesiredDist = new Map<string, number>();
   for (const [ok, gap] of outMinGap.entries()) {
-    const mid = Math.max(8, Math.min(Math.round(gap * 0.5), MAX_SHARED_HUB_LEN));
+    const mid = Math.max(6, Math.min(Math.round(gap * 0.45), MAX_SHARED_HUB_LEN));
     outDesiredDist.set(ok, mid);
   }
   const inDesiredDist = new Map<string, number>();
   for (const [ik, gap] of inMinGap.entries()) {
-    const mid = Math.max(8, Math.min(Math.round(gap * 0.5), MAX_SHARED_HUB_LEN));
+    const mid = Math.max(6, Math.min(Math.round(gap * 0.45), MAX_SHARED_HUB_LEN));
     inDesiredDist.set(ik, mid);
   }
 
@@ -900,7 +910,7 @@ export function computeSmartEdgeRoutes(
   );
   for (let i = 0; i < xEdges.length - 1; i += 1) {
     const gap = xEdges[i + 1] - xEdges[i];
-    if (gap >= 20) {
+    if (gap >= 4) {
       const mid = (xEdges[i] + xEdges[i + 1]) / 2;
       rawXs.push(mid);
       if (denseMode && gap >= 64) {
@@ -915,7 +925,7 @@ export function computeSmartEdgeRoutes(
   );
   for (let i = 0; i < yEdges.length - 1; i += 1) {
     const gap = yEdges[i + 1] - yEdges[i];
-    if (gap >= 20) {
+    if (gap >= 4) {
       const mid = (yEdges[i] + yEdges[i + 1]) / 2;
       rawYs.push(mid);
       if (denseMode && gap >= 64) {
@@ -929,13 +939,15 @@ export function computeSmartEdgeRoutes(
     rawYs.push(item.startStub.y, item.endStub.y);
   }
 
-  const xs = mergeSortedCoords(rawXs, 3);
-  const ys = mergeSortedCoords(rawYs, 3);
+  const xs = mergeSortedCoords(rawXs, 2);
+  const ys = mergeSortedCoords(rawYs, 2);
   const nx = xs.length;
   const ny = ys.length;
 
-  const blockedH = new Uint8Array(ny * Math.max(1, nx - 1));
-  const blockedV = new Uint8Array(Math.max(1, ny - 1) * nx);
+  const hardBlockedH = new Uint8Array(ny * Math.max(1, nx - 1));
+  const hardBlockedV = new Uint8Array(Math.max(1, ny - 1) * nx);
+  const softPadH = new Uint8Array(ny * Math.max(1, nx - 1));
+  const softPadV = new Uint8Array(Math.max(1, ny - 1) * nx);
   const eps = 0.5;
 
   for (let iy = 0; iy < ny; iy += 1) {
@@ -943,15 +955,25 @@ export function computeSmartEdgeRoutes(
     for (let ix = 0; ix < nx - 1; ix += 1) {
       const x0 = xs[ix];
       const x1 = xs[ix + 1];
+      const idx = iy * (nx - 1) + ix;
       for (const b of boxes) {
+        if (
+          y > b.y - HARD_OBSTACLE_PAD + eps &&
+          y < b.y + b.h + HARD_OBSTACLE_PAD - eps &&
+          x1 > b.x - HARD_OBSTACLE_PAD + eps &&
+          x0 < b.x + b.w + HARD_OBSTACLE_PAD - eps
+        ) {
+          hardBlockedH[idx] = 1;
+          softPadH[idx] = 1;
+          break;
+        }
         if (
           y > b.y - OBSTACLE_PAD + eps &&
           y < b.y + b.h + OBSTACLE_PAD - eps &&
           x1 > b.x - OBSTACLE_PAD + eps &&
           x0 < b.x + b.w + OBSTACLE_PAD - eps
         ) {
-          blockedH[iy * (nx - 1) + ix] = 1;
-          break;
+          softPadH[idx] = 1;
         }
       }
     }
@@ -962,15 +984,25 @@ export function computeSmartEdgeRoutes(
     const y1 = ys[iy + 1];
     for (let ix = 0; ix < nx; ix += 1) {
       const x = xs[ix];
+      const idx = iy * nx + ix;
       for (const b of boxes) {
+        if (
+          x > b.x - HARD_OBSTACLE_PAD + eps &&
+          x < b.x + b.w + HARD_OBSTACLE_PAD - eps &&
+          y1 > b.y - HARD_OBSTACLE_PAD + eps &&
+          y0 < b.y + b.h + HARD_OBSTACLE_PAD - eps
+        ) {
+          hardBlockedV[idx] = 1;
+          softPadV[idx] = 1;
+          break;
+        }
         if (
           x > b.x - OBSTACLE_PAD + eps &&
           x < b.x + b.w + OBSTACLE_PAD - eps &&
           y1 > b.y - OBSTACLE_PAD + eps &&
           y0 < b.y + b.h + OBSTACLE_PAD - eps
         ) {
-          blockedV[iy * nx + ix] = 1;
-          break;
+          softPadV[idx] = 1;
         }
       }
     }
@@ -997,9 +1029,7 @@ export function computeSmartEdgeRoutes(
     }
   }
 
-  const sortedEdges = [...validEdges].sort(
-    (a, b) => a.manhattan - b.manhattan || a.edge.id.localeCompare(b.edge.id)
-  );
+  const sortedEdges = [...validEdges];
 
   const hUsed = new Map<number, SegOccupant[]>();
   const vUsed = new Map<number, SegOccupant[]>();
@@ -1087,17 +1117,20 @@ export function computeSmartEdgeRoutes(
         if (nix < 0 || nix >= nx || niy < 0 || niy >= ny) continue;
 
         let isBlocked = false;
+        let isSoftPad = false;
         let segOccs: SegOccupant[] | undefined;
 
         if (nextDir === 0) {
           const segIx = dx > 0 ? ix : nix;
           const hKey = iy * (nx - 1) + segIx;
-          isBlocked = blockedH[hKey] === 1;
+          isBlocked = hardBlockedH[hKey] === 1;
+          isSoftPad = !isBlocked && softPadH[hKey] === 1;
           segOccs = hUsed.get(hKey);
         } else {
           const segIy = dy > 0 ? iy : niy;
           const vSegKey = segIy * nx + ix;
-          isBlocked = blockedV[vSegKey] === 1;
+          isBlocked = hardBlockedV[vSegKey] === 1;
+          isSoftPad = !isBlocked && softPadV[vSegKey] === 1;
           segOccs = vUsed.get(vSegKey);
         }
 
@@ -1105,7 +1138,9 @@ export function computeSmartEdgeRoutes(
 
         const stepLen =
           nextDir === 0 ? Math.abs(xs[nix] - xs[ix]) : Math.abs(ys[niy] - ys[iy]);
-        let stepCost = stepLen + (isBlocked ? EMERGENCY_OBSTACLE_COST : 0);
+        let stepCost =
+          stepLen +
+          (isBlocked ? EMERGENCY_OBSTACLE_COST : isSoftPad ? SOFT_PAD_PENALTY : 0);
 
         if (curDir !== nextDir) {
           stepCost += BEND_COST;
@@ -1142,7 +1177,13 @@ export function computeSmartEdgeRoutes(
                 !(o.source === source && o.sourceSide === srcSide))
           );
           if (!hasUnrelated) {
-            stepCost = stepLen * SHARED_ROAD_DISCOUNT + (isBlocked ? EMERGENCY_OBSTACLE_COST : 0);
+            stepCost =
+              stepLen * SHARED_ROAD_DISCOUNT +
+              (isBlocked
+                ? EMERGENCY_OBSTACLE_COST
+                : isSoftPad
+                ? SOFT_PAD_PENALTY * 0.5
+                : 0);
             if (curDir !== nextDir) {
               stepCost += BEND_COST * 0.5;
             }
@@ -1159,6 +1200,9 @@ export function computeSmartEdgeRoutes(
               const shares =
                 (occ.target === target && occ.targetSide === tgtSide) ||
                 (occ.source === source && occ.sourceSide === srcSide);
+              if (shares && occ.styleKey === styleKey) {
+                continue;
+              }
               stepCost += shares ? SHARED_ENDPOINT_CROSS_COST : CROSSING_COST;
             }
           }
@@ -1172,7 +1216,7 @@ export function computeSmartEdgeRoutes(
               (occ.target === target && occ.targetSide === tgtSide) ||
               (occ.source === source && occ.sourceSide === srcSide);
             if (!shares) {
-              stepCost += 2400;
+              stepCost += 350;
             }
           }
         }
@@ -1387,6 +1431,7 @@ export function computeSmartEdgeRoutes(
           sourceSide: srcSide,
           target: edge.target,
           targetSide: tgtSide,
+          styleKey,
           hasH,
           hasV,
         });
@@ -1675,7 +1720,6 @@ export function computeSmartEdgeRoutes(
     if (allowSmoothCurve && fullWaypoints.length >= 3) {
       const triedFull = tryBuildSmoothCurve(
         fullWaypoints,
-        edge.id,
         edge.source,
         edge.target,
         srcSide,
@@ -1683,7 +1727,6 @@ export function computeSmartEdgeRoutes(
         false,
         false,
         boxes,
-        routedSegments,
         []
       );
       if (triedFull) {
@@ -1807,7 +1850,6 @@ export function computeSmartEdgeRoutes(
 
           const triedAligned = tryBuildSmoothCurve(
             subPts,
-            edge.id,
             edge.source,
             edge.target,
             srcSide,
@@ -1815,7 +1857,6 @@ export function computeSmartEdgeRoutes(
             b0 > 0 || trimmedAtStart,
             b1 < lastIdx || trimmedAtEnd,
             boxes,
-            routedSegments,
             [],
             prefStartDir,
             prefEndDir
@@ -1833,7 +1874,6 @@ export function computeSmartEdgeRoutes(
             }
             const triedFallback = tryBuildSmoothCurve(
               subPts,
-              edge.id,
               edge.source,
               edge.target,
               srcSide,
@@ -1841,7 +1881,6 @@ export function computeSmartEdgeRoutes(
               b0 > 0 || trimmedAtStart,
               b1 < lastIdx || trimmedAtEnd,
               boxes,
-              routedSegments,
               [],
               fbStartDir,
               fbEndDir
