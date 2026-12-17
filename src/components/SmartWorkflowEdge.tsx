@@ -1,4 +1,4 @@
-import { createContext, memo, useContext } from 'react';
+import { createContext, memo, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -12,6 +12,7 @@ import {
   buildPathFromPieces,
   type RoutedEdgeResult,
 } from '../utils/smartEdgeRouter';
+import { WorkflowProgressContext } from '../utils/workflowProgressContext';
 
 export const EDGE_RECONNECT_RADIUS = 12;
 
@@ -32,6 +33,7 @@ function shiftAnchor(
 
 function SmartWorkflowEdgeComponent({
   id,
+  source,
   sourceX,
   sourceY,
   targetX,
@@ -42,10 +44,17 @@ function SmartWorkflowEdgeComponent({
   style,
   markerEnd,
   selected,
+  animated,
   type,
 }: EdgeProps<WorkflowEdge>) {
   const routeMap = useContext(SmartEdgeRoutesContext);
+  const progressCtx = useContext(WorkflowProgressContext);
   const route = routeMap.get(id);
+  const rawUid = useId().replace(/:/g, '');
+  const maskId = `mw-edge-mask-${rawUid}`;
+  const arrowMarkerId = `mw-edge-arrow-${rawUid}`;
+  const progressPathRef = useRef<SVGPathElement>(null);
+  const [frontierPt, setFrontierPt] = useState<{ x: number; y: number } | null>(null);
 
   let edgePath = '';
   let labelX = (sourceX + targetX) / 2;
@@ -97,21 +106,212 @@ function SmartWorkflowEdgeComponent({
     });
   }
 
+  const srcCompletion = progressCtx.completionByNodeId.get(source);
+  const progress = srcCompletion?.percent ?? 0;
+  const isComplete = Boolean(srcCompletion?.isComplete);
+  const isPartial = progress > 0 && progress < 100;
+  const isAnimatedFlow = animated !== false;
+
+  useLayoutEffect(() => {
+    if (!edgePath || !isPartial) {
+      setFrontierPt(null);
+      return;
+    }
+    const el = progressPathRef.current;
+    if (!el) {
+      setFrontierPt(null);
+      return;
+    }
+    try {
+      const total = el.getTotalLength();
+      if (Number.isFinite(total) && total > 0) {
+        const pt = el.getPointAtLength((total * progress) / 100);
+        setFrontierPt({ x: Math.round(pt.x * 10) / 10, y: Math.round(pt.y * 10) / 10 });
+        return;
+      }
+    } catch {
+      // Ignore unmounted or invalid SVG path measurements
+    }
+    setFrontierPt(null);
+  }, [edgePath, progress, isPartial]);
+
+  const customStroke =
+    typeof style?.stroke === 'string' && style.stroke.trim() ? style.stroke.trim() : null;
+  const sourceAccent = progressCtx.colorByNodeId.get(source) ?? '#6366f1';
+  const activeColor = selected
+    ? '#4f46e5'
+    : isComplete
+    ? customStroke ?? '#10b981'
+    : customStroke ?? sourceAccent;
+
+  const trackStyle =
+    progress > 0 && !selected
+      ? {
+          ...style,
+          strokeOpacity:
+            typeof style?.opacity === 'number' ? style.opacity * 0.34 : 0.34,
+        }
+      : style;
+
   const srcKnob = shiftAnchor(sourceX, sourceY, sourcePosition, EDGE_RECONNECT_RADIUS);
   const tgtKnob = shiftAnchor(targetX, targetY, targetPosition, EDGE_RECONNECT_RADIUS);
+  const arrivalAnchor = shiftAnchor(targetX, targetY, targetPosition, 4);
   const isStartTrimmed = Boolean(route?.trimmedAtStart && !selected);
   const isEndTrimmed = Boolean(route?.trimmedAtEnd && !selected);
+
+  const hasUserLabel = Boolean(label);
+  const showAutoBadge = !hasUserLabel && Boolean(edgePath) && progress > 0;
+  const resolvedMarkerEnd =
+    showMarkerEnd && isComplete && !selected && !customStroke
+      ? `url(#${arrowMarkerId})`
+      : showMarkerEnd
+      ? markerEnd
+      : undefined;
 
   return (
     <>
       {edgePath && (
-        <BaseEdge
-          id={id}
-          path={edgePath}
-          markerEnd={showMarkerEnd ? markerEnd : undefined}
-          style={style}
-          interactionWidth={24}
-        />
+        <g style={{ opacity: style?.opacity, transition: style?.transition }}>
+          {(progress > 0 || (isComplete && !selected && !customStroke)) && (
+            <defs>
+              {progress > 0 && (
+                <mask
+                  id={maskId}
+                  maskUnits="userSpaceOnUse"
+                  x="-100000"
+                  y="-100000"
+                  width="200000"
+                  height="200000"
+                >
+                  <path
+                    d={edgePath}
+                    pathLength={100}
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeWidth={14}
+                    strokeLinecap="round"
+                    strokeDasharray={`${progress} 102`}
+                    style={{ transition: 'stroke-dasharray 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+                  />
+                </mask>
+              )}
+              {isComplete && !selected && !customStroke && (
+                <marker
+                  id={arrowMarkerId}
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6.5"
+                  markerHeight="6.5"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill={activeColor} />
+                </marker>
+              )}
+            </defs>
+          )}
+
+          <BaseEdge
+            id={id}
+            path={edgePath}
+            markerEnd={resolvedMarkerEnd}
+            style={trackStyle}
+            className="mizwork-edge-track"
+            interactionWidth={24}
+          />
+
+          {progress > 0 && (
+            <g pointerEvents="none">
+              {/* Soft glow halo along completed section */}
+              <path
+                d={edgePath}
+                pathLength={100}
+                fill="none"
+                stroke={activeColor}
+                strokeWidth={selected ? 7.5 : 6}
+                strokeOpacity={isComplete ? 0.22 : 0.18}
+                strokeLinecap="round"
+                strokeDasharray={`${progress} 102`}
+                style={{ transition: 'stroke-dasharray 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+              />
+
+              {/* Crisp progress fill */}
+              <path
+                ref={progressPathRef}
+                d={edgePath}
+                pathLength={100}
+                fill="none"
+                stroke={activeColor}
+                strokeWidth={selected ? 3.2 : 2.6}
+                strokeLinecap="round"
+                strokeDasharray={`${progress} 102`}
+                style={{ transition: 'stroke-dasharray 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+              />
+
+              {/* Animated energy stream inside the completed segment */}
+              {isAnimatedFlow && (
+                <g mask={`url(#${maskId})`}>
+                  <path
+                    d={edgePath}
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeOpacity={isComplete ? 0.78 : 0.72}
+                    strokeWidth={isComplete ? 2.2 : 1.9}
+                    strokeLinecap="round"
+                    className="mizwork-edge-stream"
+                  />
+                </g>
+              )}
+
+              {/* Partial readiness frontier beacon */}
+              {isPartial && frontierPt && (
+                <g>
+                  <circle
+                    cx={frontierPt.x}
+                    cy={frontierPt.y}
+                    r={6.5}
+                    fill={activeColor}
+                    className={isAnimatedFlow ? 'mizwork-frontier-halo' : undefined}
+                    fillOpacity={0.28}
+                  />
+                  <circle
+                    cx={frontierPt.x}
+                    cy={frontierPt.y}
+                    r={3.4}
+                    fill={activeColor}
+                    stroke="#ffffff"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              )}
+
+              {/* 100% Complete: smooth traveling pulse + target arrival ring */}
+              {isComplete && isAnimatedFlow && (
+                <>
+                  <circle
+                    r={3.3}
+                    fill="#ffffff"
+                    stroke={activeColor}
+                    strokeWidth={1.6}
+                  >
+                    <animateMotion dur="1.75s" repeatCount="indefinite" path={edgePath} />
+                  </circle>
+                  {!isEndTrimmed && (
+                    <circle
+                      cx={arrivalAnchor.x}
+                      cy={arrivalAnchor.y}
+                      r={5.5}
+                      fill="none"
+                      stroke={activeColor}
+                      strokeWidth={1.8}
+                      className="mizwork-arrival-ring"
+                    />
+                  )}
+                </>
+              )}
+            </g>
+          )}
+        </g>
       )}
       <circle
         cx={srcKnob.x}
@@ -127,7 +327,7 @@ function SmartWorkflowEdgeComponent({
         pointerEvents="none"
         className={`flowgrid-edge-endpoint ${isEndTrimmed ? 'flowgrid-edge-endpoint--trimmed' : ''}`}
       />
-      {label && (
+      {(hasUserLabel || showAutoBadge) && (
         <EdgeLabelRenderer>
           <div
             onClick={
@@ -142,15 +342,37 @@ function SmartWorkflowEdgeComponent({
               opacity: style?.opacity,
               transition: style?.transition,
             }}
-            className={`nodrag nopan rounded-md border px-2 py-0.5 text-[11px] font-semibold shadow-sm transition-colors ${
+            className={`nodrag nopan inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold shadow-sm transition-colors ${
               edgePath ? '' : 'cursor-pointer '
             }${
               selected
                 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/90 dark:text-indigo-200'
+                : isComplete
+                ? 'border-emerald-300/90 bg-emerald-50/95 text-emerald-800 dark:border-emerald-700/80 dark:bg-emerald-950/90 dark:text-emerald-200'
                 : 'border-slate-300/90 bg-white/95 text-slate-800 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-100'
             }`}
           >
-            {label}
+            {hasUserLabel && <span>{label}</span>}
+            {progress > 0 && (
+              <span
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold leading-none ${
+                  isComplete
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                    : 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isComplete
+                      ? 'bg-emerald-500'
+                      : isAnimatedFlow
+                      ? 'animate-pulse bg-indigo-500'
+                      : 'bg-indigo-500'
+                  }`}
+                />
+                {isComplete ? (hasUserLabel ? '100%' : 'Ready 100%') : `${progress}%`}
+              </span>
+            )}
           </div>
         </EdgeLabelRenderer>
       )}

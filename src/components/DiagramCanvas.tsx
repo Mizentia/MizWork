@@ -6,6 +6,8 @@ import {
   useState,
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type TouchEvent as ReactTouchEvent,
 } from 'react';
 import {
   Background,
@@ -20,6 +22,7 @@ import {
   type EdgeMouseHandler,
   type HandleType,
   type IsValidConnection,
+  type NodeChange,
   type NodeMouseHandler,
   type OnConnectStart,
   type OnMove,
@@ -75,11 +78,13 @@ import {
 } from '../utils/collision';
 import { computeSmartEdgeRoutes } from '../utils/smartEdgeRouter';
 import {
+  computeWorkflowProgress,
   getOppositeHandle,
   isValidDirectionalConnection,
   matchesCardFilters,
   type HandleSide,
 } from '../utils/projectValidation';
+import { WorkflowProgressContext } from '../utils/workflowProgressContext';
 
 const PALETTE_ITEMS: { type: CardType; label: string; color: string; Icon: typeof CheckSquare }[] = [
   { type: 'task', label: 'Task', color: '#6366f1', Icon: CheckSquare },
@@ -173,6 +178,18 @@ export function DiagramCanvas() {
   const viewportSaveTimerRef = useRef<number | null>(null);
   const lastPanTickRef = useRef(panToNodeTick);
   const settleTimerRef = useRef<number | null>(null);
+  const isDraggingNodeRef = useRef(false);
+  const suppressClickRef = useRef<{ nodeId: string; until: number } | null>(null);
+  const touchActiveRef = useRef(false);
+  const touchEndTimerRef = useRef<number | null>(null);
+  const touchTapRef = useRef<{
+    id: number;
+    nodeId: string;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const lastTouchTapRef = useRef<{ nodeId: string; until: number } | null>(null);
 
   const smartEdgeRoutes = useMemo(() => {
     if (!activeProject) return new Map();
@@ -181,6 +198,13 @@ export function DiagramCanvas() {
       : activeProject.edges;
     return computeSmartEdgeRoutes(activeProject.nodes, edgesToRoute);
   }, [activeProject?.nodes, activeProject?.edges, reconnectingEdgeId]);
+
+  const workflowProgress = useMemo(() => {
+    if (!activeProject) {
+      return computeWorkflowProgress([], []);
+    }
+    return computeWorkflowProgress(activeProject.nodes, activeProject.edges);
+  }, [activeProject?.nodes, activeProject?.edges]);
 
   const flushPendingViewport = useCallback(() => {
     if (viewportSaveTimerRef.current !== null) {
@@ -326,6 +350,10 @@ export function DiagramCanvas() {
         window.clearTimeout(settleTimerRef.current);
         settleTimerRef.current = null;
       }
+      if (touchEndTimerRef.current !== null) {
+        window.clearTimeout(touchEndTimerRef.current);
+        touchEndTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -433,8 +461,33 @@ export function DiagramCanvas() {
     [screenToFlowPosition, addCard]
   );
 
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<WorkflowNode>[]) => {
+      const sup = suppressClickRef.current;
+      if (sup && Date.now() < sup.until) {
+        const filtered = changes.filter(
+          (c) => !(c.type === 'select' && c.selected && c.id === sup.nodeId)
+        );
+        if (filtered.length === 0) return;
+        onNodesChange(filtered);
+        return;
+      }
+      onNodesChange(changes);
+    },
+    [onNodesChange]
+  );
+
   const handleNodeClick: NodeMouseHandler<WorkflowNode> = useCallback(
     (event, node) => {
+      const sup = suppressClickRef.current;
+      if (sup && sup.nodeId === node.id && Date.now() < sup.until) {
+        return;
+      }
+      const lastTap = lastTouchTapRef.current;
+      if (lastTap && lastTap.nodeId === node.id && Date.now() < lastTap.until) {
+        lastTouchTapRef.current = null;
+        return;
+      }
       setContextMenu(null);
       if (event.shiftKey) return;
       setSelectedNodeId(node.id);
@@ -508,6 +561,9 @@ export function DiagramCanvas() {
   const handleNodeContextMenu: NodeMouseHandler<WorkflowNode> = useCallback(
     (event, node) => {
       event.preventDefault();
+      if (touchActiveRef.current) {
+        return;
+      }
       setContextMenu({
         kind: 'node',
         x: event.clientX,
@@ -548,7 +604,112 @@ export function DiagramCanvas() {
     [screenToFlowPosition]
   );
 
+  const handlePointerDownCapture = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse') {
+      if (touchEndTimerRef.current !== null) {
+        window.clearTimeout(touchEndTimerRef.current);
+        touchEndTimerRef.current = null;
+      }
+      touchActiveRef.current = false;
+    }
+  }, []);
+
+  const handleTouchStartCapture = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    if (touchEndTimerRef.current !== null) {
+      window.clearTimeout(touchEndTimerRef.current);
+      touchEndTimerRef.current = null;
+    }
+    touchActiveRef.current = true;
+
+    if (e.touches.length !== 1) {
+      touchTapRef.current = null;
+      return;
+    }
+
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest('.nodrag, .react-flow__handle, button, input, textarea, select')) {
+      touchTapRef.current = null;
+      return;
+    }
+
+    const nodeEl = target.closest('.react-flow__node[data-id]') as HTMLElement | null;
+    const nodeId = nodeEl?.dataset.id;
+    if (!nodeId) {
+      touchTapRef.current = null;
+      return;
+    }
+
+    const t = e.touches[0];
+    touchTapRef.current = {
+      id: t.identifier,
+      nodeId,
+      startX: t.clientX,
+      startY: t.clientY,
+      moved: false,
+    };
+  }, []);
+
+  const handleTouchMoveCapture = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    const tap = touchTapRef.current;
+    if (!tap || tap.moved) return;
+
+    if (e.touches.length !== 1) {
+      tap.moved = true;
+      return;
+    }
+
+    const t = Array.from(e.touches).find((item) => item.identifier === tap.id);
+    if (!t || Math.hypot(t.clientX - tap.startX, t.clientY - tap.startY) > 6) {
+      tap.moved = true;
+    }
+  }, []);
+
+  const scheduleTouchInactive = useCallback(() => {
+    if (touchEndTimerRef.current !== null) {
+      window.clearTimeout(touchEndTimerRef.current);
+    }
+    touchEndTimerRef.current = window.setTimeout(() => {
+      touchEndTimerRef.current = null;
+      touchActiveRef.current = false;
+    }, 450);
+  }, []);
+
+  const handleTouchEndCapture = useCallback(
+    (e: ReactTouchEvent<HTMLDivElement>) => {
+      if (e.touches.length === 0) {
+        scheduleTouchInactive();
+      }
+      const tap = touchTapRef.current;
+      if (!tap) return;
+
+      const t = Array.from(e.changedTouches).find((item) => item.identifier === tap.id);
+      if (!t) return;
+
+      touchTapRef.current = null;
+      if (
+        !tap.moved &&
+        !isDraggingNodeRef.current &&
+        Math.hypot(t.clientX - tap.startX, t.clientY - tap.startY) <= 6
+      ) {
+        lastTouchTapRef.current = { nodeId: tap.nodeId, until: Date.now() + 450 };
+        setContextMenu(null);
+        setSelectedNodeId(tap.nodeId);
+      }
+    },
+    [scheduleTouchInactive, setSelectedNodeId]
+  );
+
+  const handleTouchCancelCapture = useCallback(() => {
+    touchTapRef.current = null;
+    isDraggingNodeRef.current = false;
+    scheduleTouchInactive();
+  }, [scheduleTouchInactive]);
+
   const handleNodeDragStart: OnNodeDrag<WorkflowNode> = useCallback(() => {
+    isDraggingNodeRef.current = true;
+    if (touchTapRef.current) {
+      touchTapRef.current.moved = true;
+    }
     setContextMenu(null);
     wasBoundedOnDragRef.current = false;
     setDraggingBoundedIds(new Set());
@@ -639,6 +800,8 @@ export function DiagramCanvas() {
 
   const handleNodeDragStop: OnNodeDrag<WorkflowNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
+      isDraggingNodeRef.current = false;
+      suppressClickRef.current = { nodeId: draggedNode.id, until: Date.now() + 380 };
       const wasBounded = wasBoundedOnDragRef.current;
       wasBoundedOnDragRef.current = false;
       setDraggingOverlapIds(new Set());
@@ -744,8 +907,14 @@ export function DiagramCanvas() {
     <div
       ref={wrapperRef}
       data-expected-handle={expectedTargetHandle ?? ''}
+      onPointerDownCapture={handlePointerDownCapture}
+      onTouchStartCapture={handleTouchStartCapture}
+      onTouchMoveCapture={handleTouchMoveCapture}
+      onTouchEndCapture={handleTouchEndCapture}
+      onTouchCancelCapture={handleTouchCancelCapture}
       className="relative h-full w-full flex-1"
     >
+      <WorkflowProgressContext.Provider value={workflowProgress}>
       <SmartEdgeRoutesContext.Provider value={smartEdgeRoutes}>
         <ReactFlow
           nodes={filteredNodes}
@@ -758,8 +927,11 @@ export function DiagramCanvas() {
           connectionRadius={28}
           connectionLineType={ConnectionLineType.SmoothStep}
           elevateEdgesOnSelect
+          selectNodesOnDrag={false}
+          nodeDragThreshold={6}
+          nodeClickDistance={6}
           isValidConnection={isValidConnection}
-        onNodesChange={onNodesChange}
+        onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onConnectStart={handleConnectStart}
@@ -1116,6 +1288,7 @@ export function DiagramCanvas() {
         </Panel>
       </ReactFlow>
       </SmartEdgeRoutesContext.Provider>
+      </WorkflowProgressContext.Provider>
 
       {/* Empty Canvas Onboarding Overlay */}
       {activeProject.nodes.length === 0 && (

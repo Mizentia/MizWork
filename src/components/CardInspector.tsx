@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { CardType, TaskPriority, TaskStatus } from '../types/workflow';
+import { getCardCompletion } from '../utils/projectValidation';
 import { EdgeInspector } from './EdgeInspector';
 
 const COLOR_SWATCHES = [
@@ -337,9 +338,22 @@ export function CardInspector() {
 
           {/* Subtasks Checklist */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Subtasks ({data.subtasks.filter((s) => s.done).length}/{data.subtasks.length})
-            </label>
+            {(() => {
+              const completion = getCardCompletion(data);
+              return (
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Subtasks ({data.subtasks.filter((s) => s.done).length}/{data.subtasks.length}
+                    {data.subtasks.length > 0 ? ` · ${completion.percent}%` : ''})
+                  </label>
+                  {completion.hasSubtasks && completion.isComplete && (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      100% Complete
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             <div className="space-y-1.5">
               {data.subtasks.map((st) => (
                 <div

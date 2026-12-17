@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useContext } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
   Calendar,
@@ -7,12 +7,14 @@ import {
   Flag,
   GitBranch,
   Plus,
+  Sparkles,
   StickyNote,
   User,
 } from 'lucide-react';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { CardType, TaskPriority, TaskStatus, WorkflowNode } from '../types/workflow';
-import { getInitials, isOverdue } from '../utils/projectValidation';
+import { getCardCompletion, getInitials, isOverdue } from '../utils/projectValidation';
+import { WorkflowProgressContext } from '../utils/workflowProgressContext';
 
 const STATUS_META: Record<TaskStatus, { label: string; badge: string }> = {
   todo: {
@@ -51,15 +53,20 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
   const addConnectedCard = useWorkflowStore((s) => s.addConnectedCard);
   const cycleCardStatus = useWorkflowStore((s) => s.cycleCardStatus);
+  const progressCtx = useContext(WorkflowProgressContext);
 
   const statusInfo = STATUS_META[data.status] ?? STATUS_META.todo;
   const typeInfo = TYPE_META[data.cardType] ?? TYPE_META.task;
   const TypeIcon = typeInfo.Icon;
   const priorityDot = PRIORITY_DOT[data.priority] ?? PRIORITY_DOT.medium;
 
-  const totalSubtasks = data.subtasks?.length ?? 0;
-  const completedSubtasks = data.subtasks?.filter((s) => s.done).length ?? 0;
-  const progressPct = totalSubtasks > 0 ? Math.round((completedSubtasks / totalSubtasks) * 100) : 0;
+  const completion = progressCtx.completionByNodeId.get(id) ?? getCardCompletion(data);
+  const upstream = progressCtx.upstreamByNodeId.get(id);
+  const isComplete = completion.isComplete;
+  const isFocusUnlocked = Boolean(upstream?.isFocusUnlocked);
+  const totalSubtasks = completion.totalCount;
+  const completedSubtasks = completion.doneCount;
+  const progressPct = completion.percent;
   const overdue = isOverdue(data.dueDate, data.status);
   const tags = data.tags ?? [];
 
@@ -68,6 +75,10 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
       className={`group relative w-[264px] rounded-2xl border bg-white text-slate-800 shadow-sm transition-all duration-150 dark:bg-slate-900 dark:text-slate-100 ${
         selected
           ? 'border-indigo-500 ring-4 ring-indigo-500/20 shadow-lg'
+          : isFocusUnlocked
+          ? 'mizwork-card-focus-glow border-emerald-400/90 dark:border-emerald-500/80'
+          : isComplete
+          ? 'border-emerald-300/85 hover:border-emerald-400 hover:shadow-md dark:border-emerald-800/80 dark:hover:border-emerald-700'
           : 'border-slate-200/90 hover:border-slate-300 hover:shadow-md dark:border-slate-800 dark:hover:border-slate-700'
       }`}
     >
@@ -104,11 +115,23 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
       </button>
 
       <div className="p-3.5">
-        {/* Header Row: Type + Clickable Status Badge */}
+        {/* Header Row: Type + Focus/Done Badge + Clickable Status Badge */}
         <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            <TypeIcon className="h-3.5 w-3.5" style={{ color: data.color || '#6366f1' }} />
-            <span>{typeInfo.label}</span>
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <TypeIcon className="h-3.5 w-3.5 shrink-0" style={{ color: data.color || '#6366f1' }} />
+            <span className="truncate">{typeInfo.label}</span>
+            {isFocusUnlocked && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-normal text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                Focus
+              </span>
+            )}
+            {!isFocusUnlocked && isComplete && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-normal text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                <Sparkles className="h-2.5 w-2.5" />
+                100%
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -141,11 +164,13 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
           <div className="mt-3">
             <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                <CheckCircle2
+                  className={`h-3 w-3 ${isComplete ? 'text-emerald-500' : 'text-slate-400'}`}
+                />
                 Subtasks
               </span>
-              <span>
-                {completedSubtasks}/{totalSubtasks}
+              <span className={isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
+                {completedSubtasks}/{totalSubtasks} · {progressPct}%
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -153,7 +178,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                 className="h-full rounded-full transition-all duration-300"
                 style={{
                   width: `${progressPct}%`,
-                  backgroundColor: progressPct === 100 ? '#10b981' : data.color || '#6366f1',
+                  backgroundColor: isComplete ? '#10b981' : data.color || '#6366f1',
                 }}
               />
             </div>

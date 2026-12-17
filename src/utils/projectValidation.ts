@@ -8,6 +8,7 @@ import type {
   Subtask,
   TaskPriority,
   TaskStatus,
+  WorkflowCardData,
   WorkflowEdge,
   WorkflowNode,
 } from '../types/workflow';
@@ -63,6 +64,119 @@ export function isValidDirectionalConnection(
   const srcSide = normalizeHandleSide(sourceHandle, 'right');
   const tgtSide = normalizeHandleSide(targetHandle, 'left');
   return getOppositeHandle(srcSide) === tgtSide;
+}
+
+export interface CardCompletionInfo {
+  percent: number;
+  isComplete: boolean;
+  doneCount: number;
+  totalCount: number;
+  hasSubtasks: boolean;
+}
+
+export interface NodeUpstreamProgress {
+  incomingCount: number;
+  readyIncomingCount: number;
+  maxIncomingPercent: number;
+  isFocusUnlocked: boolean;
+}
+
+export interface WorkflowProgressSnapshot {
+  completionByNodeId: Map<string, CardCompletionInfo>;
+  upstreamByNodeId: Map<string, NodeUpstreamProgress>;
+  colorByNodeId: Map<string, string>;
+}
+
+const STATUS_PROGRESS_FALLBACK: Record<TaskStatus, number> = {
+  todo: 0,
+  in_progress: 50,
+  review: 80,
+  done: 100,
+};
+
+/**
+ * Computes card completion percentage (0..100). Cards that contain subtasks
+ * reach 100% only when every subtask is marked done.
+ */
+export function getCardCompletion(data: WorkflowCardData): CardCompletionInfo {
+  const subtasks = Array.isArray(data.subtasks) ? data.subtasks : [];
+  const totalCount = subtasks.length;
+
+  if (totalCount > 0) {
+    const doneCount = subtasks.filter((st) => Boolean(st.done)).length;
+    const isComplete = doneCount === totalCount;
+    const percent = isComplete
+      ? 100
+      : Math.min(99, Math.round((doneCount / totalCount) * 100));
+    return {
+      percent,
+      isComplete,
+      doneCount,
+      totalCount,
+      hasSubtasks: true,
+    };
+  }
+
+  const percent = STATUS_PROGRESS_FALLBACK[data.status] ?? 0;
+  return {
+    percent,
+    isComplete: percent === 100,
+    doneCount: percent === 100 ? 1 : 0,
+    totalCount: 0,
+    hasSubtasks: false,
+  };
+}
+
+/**
+ * Evaluates completion and upstream readiness across the workflow graph so
+ * outgoing edges and unlocked target cards reflect live cascade state.
+ */
+export function computeWorkflowProgress(
+  nodes: WorkflowNode[],
+  edges: WorkflowEdge[]
+): WorkflowProgressSnapshot {
+  const completionByNodeId = new Map<string, CardCompletionInfo>();
+  const colorByNodeId = new Map<string, string>();
+  const upstreamByNodeId = new Map<string, NodeUpstreamProgress>();
+
+  for (const node of nodes) {
+    completionByNodeId.set(node.id, getCardCompletion(node.data));
+    colorByNodeId.set(node.id, node.data.color || '#6366f1');
+  }
+
+  const incomingSources = new Map<string, string[]>();
+  for (const node of nodes) {
+    incomingSources.set(node.id, []);
+  }
+  for (const edge of edges) {
+    if (edge.source === edge.target) continue;
+    if (!completionByNodeId.has(edge.source) || !completionByNodeId.has(edge.target)) continue;
+    incomingSources.get(edge.target)!.push(edge.source);
+  }
+
+  for (const node of nodes) {
+    const sources = incomingSources.get(node.id) ?? [];
+    const own = completionByNodeId.get(node.id)!;
+    let readyIncomingCount = 0;
+    let maxIncomingPercent = 0;
+
+    for (const srcId of sources) {
+      const srcInfo = completionByNodeId.get(srcId);
+      if (!srcInfo) continue;
+      if (srcInfo.isComplete) readyIncomingCount += 1;
+      if (srcInfo.percent > maxIncomingPercent) maxIncomingPercent = srcInfo.percent;
+    }
+
+    const incomingCount = sources.length;
+    upstreamByNodeId.set(node.id, {
+      incomingCount,
+      readyIncomingCount,
+      maxIncomingPercent,
+      isFocusUnlocked: incomingCount > 0 && readyIncomingCount === incomingCount && !own.isComplete,
+    });
+  }
+
+  return { completionByNodeId, upstreamByNodeId, colorByNodeId };
 }
 
 export function getInitials(name: string): string {

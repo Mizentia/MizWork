@@ -24,7 +24,7 @@ import type {
   TaskStatus,
   WorkflowNode,
 } from '../types/workflow';
-import { getInitials, isOverdue, matchesCardFilters } from '../utils/projectValidation';
+import { getCardCompletion, getInitials, isOverdue, matchesCardFilters } from '../utils/projectValidation';
 
 const DEFAULT_COLUMNS: { id: TaskStatus; title: string; dot: string }[] = [
   { id: 'todo', title: 'To Do', dot: 'bg-slate-400' },
@@ -97,6 +97,8 @@ export function BoardView() {
   const pendingScrollRef = useRef<{ projectId: string; scrollLeft: number } | null>(null);
   const activePointerCleanupRef = useRef<(() => void) | null>(null);
   const lastPanTickRef = useRef(panToNodeTick);
+  const touchCardPressRef = useRef(false);
+  const touchPressTimerRef = useRef<number | null>(null);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
@@ -134,6 +136,10 @@ export function BoardView() {
     window.addEventListener('pagehide', flushScroll);
     return () => {
       activePointerCleanupRef.current?.();
+      if (touchPressTimerRef.current !== null) {
+        window.clearTimeout(touchPressTimerRef.current);
+        touchPressTimerRef.current = null;
+      }
       flushScroll();
       window.removeEventListener('beforeunload', flushScroll);
       window.removeEventListener('pagehide', flushScroll);
@@ -353,6 +359,15 @@ export function BoardView() {
     const offsetX = startX - rect.left;
     const offsetY = startY - rect.top;
     const isTouch = e.pointerType !== 'mouse';
+    if (isTouch) {
+      if (touchPressTimerRef.current !== null) {
+        window.clearTimeout(touchPressTimerRef.current);
+        touchPressTimerRef.current = null;
+      }
+      touchCardPressRef.current = true;
+    } else {
+      touchCardPressRef.current = false;
+    }
 
     let started = false;
     let cancelled = false;
@@ -428,6 +443,15 @@ export function BoardView() {
       if (activePointerCleanupRef.current === cleanup) {
         activePointerCleanupRef.current = null;
       }
+      if (isTouch) {
+        if (touchPressTimerRef.current !== null) {
+          window.clearTimeout(touchPressTimerRef.current);
+        }
+        touchPressTimerRef.current = window.setTimeout(() => {
+          touchPressTimerRef.current = null;
+          touchCardPressRef.current = false;
+        }, 380);
+      }
     };
 
     const onUp = () => {
@@ -462,7 +486,7 @@ export function BoardView() {
         setCardDropTarget(null);
         setTimeout(() => {
           justDraggedRef.current = false;
-        }, 50);
+        }, 350);
       }
     };
 
@@ -489,6 +513,15 @@ export function BoardView() {
     const startX = e.clientX;
     const startY = e.clientY;
     const isTouch = e.pointerType !== 'mouse';
+    if (isTouch) {
+      if (touchPressTimerRef.current !== null) {
+        window.clearTimeout(touchPressTimerRef.current);
+        touchPressTimerRef.current = null;
+      }
+      touchCardPressRef.current = true;
+    } else {
+      touchCardPressRef.current = false;
+    }
 
     let started = false;
     let cancelled = false;
@@ -538,6 +571,15 @@ export function BoardView() {
       window.removeEventListener('pointercancel', onUp);
       if (activePointerCleanupRef.current === cleanup) {
         activePointerCleanupRef.current = null;
+      }
+      if (isTouch) {
+        if (touchPressTimerRef.current !== null) {
+          window.clearTimeout(touchPressTimerRef.current);
+        }
+        touchPressTimerRef.current = window.setTimeout(() => {
+          touchPressTimerRef.current = null;
+          touchCardPressRef.current = false;
+        }, 380);
       }
     };
 
@@ -798,9 +840,9 @@ export function BoardView() {
                   className="flex flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5"
                 >
                   {cards.map((node) => {
-                    const subtasks = node.data.subtasks ?? [];
-                    const total = subtasks.length;
-                    const done = subtasks.filter((s) => s.done).length;
+                    const completion = getCardCompletion(node.data);
+                    const total = completion.totalCount;
+                    const done = completion.doneCount;
                     const isSelected = selectedNodeId === node.id;
                     const prio = PRIORITY_BADGE[node.data.priority] ?? PRIORITY_BADGE.medium;
                     const overdue = isOverdue(node.data.dueDate, node.data.status);
@@ -841,6 +883,13 @@ export function BoardView() {
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
+                            if (
+                              dragStateRef.current.activeDrag ||
+                              justDraggedRef.current ||
+                              touchCardPressRef.current
+                            ) {
+                              return;
+                            }
                             setContextMenu({
                               kind: 'node',
                               x: e.clientX,
@@ -848,7 +897,7 @@ export function BoardView() {
                               nodeId: node.id,
                             });
                           }}
-                          className={`group cursor-grab rounded-xl border bg-white p-3.5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:cursor-grabbing dark:bg-slate-900 ${
+                          className={`group select-none [-webkit-touch-callout:none] cursor-grab rounded-xl border bg-white p-3.5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:cursor-grabbing dark:bg-slate-900 ${
                             isBeingDragged
                               ? 'scale-[0.97] border-dashed border-indigo-400/80 bg-indigo-50/30 opacity-40 dark:border-indigo-500/50 dark:bg-indigo-950/25'
                               : recentlyMovedId === node.id
@@ -913,9 +962,19 @@ export function BoardView() {
                           <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                             <div className="flex items-center gap-2">
                               {total > 0 && (
-                                <span className="inline-flex items-center gap-1 font-medium">
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                                  {done}/{total}
+                                <span
+                                  className={`inline-flex items-center gap-1 font-medium ${
+                                    completion.isComplete
+                                      ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                                      : ''
+                                  }`}
+                                >
+                                  <CheckCircle2
+                                    className={`h-3.5 w-3.5 ${
+                                      completion.isComplete ? 'text-emerald-500' : 'text-slate-400'
+                                    }`}
+                                  />
+                                  {done}/{total} ({completion.percent}%)
                                 </span>
                               )}
                               {node.data.dueDate && (
