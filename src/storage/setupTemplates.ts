@@ -505,12 +505,55 @@ export const FIREBASE_RTDB_RULES_JSON = `{
   }
 }`;
 
-export const GOOGLE_DRIVE_SETUP_STEPS: string[] = [
-  'Open Google Cloud Console (console.cloud.google.com) and create or pick a project.',
-  'Enable the Google Drive API under "APIs & Services -> Library".',
-  'Configure "OAuth consent screen" (External) and add scope: https://www.googleapis.com/auth/drive.file (plus your email as a Test User while in testing mode).',
-  'Go to "Credentials -> Create Credentials -> OAuth client ID" (Web application) and add your MizWork URL under Authorized JavaScript origins (e.g., http://localhost:5173 or your deployed domain).',
-  'Paste the OAuth Client ID below and click "Sign in with Google". For public live share links, also go to "Create Credentials -> API key" (starts with AIza..., NOT OAuth Client Secret GOCSPX-...), restrict it to Google Drive API (and add https://mizentia.github.io/* if using website restrictions), then paste it into Google Cloud API Key.',
+export interface GoogleDriveSetupStep {
+  badge: string;
+  title: string;
+  detail: string;
+  actionUrl?: string;
+  actionLabel?: string;
+}
+
+export const GOOGLE_DRIVE_SETUP_STEPS: GoogleDriveSetupStep[] = [
+  {
+    badge: 'Project',
+    title: 'Open Google Cloud Console',
+    detail:
+      'Sign in to Google Cloud Console and select or create a free project for your personal MizWork storage.',
+    actionUrl: 'https://console.cloud.google.com/',
+    actionLabel: 'Open Cloud Console',
+  },
+  {
+    badge: 'Enable API · Once',
+    title: 'Enable Google Drive API (Library page)',
+    detail:
+      'In APIs & Services -> Library, search for "Google Drive API" and click Enable (one-time setup per project before creating credentials).',
+    actionUrl: 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+    actionLabel: 'Open Drive API Library',
+  },
+  {
+    badge: 'OAuth Consent',
+    title: 'Configure OAuth Consent Screen',
+    detail:
+      'Under OAuth consent screen (External), add scope https://www.googleapis.com/auth/drive.file and add your Gmail under Test users while in Testing mode.',
+    actionUrl: 'https://console.cloud.google.com/apis/credentials/consent',
+    actionLabel: 'Open Consent Screen',
+  },
+  {
+    badge: 'For Owner Sign-In',
+    title: 'Create OAuth Client ID (Credentials page)',
+    detail:
+      'Go to APIs & Services -> Credentials -> + Create Credentials -> OAuth client ID (Web application). Add your current MizWork origin under Authorized JavaScript origins, paste the Client ID (...apps.googleusercontent.com) on the left above, then click "Sign in with Google". (Ignore the GOCSPX-... Client Secret.)',
+    actionUrl: 'https://console.cloud.google.com/apis/credentials',
+    actionLabel: 'Open Credentials Page',
+  },
+  {
+    badge: 'For Live Share Links',
+    title: 'Create AIza... API Key (Credentials page)',
+    detail:
+      'On the same Credentials page, click + Create Credentials -> API key. Copy the key starting with AIza... into "Google Cloud API Key" above. Recommended: edit the key -> API restrictions -> restrict to Google Drive API (if using Website restrictions, allow <your-origin>/*). Finally click Test Connection -> Save & Activate.',
+    actionUrl: 'https://console.cloud.google.com/apis/credentials',
+    actionLabel: 'Create API Key',
+  },
 ];
 
 export const CUSTOM_API_CONTRACT_SUMMARY = `Required Owner Endpoints (Authorization: Bearer <apiKey>):

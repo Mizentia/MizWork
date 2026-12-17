@@ -9,6 +9,7 @@ import {
   Copy,
   Database,
   DownloadCloud,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
@@ -885,7 +886,7 @@ export function StorageSettingsModal({
                 >
                   <span className="flex items-center gap-2">
                     <Cloud className="h-4 w-4 text-sky-500" />
-                    How to Create Your Free Google Cloud OAuth Client ID
+                    Step-by-Step Google Drive Setup Guide (OAuth Client ID + AIza API Key)
                   </span>
                   {guideOpen ? (
                     <ChevronDown className="h-4 w-4 text-slate-400" />
@@ -894,11 +895,98 @@ export function StorageSettingsModal({
                   )}
                 </button>
                 {guideOpen && (
-                  <ol className="list-decimal space-y-1.5 border-t border-slate-100 py-3 pr-4 pl-8 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300">
-                    {GOOGLE_DRIVE_SETUP_STEPS.map((step, i) => (
-                      <li key={i}>{step}</li>
-                    ))}
-                  </ol>
+                  <div className="space-y-3 border-t border-slate-100 p-3.5 dark:border-slate-800">
+                    {/* Quick distinction between the two keys */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="rounded-xl border border-sky-200/80 bg-sky-50/70 px-3 py-2 text-[11px] dark:border-sky-900/50 dark:bg-sky-950/35">
+                        <p className="font-bold text-sky-900 dark:text-sky-200">
+                          1. OAuth Client ID (.apps.googleusercontent.com)
+                        </p>
+                        <p className="mt-0.5 text-sky-800/90 dark:text-sky-300/90">
+                          Lets <strong>you</strong> sign in, save projects, and revoke links inside
+                          your Drive.
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-[11px] dark:border-emerald-900/50 dark:bg-emerald-950/35">
+                        <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                          2. Google Cloud API Key (Starts with AIza...)
+                        </p>
+                        <p className="mt-0.5 text-emerald-800/90 dark:text-emerald-300/90">
+                          Lets <strong>visitors</strong> open your shared links without needing a
+                          Google login.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Current Origin Copy Pill */}
+                    {typeof window !== 'undefined' && window.location?.origin && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-slate-700 dark:bg-slate-800/70">
+                        <div className="min-w-0 truncate text-slate-600 dark:text-slate-300">
+                          <span className="font-semibold">Your MizWork Origin: </span>
+                          <code className="font-mono font-semibold text-slate-900 dark:text-white">
+                            {window.location.origin}
+                          </code>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copySnippet(
+                              window.location.origin,
+                              'gdrive-origin',
+                              'MizWork Origin URL'
+                            )
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        >
+                          {copiedKey === 'gdrive-origin' ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {copiedKey === 'gdrive-origin' ? 'Copied' : 'Copy Origin'}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 5 Numbered Structured Cards */}
+                    <ol className="space-y-2">
+                      {GOOGLE_DRIVE_SETUP_STEPS.map((step, i) => (
+                        <li
+                          key={step.title}
+                          className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">
+                                {i + 1}
+                              </span>
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                {step.title}
+                              </span>
+                              <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                                {step.badge}
+                              </span>
+                            </div>
+
+                            {step.actionUrl && step.actionLabel && (
+                              <a
+                                href={step.actionUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:border-indigo-800/70 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                              >
+                                <span>{step.actionLabel}</span>
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            )}
+                          </div>
+                          <p className="mt-1.5 pl-7 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                            {step.detail}
+                          </p>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
                 )}
               </div>
             </div>
