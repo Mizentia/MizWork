@@ -510,7 +510,7 @@ export const GOOGLE_DRIVE_SETUP_STEPS: string[] = [
   'Enable the Google Drive API under "APIs & Services -> Library".',
   'Configure "OAuth consent screen" (External) and add scope: https://www.googleapis.com/auth/drive.file (plus your email as a Test User while in testing mode).',
   'Go to "Credentials -> Create Credentials -> OAuth client ID" (Web application) and add your MizWork URL under Authorized JavaScript origins (e.g., http://localhost:5173 or your deployed domain).',
-  'Paste the OAuth Client ID below and click "Sign in with Google". Optionally create a restricted API Key (Drive API only) so read-only live visitors can open shared files reliably.',
+  'Paste the OAuth Client ID below and click "Sign in with Google". For public live share links, also go to "Create Credentials -> API key" (starts with AIza..., NOT OAuth Client Secret GOCSPX-...), restrict it to Google Drive API (and add https://mizentia.github.io/* if using website restrictions), then paste it into Google Cloud API Key.',
 ];
 
 export const CUSTOM_API_CONTRACT_SUMMARY = `Required Owner Endpoints (Authorization: Bearer <apiKey>):

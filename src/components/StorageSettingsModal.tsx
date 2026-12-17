@@ -806,13 +806,30 @@ export function StorageSettingsModal({
                   />
                 </div>
                 <SecretField
-                  label="Drive Read-Only API Key (For Anonymous Visitors)"
+                  label="Google Cloud API Key (Starts with AIza...)"
                   value={gdriveCfg.apiKey ?? ''}
                   onChange={(val) => updateGoogleDriveConfig({ apiKey: val })}
-                  placeholder="AIzaSy... (restrict to Drive API)"
-                  hint="Required by Google Drive v3 API for public share visitors who are not signed in."
+                  placeholder="AIzaSy... (NOT OAuth Client Secret)"
+                  hint="Required for public live share links. Create under Credentials → Create Credentials → API key (restrict to Google Drive API)."
                 />
               </div>
+
+              {(() => {
+                const rawKey = (gdriveCfg.apiKey ?? '').trim();
+                const looksLikeSecret = rawKey.startsWith('GOCSPX-');
+                const looksLikeClientId = rawKey.endsWith('.apps.googleusercontent.com');
+                if (!looksLikeSecret && !looksLikeClientId) return null;
+                return (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {looksLikeSecret
+                        ? 'That looks like an OAuth Client Secret (GOCSPX-...), not a Google Cloud API Key. Create a separate API Key (starts with AIza...) under Credentials → Create Credentials → API key.'
+                        : 'That looks like an OAuth Client ID, not a Google Cloud API Key (starts with AIza...).'}
+                    </span>
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-700 dark:bg-slate-900">
                 <div className="text-xs">

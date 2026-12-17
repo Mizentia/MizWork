@@ -332,6 +332,125 @@ async function revokeAnyoneReadPermissions(fileId: string, accessToken: string):
   }
 }
 
+function parseDriveApiError(rawText: string): { message: string; reason: string } {
+  if (!rawText) return { message: '', reason: '' };
+  try {
+    const parsed = JSON.parse(rawText) as {
+      error?: {
+        message?: string;
+        errors?: Array<{ reason?: string; message?: string }>;
+        details?: Array<{ reason?: string }>;
+      };
+    };
+    const errObj = parsed?.error;
+    if (!errObj || typeof errObj !== 'object') return { message: '', reason: '' };
+    const message = typeof errObj.message === 'string' ? errObj.message : '';
+    const detailReason =
+      Array.isArray(errObj.details)
+        ? errObj.details.find((d) => typeof d?.reason === 'string')?.reason ?? ''
+        : '';
+    const errorReason =
+      Array.isArray(errObj.errors)
+        ? errObj.errors.find((e) => typeof e?.reason === 'string')?.reason ?? ''
+        : '';
+    return {
+      message,
+      reason: detailReason || errorReason,
+    };
+  } catch {
+    return { message: '', reason: '' };
+  }
+}
+
+function classifyDriveConfigError(
+  status: number,
+  parsed: { message: string; reason: string },
+  hasApiKey: boolean
+): string | null {
+  const lowerMsg = parsed.message.toLowerCase();
+  if (parsed.reason === 'API_KEY_INVALID' || lowerMsg.includes('api key not valid')) {
+    return 'Invalid Google Cloud API Key. Create an API Key (starts with AIza...) in Google Cloud Console → Credentials → Create Credentials → API key (do not paste an OAuth Client Secret).';
+  }
+  if (
+    parsed.reason === 'API_KEY_HTTP_REFERRER_BLOCKED' ||
+    lowerMsg.includes('referer') ||
+    lowerMsg.includes('referrer')
+  ) {
+    return 'Your Google Drive API Key blocks this website domain (HTTP referrer restriction). Allow this site URL in Google Cloud Console → API Key settings.';
+  }
+  if (
+    parsed.reason === 'accessNotConfigured' ||
+    lowerMsg.includes('has not been used') ||
+    lowerMsg.includes('it is disabled')
+  ) {
+    return 'Google Drive API is not enabled for this API Key’s Google Cloud project.';
+  }
+  if (status === 403 && !hasApiKey && lowerMsg.includes('unregistered callers')) {
+    return 'Google Drive requires a public Google Cloud API Key (starts with AIza...) on the owner setup so visitors can load shared Drive files anonymously.';
+  }
+  return null;
+}
+
+async function validateDriveApiKey(
+  apiKey: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const trimmed = apiKey.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      message:
+        'A Google Cloud API Key (starts with AIza...) is required to publish anonymous Google Drive live share links.',
+    };
+  }
+  if (trimmed.startsWith('GOCSPX-')) {
+    return {
+      ok: false,
+      message:
+        'You pasted an OAuth Client Secret (GOCSPX-...), not an API Key. Create an API Key (starts with AIza...) in Google Cloud Console → Credentials → Create Credentials → API key.',
+    };
+  }
+  if (trimmed.endsWith('.apps.googleusercontent.com')) {
+    return {
+      ok: false,
+      message:
+        'You pasted an OAuth Client ID instead of a Google Cloud API Key (starts with AIza...).',
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `${DRIVE_API_BASE}/files/mizwork_key_probe?fields=id&key=${encodeURIComponent(trimmed)}`
+    );
+    if (res.ok || res.status === 404) {
+      return { ok: true };
+    }
+    const rawText = await res.text();
+    const parsed = parseDriveApiError(rawText);
+    const classified = classifyDriveConfigError(res.status, parsed, true);
+    if (classified) {
+      return { ok: false, message: classified };
+    }
+    if (res.status === 400) {
+      return {
+        ok: false,
+        message:
+          'Invalid Google Cloud API Key. Create a valid API Key (starts with AIza...) in Google Cloud Console → Credentials → Create Credentials → API key.',
+      };
+    }
+    return {
+      ok: false,
+      message: parsed.message
+        ? `Google Drive API Key check failed (HTTP ${res.status}): ${parsed.message}`
+        : `Google Drive API Key check failed (HTTP ${res.status}).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Failed to validate Google Drive API Key.',
+    };
+  }
+}
+
 function envelopeToCloudShare(
   env: StoredShareEnvelope,
   fileId: string,
@@ -365,10 +484,26 @@ export const googleDriveAdapter: StorageProviderAdapter = {
     try {
       const accessToken = getDriveAccessToken(config);
       const folderId = await ensureMizWorkFolder(config, accessToken);
+      const apiKey = config.gdrive.apiKey?.trim() ?? '';
+      if (apiKey) {
+        const keyCheck = await validateDriveApiKey(apiKey);
+        if (!keyCheck.ok) {
+          return {
+            ok: false,
+            needsSchemaSetup: true,
+            message: keyCheck.message,
+          };
+        }
+        return {
+          ok: true,
+          message: 'Connected to Google Drive ("MizWork Projects" folder & public API Key ready).',
+          details: `Folder ID: ${folderId}`,
+        };
+      }
       return {
         ok: true,
         message: 'Connected to Google Drive ("MizWork Projects" folder ready).',
-        details: `Folder ID: ${folderId}`,
+        details: `Folder ID: ${folderId} — Add a Google Cloud API Key (starts with AIza...) below before creating public live share links.`,
       };
     } catch (err) {
       return {
@@ -427,7 +562,7 @@ export const googleDriveAdapter: StorageProviderAdapter = {
         mizworkKind: 'project',
         mizworkProjectId: project.id,
       },
-      ...(!existing ? { parents: [folderId] } : {}),
+      ...(!existing ? { mimeType: 'application/json', parents: [folderId] } : {}),
     };
 
     await uploadMultipartJson(accessToken, metadata, stamped, existing?.id);
@@ -473,6 +608,12 @@ export const googleDriveAdapter: StorageProviderAdapter = {
   },
 
   async createShare(config: StorageConfig, input: CreateCloudShareInput): Promise<CloudShareRecord> {
+    const apiKey = config.gdrive.apiKey?.trim() ?? '';
+    const keyCheck = await validateDriveApiKey(apiKey);
+    if (!keyCheck.ok) {
+      throw new Error(keyCheck.message);
+    }
+
     const accessToken = getDriveAccessToken(config);
     const folderId = await ensureMizWorkFolder(config, accessToken);
     await this.saveProject(config, input.project);
@@ -502,6 +643,7 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       accessToken,
       {
         name: `mizwork-share-${token}.json`,
+        mimeType: 'application/json',
         parents: [folderId],
         appProperties: {
           mizworkKind: 'share',
@@ -513,7 +655,7 @@ export const googleDriveAdapter: StorageProviderAdapter = {
     );
 
     await grantAnyoneReadPermission(uploaded.id, accessToken);
-    return envelopeToCloudShare(envelope, uploaded.id, config.gdrive.apiKey);
+    return envelopeToCloudShare(envelope, uploaded.id, apiKey);
   },
 
   async listShares(config: StorageConfig, projectId: string): Promise<CloudShareRecord[]> {
@@ -643,16 +785,13 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       const rawText = await res.text();
 
       if (!res.ok) {
-        if (
-          res.status === 403 &&
-          !pointer.key &&
-          rawText.toLowerCase().includes('unregistered callers')
-        ) {
+        const parsed = parseDriveApiError(rawText);
+        const configErrMsg = classifyDriveConfigError(res.status, parsed, Boolean(pointer.key));
+        if (configErrMsg) {
           return {
             ok: false,
             status: 'error',
-            message:
-              'Google Drive requires a public Drive API Key on the owner setup so visitors can load shared Drive files anonymously.',
+            message: configErrMsg,
           };
         }
         if (res.status === 401 || res.status === 403 || res.status === 404) {
@@ -666,7 +805,9 @@ export const googleDriveAdapter: StorageProviderAdapter = {
         return {
           ok: false,
           status: 'error',
-          message: `Google Drive returned HTTP ${res.status}.`,
+          message: parsed.message
+            ? `Google Drive error (HTTP ${res.status}): ${parsed.message}`
+            : `Google Drive returned HTTP ${res.status}.`,
         };
       }
 
