@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import {
+  Cloud,
   Copy,
   FolderKanban,
+  HardDrive,
   Layers,
   PanelLeftClose,
   Pencil,
@@ -11,7 +13,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
+import { PROVIDER_LABELS } from '../utils/shareLink';
 import { WORKSPACE_ICON_MAP, type ModalState } from './CreateModal';
 import { MizWorkLogo } from './MizWorkLogo';
 
@@ -28,6 +32,7 @@ interface SidebarProps {
   onClose: () => void;
   onOpenModal: (modal: ModalState) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
+  onOpenStorageSettings: () => void;
   showInstallAction?: boolean;
   onInstallApp?: () => void;
 }
@@ -37,6 +42,7 @@ export function Sidebar({
   onClose,
   onOpenModal,
   onRequestConfirm,
+  onOpenStorageSettings,
   showInstallAction = false,
   onInstallApp,
 }: SidebarProps) {
@@ -53,6 +59,7 @@ export function Sidebar({
   const deleteProject = useWorkflowStore((s) => s.deleteProject);
   const resetDemoData = useWorkflowStore((s) => s.resetDemoData);
   const addToast = useWorkflowStore((s) => s.addToast);
+  const storageProvider = useStorageStore((s) => s.provider);
 
   const workspaceProjects = useMemo(
     () => projects.filter((p) => p.workspaceId === activeWorkspaceId),
@@ -376,6 +383,31 @@ export function Sidebar({
 
         {/* Footer */}
         <div className="space-y-2 border-t border-slate-100 p-3 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenStorageSettings();
+            }}
+            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              storageProvider === 'local'
+                ? 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200'
+                : 'border-indigo-200 bg-indigo-50/80 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              {storageProvider === 'local' ? (
+                <HardDrive className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Cloud className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">Storage & Cloud Sync</span>
+            </span>
+            <span className="shrink-0 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+              {PROVIDER_LABELS[storageProvider]}
+            </span>
+          </button>
+
           {showInstallAction && onInstallApp && (
             <button
               type="button"

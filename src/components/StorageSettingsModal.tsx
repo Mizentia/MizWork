@@ -1,0 +1,1131 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  Copy,
+  Database,
+  DownloadCloud,
+  Eye,
+  EyeOff,
+  FileCode2,
+  HardDrive,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Plug,
+  PlugZap,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Trash2,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import { requestGoogleDriveOAuthToken } from '../storage/adapters/googleDriveAdapter';
+import {
+  CUSTOM_API_CONTRACT_SUMMARY,
+  CUSTOM_API_STARTER_JS,
+  FIREBASE_RTDB_RULES_JSON,
+  GOOGLE_DRIVE_SETUP_STEPS,
+  SUPABASE_SETUP_SQL,
+} from '../storage/setupTemplates';
+import {
+  formatProviderError,
+  getStorageAdapter,
+  isProviderConfigured,
+} from '../storage/storageManager';
+import { useStorageStore } from '../store/useStorageStore';
+import { useWorkflowStore } from '../store/useWorkflowStore';
+import type { ConnectionTestResult, StorageProviderType } from '../types/storage';
+import { generateOwnerSecret } from '../utils/crypto';
+import { PROVIDER_LABELS } from '../utils/shareLink';
+
+interface StorageSettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+  onWithSuppressedSync?: (fn: () => void) => void;
+}
+
+const PROVIDER_CARDS: Array<{
+  id: StorageProviderType;
+  label: string;
+  tagline: string;
+  badge: string;
+  Icon: typeof HardDrive;
+}> = [
+  {
+    id: 'local',
+    label: 'Local Browser',
+    tagline: 'Offline-first browser storage + static snapshot links',
+    badge: 'Default',
+    Icon: HardDrive,
+  },
+  {
+    id: 'supabase',
+    label: 'Supabase',
+    tagline: 'Postgres RPC + instant revoke + two-way live editing',
+    badge: 'Full Live',
+    Icon: Database,
+  },
+  {
+    id: 'firebase',
+    label: 'Firebase RTDB',
+    tagline: 'Realtime JSON DB + live sync + revocable tokens',
+    badge: 'Full Live',
+    Icon: Cloud,
+  },
+  {
+    id: 'gdrive',
+    label: 'Google Drive',
+    tagline: 'Your Drive folder + OAuth + ACL revoke (Read/Review)',
+    badge: 'Cloud File',
+    Icon: Cloud,
+  },
+  {
+    id: 'custom_api',
+    label: 'Custom REST API',
+    tagline: 'Connect any Postgres, MongoDB, or Express backend',
+    badge: 'Self-Host',
+    Icon: Server,
+  },
+];
+
+function SecretField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  hint,
+  onGenerate,
+}: {
+  label: string;
+  value: string;
+  onChange: (val: string) => void;
+  placeholder: string;
+  hint?: string;
+  onGenerate?: () => void;
+}) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+          {label}
+        </label>
+        {onGenerate && (
+          <button
+            type="button"
+            onClick={onGenerate}
+            className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300"
+          >
+            <Sparkles className="h-2.5 w-2.5" />
+            Generate
+          </button>
+        )}
+      </div>
+      <div className="relative flex items-center">
+        <input
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          autoComplete="off"
+          spellCheck={false}
+          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          aria-label={visible ? `Hide ${label}` : `Show ${label}`}
+          className="absolute right-2 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+        >
+          {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+      {hint && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{hint}</p>}
+    </div>
+  );
+}
+
+export function StorageSettingsModal({
+  open,
+  onClose,
+  onWithSuppressedSync,
+}: StorageSettingsModalProps) {
+  const activeProvider = useStorageStore((s) => s.provider);
+  const autoSync = useStorageStore((s) => s.autoSync);
+  const rememberCredentials = useStorageStore((s) => s.rememberCredentials);
+  const supabaseCfg = useStorageStore((s) => s.supabase);
+  const firebaseCfg = useStorageStore((s) => s.firebase);
+  const gdriveCfg = useStorageStore((s) => s.gdrive);
+  const customApiCfg = useStorageStore((s) => s.customApi);
+  const syncStatus = useStorageStore((s) => s.syncStatus);
+  const lastSyncedAt = useStorageStore((s) => s.lastSyncedAt);
+  const lastSyncError = useStorageStore((s) => s.lastSyncError);
+
+  const setProvider = useStorageStore((s) => s.setProvider);
+  const setAutoSync = useStorageStore((s) => s.setAutoSync);
+  const setRememberCredentials = useStorageStore((s) => s.setRememberCredentials);
+  const updateSupabaseConfig = useStorageStore((s) => s.updateSupabaseConfig);
+  const updateFirebaseConfig = useStorageStore((s) => s.updateFirebaseConfig);
+  const updateGoogleDriveConfig = useStorageStore((s) => s.updateGoogleDriveConfig);
+  const updateCustomApiConfig = useStorageStore((s) => s.updateCustomApiConfig);
+  const disconnectToLocal = useStorageStore((s) => s.disconnectToLocal);
+  const clearAllCredentials = useStorageStore((s) => s.clearAllCredentials);
+  const setSyncState = useStorageStore((s) => s.setSyncState);
+  const setConnectionVerified = useStorageStore((s) => s.setConnectionVerified);
+  const getConfig = useStorageStore((s) => s.getConfig);
+
+  const projects = useWorkflowStore((s) => s.projects);
+  const mergeCloudProjects = useWorkflowStore((s) => s.mergeCloudProjects);
+  const addToast = useWorkflowStore((s) => s.addToast);
+
+  const [selectedTab, setSelectedTab] = useState<StorageProviderType>(activeProvider);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [syncingAction, setSyncingAction] = useState<'push' | 'pull' | 'oauth' | null>(null);
+  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedTab(activeProvider);
+    setTestResult(null);
+    setCopiedKey(null);
+  }, [open, activeProvider]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey, { capture: true });
+    return () => window.removeEventListener('keydown', handleKey, { capture: true });
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const ensureOwnerSecretsForTab = (tab: StorageProviderType) => {
+    if (tab === 'supabase' && !supabaseCfg.ownerSecret.trim()) {
+      updateSupabaseConfig({ ownerSecret: generateOwnerSecret() });
+    }
+    if (tab === 'firebase' && !firebaseCfg.ownerSecret.trim()) {
+      updateFirebaseConfig({ ownerSecret: generateOwnerSecret() });
+    }
+  };
+
+  const buildConfigForTab = (tab: StorageProviderType) => {
+    const cfg = getConfig();
+    return {
+      ...cfg,
+      provider: tab,
+    };
+  };
+
+  const copySnippet = async (text: string, id: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(id);
+      addToast({ message: `${label} copied to clipboard`, type: 'success' });
+      setTimeout(() => setCopiedKey(null), 2200);
+    } catch {
+      addToast({ message: `Select and copy the ${label} manually.`, type: 'info' });
+    }
+  };
+
+  const downloadSqlFile = () => {
+    const blob = new Blob([SUPABASE_SETUP_SQL], { type: 'text/sql;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mizwork-supabase-schema.sql';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    addToast({ message: 'Downloaded mizwork-supabase-schema.sql', type: 'success' });
+  };
+
+  const handleTestConnection = async () => {
+    if (selectedTab === 'local') return;
+    ensureOwnerSecretsForTab(selectedTab);
+    const adapter = getStorageAdapter(selectedTab);
+    if (!adapter) return;
+
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const cfg = buildConfigForTab(selectedTab);
+      const res = await adapter.testConnection(cfg);
+      setTestResult(res);
+      if (res.ok && selectedTab === activeProvider) {
+        setConnectionVerified(true);
+        setSyncState('synced', null);
+      } else if (res.needsSchemaSetup) {
+        setGuideOpen(true);
+      }
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: formatProviderError(err, 'Connection test failed.'),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleActivateProvider = async () => {
+    if (selectedTab === 'local') {
+      disconnectToLocal();
+      addToast({ message: 'Switched to Local Browser storage', type: 'info' });
+      return;
+    }
+
+    ensureOwnerSecretsForTab(selectedTab);
+    const cfg = buildConfigForTab(selectedTab);
+    if (!isProviderConfigured(cfg)) {
+      setTestResult({
+        ok: false,
+        message: 'Fill in the required fields before activating this storage provider.',
+      });
+      return;
+    }
+
+    setTesting(true);
+    setTestResult(null);
+    const adapter = getStorageAdapter(selectedTab);
+    if (!adapter) {
+      setTesting(false);
+      return;
+    }
+
+    try {
+      const res = await adapter.testConnection(cfg);
+      setTestResult(res);
+      if (!res.ok) {
+        if (res.needsSchemaSetup) setGuideOpen(true);
+        addToast({ message: res.message, type: 'error' });
+        return;
+      }
+
+      setProvider(selectedTab);
+      setConnectionVerified(true);
+      setSyncState('synced', null);
+      addToast({
+        message: `Connected & activated ${PROVIDER_LABELS[selectedTab]} storage`,
+        type: 'success',
+      });
+    } catch (err) {
+      const msg = formatProviderError(err);
+      setTestResult({ ok: false, message: msg });
+      addToast({ message: msg, type: 'error' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setSyncingAction('oauth');
+    setTestResult(null);
+    try {
+      const auth = await requestGoogleDriveOAuthToken(gdriveCfg.clientId);
+      updateGoogleDriveConfig({
+        accessToken: auth.accessToken,
+        tokenExpiresAt: auth.expiresAt,
+        ...(auth.userEmail ? { userEmail: auth.userEmail } : {}),
+      });
+      setTestResult({
+        ok: true,
+        message: auth.userEmail
+          ? `Signed in to Google Drive as ${auth.userEmail}`
+          : 'Google Drive authorization granted.',
+      });
+      addToast({ message: 'Google Drive authorized', type: 'success' });
+    } catch (err) {
+      const msg = formatProviderError(err, 'Google sign-in failed.');
+      setTestResult({ ok: false, message: msg });
+      addToast({ message: msg, type: 'error' });
+    } finally {
+      setSyncingAction(null);
+    }
+  };
+
+  const handlePushAll = async () => {
+    if (selectedTab === 'local') return;
+    ensureOwnerSecretsForTab(selectedTab);
+    const cfg = buildConfigForTab(selectedTab);
+    const adapter = getStorageAdapter(selectedTab);
+    if (!adapter || !isProviderConfigured(cfg)) {
+      addToast({ message: 'Complete provider settings first.', type: 'error' });
+      return;
+    }
+
+    setSyncingAction('push');
+    setSyncState('syncing', null);
+    try {
+      for (const proj of projects) {
+        await adapter.saveProject(cfg, proj);
+      }
+      setProvider(selectedTab);
+      setConnectionVerified(true);
+      setSyncState('synced', null);
+      addToast({
+        message: `Pushed ${projects.length} project(s) to ${PROVIDER_LABELS[selectedTab]}`,
+        type: 'success',
+      });
+    } catch (err) {
+      const msg = formatProviderError(err, 'Push failed.');
+      setSyncState('error', msg);
+      setTestResult({ ok: false, message: msg });
+      addToast({ message: msg, type: 'error' });
+    } finally {
+      setSyncingAction(null);
+    }
+  };
+
+  const handlePullAll = async () => {
+    if (selectedTab === 'local') return;
+    ensureOwnerSecretsForTab(selectedTab);
+    const cfg = buildConfigForTab(selectedTab);
+    const adapter = getStorageAdapter(selectedTab);
+    if (!adapter || !isProviderConfigured(cfg)) {
+      addToast({ message: 'Complete provider settings first.', type: 'error' });
+      return;
+    }
+
+    setSyncingAction('pull');
+    setSyncState('syncing', null);
+    try {
+      const remoteProjects = await adapter.listProjects(cfg);
+      let summary = { added: 0, updated: 0 };
+      const applyMerge = () => {
+        summary = mergeCloudProjects(remoteProjects);
+      };
+      if (onWithSuppressedSync) {
+        onWithSuppressedSync(applyMerge);
+      } else {
+        applyMerge();
+      }
+      setProvider(selectedTab);
+      setConnectionVerified(true);
+      setSyncState('synced', null);
+      addToast({
+        message:
+          remoteProjects.length === 0
+            ? `Connected — no remote projects found in ${PROVIDER_LABELS[selectedTab]} yet.`
+            : `Pulled ${remoteProjects.length} project(s) (${summary.added} added, ${summary.updated} updated).`,
+        type: 'success',
+      });
+    } catch (err) {
+      const msg = formatProviderError(err, 'Pull failed.');
+      setSyncState('error', msg);
+      setTestResult({ ok: false, message: msg });
+      addToast({ message: msg, type: 'error' });
+    } finally {
+      setSyncingAction(null);
+    }
+  };
+
+  const gdriveSignedIn = Boolean(
+    gdriveCfg.accessToken?.trim() &&
+      (!gdriveCfg.tokenExpiresAt || Date.parse(gdriveCfg.tokenExpiresAt) > Date.now() + 10_000)
+  );
+
+  return (
+    <div
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="storage-settings-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400">
+              <PlugZap className="h-4.5 w-4.5" />
+            </span>
+            <div className="min-w-0">
+              <h3
+                id="storage-settings-title"
+                className="font-display truncate text-base font-bold text-slate-900 dark:text-white"
+              >
+                Decentralized Storage & Sync (BYOD)
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Connect your own database or cloud drive — MizWork stays a zero-server portal with
+                full live link revocation
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close storage settings"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {/* Active Connection Banner */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-slate-700 dark:text-slate-200">Active Storage:</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                {PROVIDER_LABELS[activeProvider]}
+              </span>
+              {activeProvider !== 'local' && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    syncStatus === 'error'
+                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                      : syncStatus === 'syncing'
+                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                      : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  }`}
+                >
+                  {syncStatus === 'syncing' ? 'Syncing...' : syncStatus === 'error' ? 'Sync Error' : 'Ready'}
+                </span>
+              )}
+              {lastSyncedAt && activeProvider !== 'local' && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Last synced {new Date(lastSyncedAt).toLocaleTimeString()}
+                </span>
+              )}
+            </div>
+
+            {activeProvider !== 'local' && (
+              <button
+                type="button"
+                onClick={() => {
+                  disconnectToLocal();
+                  setSelectedTab('local');
+                  addToast({ message: 'Disconnected cloud storage; using Local Browser', type: 'info' });
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <LogOut className="h-3 w-3" />
+                Switch to Local
+              </button>
+            )}
+          </div>
+
+          {lastSyncError && activeProvider !== 'local' && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{lastSyncError}</span>
+            </div>
+          )}
+
+          {/* Provider Cards */}
+          <div>
+            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Choose Storage Backend
+            </h4>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              {PROVIDER_CARDS.map(({ id, label, tagline, badge, Icon }) => {
+                const isSelected = selectedTab === id;
+                const isCurrent = activeProvider === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedTab(id);
+                      setTestResult(null);
+                      setGuideOpen(false);
+                    }}
+                    className={`flex flex-col justify-between rounded-xl border p-2.5 text-left transition ${
+                      isSelected
+                        ? 'border-indigo-500 bg-indigo-50/75 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-950/45'
+                        : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-1">
+                      <span
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-white text-slate-600 shadow-2xs dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                      </span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                          isCurrent
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {isCurrent ? 'Active' : badge}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-xs font-bold text-slate-900 dark:text-white">
+                        {label}
+                      </span>
+                      <span className="mt-0.5 block text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                        {tagline}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Selected Provider Panel */}
+          {selectedTab === 'local' && (
+            <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    Offline-First Local Browser Storage
+                  </p>
+                  <p className="leading-relaxed">
+                    Your projects stay inside this browser&apos;s localStorage with zero accounts or
+                    cloud setup. You can still generate self-contained Static Snapshot share links
+                    (<code className="font-mono">#share=...</code>). To revoke links remotely or
+                    collaborate live, connect Supabase, Firebase, Google Drive, or your own API
+                    above.
+                  </p>
+                </div>
+              </div>
+              {activeProvider !== 'local' && (
+                <button
+                  type="button"
+                  onClick={handleActivateProvider}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                >
+                  <HardDrive className="h-3.5 w-3.5" />
+                  Use Local Browser Storage
+                </button>
+              )}
+            </div>
+          )}
+
+          {selectedTab === 'supabase' && (
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Supabase Project URL
+                  </label>
+                  <input
+                    type="url"
+                    value={supabaseCfg.projectUrl}
+                    onChange={(e) => updateSupabaseConfig({ projectUrl: e.target.value })}
+                    placeholder="https://your-project-ref.supabase.co"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </div>
+                <SecretField
+                  label="Anon / Publishable Key"
+                  value={supabaseCfg.anonKey}
+                  onChange={(val) => updateSupabaseConfig({ anonKey: val })}
+                  placeholder="eyJhbGciOi..."
+                />
+              </div>
+
+              <SecretField
+                label="Owner Workspace Secret (Keeps Your Rows Private)"
+                value={supabaseCfg.ownerSecret}
+                onChange={(val) => updateSupabaseConfig({ ownerSecret: val })}
+                placeholder="Click Generate to create a strong workspace secret"
+                hint="SHA-256 hashed before calling Supabase RPCs. Never shared inside visitor #live= links."
+                onGenerate={() => updateSupabaseConfig({ ownerSecret: generateOwnerSecret() })}
+              />
+
+              {/* Collapsible SQL Guide */}
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 transition hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileCode2 className="h-4 w-4 text-indigo-500" />
+                    Setup SQL Schema & Row-Level Security (Run Once in Supabase SQL Editor)
+                  </span>
+                  {guideOpen ? (
+                    <ChevronDown className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                  )}
+                </button>
+                {guideOpen && (
+                  <div className="space-y-2 border-t border-slate-100 p-3.5 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Creates <code className="font-mono">mizwork_projects</code> &{' '}
+                        <code className="font-mono">mizwork_shares</code> with RLS enabled and
+                        revocation enforced on your DB.
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={downloadSqlFile}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <DownloadCloud className="h-3 w-3" />
+                          Download .sql
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copySnippet(SUPABASE_SETUP_SQL, 'sql', 'Supabase SQL')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        >
+                          {copiedKey === 'sql' ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {copiedKey === 'sql' ? 'Copied' : 'Copy SQL'}
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="max-h-52 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                      {SUPABASE_SETUP_SQL}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {selectedTab === 'firebase' && (
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Firebase Realtime Database URL
+                  </label>
+                  <input
+                    type="url"
+                    value={firebaseCfg.databaseUrl}
+                    onChange={(e) => updateFirebaseConfig({ databaseUrl: e.target.value })}
+                    placeholder="https://your-app-default-rtdb.firebaseio.com"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </div>
+                <SecretField
+                  label="Auth / Database Secret Token (Optional)"
+                  value={firebaseCfg.authToken ?? ''}
+                  onChange={(val) => updateFirebaseConfig({ authToken: val })}
+                  placeholder="Recommended if restoring revoked links"
+                  hint="Sent only from your browser on owner requests; never shared with visitors."
+                />
+              </div>
+
+              <SecretField
+                label="Owner Workspace Secret"
+                value={firebaseCfg.ownerSecret}
+                onChange={(val) => updateFirebaseConfig({ ownerSecret: val })}
+                placeholder="Click Generate to isolate /mizwork/owners/<hash>"
+                onGenerate={() => updateFirebaseConfig({ ownerSecret: generateOwnerSecret() })}
+              />
+
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 transition hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-amber-500" />
+                    Firebase Realtime Database Security Rules (JSON)
+                  </span>
+                  {guideOpen ? (
+                    <ChevronDown className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                  )}
+                </button>
+                {guideOpen && (
+                  <div className="space-y-2 border-t border-slate-100 p-3.5 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Paste into Firebase Console → Realtime Database → Rules. Blocks directory
+                        listing and revoked shares natively.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copySnippet(FIREBASE_RTDB_RULES_JSON, 'fb-rules', 'Firebase Rules JSON')
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                      >
+                        {copiedKey === 'fb-rules' ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedKey === 'fb-rules' ? 'Copied' : 'Copy Rules'}
+                      </button>
+                    </div>
+                    <pre className="max-h-52 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                      {FIREBASE_RTDB_RULES_JSON}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {selectedTab === 'gdrive' && (
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Google OAuth Web Client ID
+                  </label>
+                  <input
+                    type="text"
+                    value={gdriveCfg.clientId}
+                    onChange={(e) => updateGoogleDriveConfig({ clientId: e.target.value })}
+                    placeholder="123456789-abc.apps.googleusercontent.com"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </div>
+                <SecretField
+                  label="Drive Read-Only API Key (For Anonymous Visitors)"
+                  value={gdriveCfg.apiKey ?? ''}
+                  onChange={(val) => updateGoogleDriveConfig({ apiKey: val })}
+                  placeholder="AIzaSy... (restrict to Drive API)"
+                  hint="Required by Google Drive v3 API for public share visitors who are not signed in."
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-700 dark:bg-slate-900">
+                <div className="text-xs">
+                  {gdriveSignedIn ? (
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Authorized {gdriveCfg.userEmail ? `as ${gdriveCfg.userEmail}` : 'in Google Drive'}
+                    </span>
+                  ) : (
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Not signed in yet (uses <code className="font-mono">drive.file</code> scope
+                      only for MizWork files)
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {gdriveSignedIn && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateGoogleDriveConfig({
+                          accessToken: '',
+                          tokenExpiresAt: '',
+                          userEmail: '',
+                        })
+                      }
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      Sign Out
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={syncingAction !== null}
+                    onClick={handleGoogleSignIn}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {syncingAction === 'oauth' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5" />
+                    )}
+                    {gdriveSignedIn ? 'Reconnect Google' : 'Sign in with Google'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 transition hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <Cloud className="h-4 w-4 text-sky-500" />
+                    How to Create Your Free Google Cloud OAuth Client ID
+                  </span>
+                  {guideOpen ? (
+                    <ChevronDown className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                  )}
+                </button>
+                {guideOpen && (
+                  <ol className="list-decimal space-y-1.5 border-t border-slate-100 py-3 pr-4 pl-8 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                    {GOOGLE_DRIVE_SETUP_STEPS.map((step, i) => (
+                      <li key={i}>{step}</li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </div>
+          )}
+
+          {selectedTab === 'custom_api' && (
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    API Base URL
+                  </label>
+                  <input
+                    type="url"
+                    value={customApiCfg.baseUrl}
+                    onChange={(e) => updateCustomApiConfig({ baseUrl: e.target.value })}
+                    placeholder="https://api.your-domain.com"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </div>
+                <SecretField
+                  label="Owner Bearer API Key"
+                  value={customApiCfg.apiKey}
+                  onChange={(val) => updateCustomApiConfig({ apiKey: val })}
+                  placeholder="Enter your server MIZWORK_API_KEY"
+                  onGenerate={() => updateCustomApiConfig({ apiKey: generateOwnerSecret() })}
+                />
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 transition hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <Terminal className="h-4 w-4 text-emerald-500" />
+                    Open REST Contract & Node/Express Starter Server
+                  </span>
+                  {guideOpen ? (
+                    <ChevronDown className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                  )}
+                </button>
+                {guideOpen && (
+                  <div className="space-y-3 border-t border-slate-100 p-3.5 dark:border-slate-800">
+                    <pre className="overflow-auto rounded-xl bg-slate-900 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                      {CUSTOM_API_CONTRACT_SUMMARY}
+                    </pre>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Express Reference Server
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copySnippet(
+                            CUSTOM_API_STARTER_JS,
+                            'custom-api',
+                            'Express Starter Server'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                      >
+                        {copiedKey === 'custom-api' ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedKey === 'custom-api' ? 'Copied' : 'Copy Server Code'}
+                      </button>
+                    </div>
+                    <pre className="max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                      {CUSTOM_API_STARTER_JS}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Security & Auto-Sync Options for Remote Providers */}
+          {selectedTab !== 'local' && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSync}
+                onClick={() => setAutoSync(!autoSync)}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-800/40"
+              >
+                <div>
+                  <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Auto-Sync Project Edits
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    Automatically save changes to your connected storage
+                  </span>
+                </div>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    autoSync ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                      autoSync ? 'translate-x-4.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={rememberCredentials}
+                onClick={() => setRememberCredentials(!rememberCredentials)}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-800/40"
+              >
+                <div>
+                  <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Remember Credentials
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    Persist keys locally (off = session memory only)
+                  </span>
+                </div>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    rememberCredentials ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                      rememberCredentials ? 'translate-x-4.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Inline Connection Test Feedback */}
+          {testResult && (
+            <div
+              className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+                testResult.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                  : testResult.needsSchemaSetup
+                  ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
+                  : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200'
+              }`}
+            >
+              {testResult.ok ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <div>
+                <p className="font-semibold">{testResult.message}</p>
+                {testResult.details && <p className="mt-0.5 text-[11px] opacity-90">{testResult.details}</p>}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/90 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-900/95">
+          <button
+            type="button"
+            onClick={() => {
+              clearAllCredentials();
+              setSelectedTab('local');
+              setTestResult(null);
+              addToast({ message: 'Cleared all saved storage credentials', type: 'info' });
+            }}
+            className="inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Clear Credentials
+          </button>
+
+          {selectedTab !== 'local' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={testing || syncingAction !== null}
+                onClick={handleTestConnection}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
+                Test Connection
+              </button>
+
+              <button
+                type="button"
+                disabled={testing || syncingAction !== null}
+                onClick={handlePullAll}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {syncingAction === 'pull' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <DownloadCloud className="h-3.5 w-3.5" />
+                )}
+                Pull from Storage
+              </button>
+
+              <button
+                type="button"
+                disabled={testing || syncingAction !== null}
+                onClick={handlePushAll}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-300"
+              >
+                {syncingAction === 'push' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <UploadCloud className="h-3.5 w-3.5" />
+                )}
+                Push All ({projects.length})
+              </button>
+
+              <button
+                type="button"
+                disabled={testing || syncingAction !== null}
+                onClick={handleActivateProvider}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
+                Save & Activate
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            >
+              Done
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

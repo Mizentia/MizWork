@@ -8,13 +8,10 @@ import {
 import {
   ArrowLeftRight,
   Check,
-  CheckSquare,
   ClipboardCopy,
   ClipboardPaste,
   Columns3,
   Copy,
-  Flag,
-  GitBranch,
   GripHorizontal,
   Link2,
   Maximize2,
@@ -23,22 +20,25 @@ import {
   Rows3,
   ShieldCheck,
   Sparkles,
-  StickyNote,
   Trash2,
 } from 'lucide-react';
+import {
+  CARD_TEMPLATE_LIST,
+  getCardTemplate,
+  getStatusLabelForCard,
+} from '../config/cardTemplates';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type {
-  CardType,
   ContextMenuState,
   TaskPriority,
   TaskStatus,
 } from '../types/workflow';
 
-const STATUS_OPTIONS: { value: TaskStatus; label: string; dot: string }[] = [
-  { value: 'todo', label: 'To Do', dot: 'bg-slate-400' },
-  { value: 'in_progress', label: 'In Prog', dot: 'bg-blue-500' },
-  { value: 'review', label: 'Review', dot: 'bg-amber-500' },
-  { value: 'done', label: 'Done', dot: 'bg-emerald-500' },
+const STATUS_OPTIONS: { value: TaskStatus; dot: string }[] = [
+  { value: 'todo', dot: 'bg-slate-400' },
+  { value: 'in_progress', dot: 'bg-blue-500' },
+  { value: 'review', dot: 'bg-amber-500' },
+  { value: 'done', dot: 'bg-emerald-500' },
 ];
 
 const PRIORITY_OPTIONS: { value: TaskPriority; label: string; dot: string }[] = [
@@ -46,13 +46,6 @@ const PRIORITY_OPTIONS: { value: TaskPriority; label: string; dot: string }[] = 
   { value: 'medium', label: 'Med', dot: 'bg-sky-500' },
   { value: 'high', label: 'High', dot: 'bg-amber-500' },
   { value: 'urgent', label: 'Urgent', dot: 'bg-rose-500' },
-];
-
-const TYPE_OPTIONS: { value: CardType; label: string; color: string; Icon: typeof CheckSquare }[] = [
-  { value: 'task', label: 'Task', color: '#6366f1', Icon: CheckSquare },
-  { value: 'milestone', label: 'Milestone', color: '#10b981', Icon: Flag },
-  { value: 'decision', label: 'Decision', color: '#f59e0b', Icon: GitBranch },
-  { value: 'note', label: 'Note', color: '#0ea5e9', Icon: StickyNote },
 ];
 
 const CARD_COLORS = [
@@ -120,8 +113,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const clipboardCard = useWorkflowStore((s) => s.clipboardCard);
-  const addCard = useWorkflowStore((s) => s.addCard);
-  const addConnectedCard = useWorkflowStore((s) => s.addConnectedCard);
+  const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
   const copyCard = useWorkflowStore((s) => s.copyCard);
   const pasteCard = useWorkflowStore((s) => s.pasteCard);
@@ -273,6 +265,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
         const node = activeProject.nodes.find((n) => n.id === menu.nodeId);
         if (!node) return null;
         const { data } = node;
+        const tpl = getCardTemplate(data.cardType);
 
         return (
           <div className="space-y-2.5">
@@ -284,7 +277,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             >
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"
-                style={{ backgroundColor: data.color || '#6366f1' }}
+                style={{ backgroundColor: data.color || tpl.defaultColor }}
               />
               <span className="font-display flex-1 truncate font-bold text-slate-900 dark:text-white">
                 {data.title || 'Untitled Card'}
@@ -297,9 +290,10 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
               <span className="mb-1 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Status
               </span>
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-2 gap-1">
                 {STATUS_OPTIONS.map((opt) => {
                   const active = data.status === opt.value;
+                  const label = getStatusLabelForCard(data.cardType, opt.value);
                   return (
                     <button
                       key={opt.value}
@@ -308,64 +302,66 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                         updateCardData(node.id, { status: opt.value });
                         onClose();
                       }}
-                      className={`flex items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition ${
+                      className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-semibold transition ${
                         active
                           ? 'bg-indigo-600 text-white shadow-xs'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                       }`}
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-white' : opt.dot}`} />
-                      <span className="truncate">{opt.label}</span>
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? 'bg-white' : opt.dot}`} />
+                      <span className="truncate">{label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Quick Priority */}
-            <div>
-              <span className="mb-1 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Priority
-              </span>
-              <div className="grid grid-cols-4 gap-1">
-                {PRIORITY_OPTIONS.map((opt) => {
-                  const active = data.priority === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => {
-                        updateCardData(node.id, { priority: opt.value });
-                        onClose();
-                      }}
-                      className={`flex items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition ${
-                        active
-                          ? 'bg-slate-900 text-white dark:bg-indigo-500'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${opt.dot}`} />
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
+            {/* Quick Priority (only for priority-based categories) */}
+            {tpl.usesPriority && (
+              <div>
+                <span className="mb-1 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Priority
+                </span>
+                <div className="grid grid-cols-4 gap-1">
+                  {PRIORITY_OPTIONS.map((opt) => {
+                    const active = data.priority === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          updateCardData(node.id, { priority: opt.value });
+                          onClose();
+                        }}
+                        className={`flex items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition ${
+                          active
+                            ? 'bg-slate-900 text-white dark:bg-indigo-500'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${opt.dot}`} />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Quick Card Type */}
+            {/* Quick Card Category */}
             <div>
               <span className="mb-1 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Card Type
+                Card Category
               </span>
-              <div className="grid grid-cols-4 gap-1">
-                {TYPE_OPTIONS.map(({ value, label, color, Icon }) => {
-                  const active = data.cardType === value;
+              <div className="grid grid-cols-3 gap-1">
+                {CARD_TEMPLATE_LIST.map(({ type, shortLabel, defaultColor, Icon }) => {
+                  const active = data.cardType === type;
                   return (
                     <button
-                      key={value}
+                      key={type}
                       type="button"
                       onClick={() => {
-                        updateCardData(node.id, { cardType: value });
+                        updateCardData(node.id, { cardType: type });
                         onClose();
                       }}
                       className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-semibold transition ${
@@ -374,8 +370,8 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                           : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800'
                       }`}
                     >
-                      <Icon className="h-3.5 w-3.5" style={{ color }} />
-                      <span>{label}</span>
+                      <Icon className="h-3.5 w-3.5" style={{ color: defaultColor }} />
+                      <span>{shortLabel}</span>
                     </button>
                   );
                 })}
@@ -427,7 +423,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
               <button
                 type="button"
                 onClick={() => {
-                  addConnectedCard(node.id, 'task');
+                  openCreateCardModal({ connectFromNodeId: node.id });
                   onClose();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -508,13 +504,13 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
           </div>
 
           <div className="grid grid-cols-2 gap-1">
-            {TYPE_OPTIONS.map(({ value, label, color, Icon }) => (
+            {CARD_TEMPLATE_LIST.map(({ type, shortLabel, defaultColor, Icon }) => (
               <button
-                key={value}
+                key={type}
                 type="button"
                 onClick={() => {
-                  addCard({
-                    cardType: value,
+                  openCreateCardModal({
+                    cardType: type,
                     position: {
                       x: menu.flowPosition.x - 132,
                       y: menu.flowPosition.y - 55,
@@ -524,8 +520,8 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 }}
                 className="flex items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-2 text-left font-semibold text-slate-700 transition hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" style={{ color }} />
-                <span>{label}</span>
+                <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: defaultColor }} />
+                <span>{shortLabel}</span>
               </button>
             ))}
           </div>

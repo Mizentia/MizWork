@@ -3,12 +3,14 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Check,
+  Eye,
   Link2,
   Trash2,
   X,
 } from 'lucide-react';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { EdgeStyleType } from '../types/workflow';
+import { getEffectivePermissions } from '../utils/shareLink';
 
 const EDGE_COLOR_SWATCHES = [
   { label: 'Default', value: '' },
@@ -24,6 +26,7 @@ export function EdgeInspector() {
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const updateEdge = useWorkflowStore((s) => s.updateEdge);
@@ -31,6 +34,8 @@ export function EdgeInspector() {
   const deleteEdge = useWorkflowStore((s) => s.deleteEdge);
   const undo = useWorkflowStore((s) => s.undo);
   const addToast = useWorkflowStore((s) => s.addToast);
+
+  const perms = getEffectivePermissions(sharedSession);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId),
@@ -42,7 +47,9 @@ export function EdgeInspector() {
     [activeProject, selectedEdgeId]
   );
 
-  if (!selectedEdge || !activeProject) return null;
+  if ((!perms.allowInspectDetails && !perms.allowEditCards) || !selectedEdge || !activeProject) {
+    return null;
+  }
 
   const sourceNode = activeProject.nodes.find((n) => n.id === selectedEdge.source);
   const targetNode = activeProject.nodes.find((n) => n.id === selectedEdge.target);
@@ -85,31 +92,41 @@ export function EdgeInspector() {
               <Link2 className="h-3.5 w-3.5" />
             </span>
             <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              Edit Connection
+              {perms.allowEditCards ? 'Edit Connection' : 'Connection Details'}
             </h2>
+            {!perms.allowEditCards && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <Eye className="h-2.5 w-2.5" />
+                Read-Only
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                if (reverseEdge(selectedEdge.id)) {
-                  addToast({ message: 'Connection direction reversed', type: 'info' });
-                }
-              }}
-              title="Reverse direction"
-              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-            >
-              <ArrowLeftRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleDelete}
-              title="Delete connection"
-              className="rounded-lg p-1.5 text-rose-500 transition hover:bg-rose-50 dark:hover:bg-rose-950/50"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {perms.allowEditCards && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (reverseEdge(selectedEdge.id)) {
+                      addToast({ message: 'Connection direction reversed', type: 'info' });
+                    }
+                  }}
+                  title="Reverse direction"
+                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                >
+                  <ArrowLeftRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  title="Delete connection"
+                  className="rounded-lg p-1.5 text-rose-500 transition hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setSelectedEdgeId(null)}
@@ -147,10 +164,26 @@ export function EdgeInspector() {
                 {targetNode?.data.title ?? 'Target Card'}
               </button>
             </div>
-            <p className="mt-2 text-[11px] text-slate-400 dark:text-slate-500">
-              Drag either line endpoint on the canvas to reconnect to another card or handle.
-            </p>
+            {perms.allowEditCards && (
+              <p className="mt-2 text-[11px] text-slate-400 dark:text-slate-500">
+                Drag either line endpoint on the canvas to reconnect to another card or handle.
+              </p>
+            )}
           </div>
+
+          {!perms.allowEditCards ? (
+            typeof selectedEdge.label === 'string' && selectedEdge.label ? (
+              <div>
+                <span className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Connection Label
+                </span>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-100">
+                  {selectedEdge.label}
+                </div>
+              </div>
+            ) : null
+          ) : (
+            <>
 
           {/* Label */}
           <div>
@@ -264,6 +297,8 @@ export function EdgeInspector() {
               Delete
             </button>
           </div>
+            </>
+          )}
         </div>
       </aside>
     </>

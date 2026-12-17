@@ -9,14 +9,21 @@ import {
 } from 'react';
 import {
   Calendar,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   GripHorizontal,
   GripVertical,
+  Link2,
+  Pin,
   Plus,
+  Target,
 } from 'lucide-react';
+import { getCardTemplate, NOTE_TONE_META } from '../config/cardTemplates';
 import { useWorkflowStore } from '../store/useWorkflowStore';
+import { getEffectivePermissions } from '../utils/shareLink';
 import { ContextMenu } from './ContextMenu';
 import type {
   ContextMenuState,
@@ -84,11 +91,11 @@ export function BoardView() {
   const clearFilters = useWorkflowStore((s) => s.clearFilters);
   const setStatusFilter = useWorkflowStore((s) => s.setStatusFilter);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
-  const addCard = useWorkflowStore((s) => s.addCard);
-  const requestTitleFocus = useWorkflowStore((s) => s.requestTitleFocus);
+  const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const reorderBoardColumns = useWorkflowStore((s) => s.reorderBoardColumns);
   const moveBoardCard = useWorkflowStore((s) => s.moveBoardCard);
   const setBoardScrollLeft = useWorkflowStore((s) => s.setBoardScrollLeft);
@@ -118,6 +125,12 @@ export function BoardView() {
     () => projects.find((p) => p.id === activeProjectId),
     [projects, activeProjectId]
   );
+
+  const perms = getEffectivePermissions(sharedSession);
+  const canInspect = perms.allowInspectDetails || perms.allowEditCards;
+  const canInteractive = perms.allowEditCards || perms.allowInteractiveCheck;
+  const canReorder = perms.allowDragAndDrop;
+  const canMoveStatusArrows = perms.allowEditCards || perms.allowInteractiveCheck || perms.allowDragAndDrop;
 
   const flushScroll = useCallback(() => {
     if (scrollSaveTimerRef.current !== null) {
@@ -341,6 +354,7 @@ export function BoardView() {
     nodeId: string,
     fromGrip: boolean
   ) => {
+    if (!canReorder) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (!fromGrip && target.closest('button')) return;
@@ -502,6 +516,7 @@ export function BoardView() {
     status: TaskStatus,
     fromGrip: boolean
   ) => {
+    if (!canReorder) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (statusFilter !== 'all') return;
     const target = e.target as HTMLElement;
@@ -682,10 +697,7 @@ export function BoardView() {
   };
 
   const handleQuickAddColumn = (status: TaskStatus) => {
-    addCard({ status });
-    if (window.innerWidth >= 768) {
-      setTimeout(() => requestTitleFocus(), 30);
-    }
+    openCreateCardModal({ status });
   };
 
   if (!activeProject) {
@@ -797,16 +809,16 @@ export function BoardView() {
                   data-col-header={col.id}
                   onPointerDown={(e) => startColumnPointerDown(e, col.id, false)}
                   title={
-                    statusFilter === 'all'
+                    canReorder && statusFilter === 'all'
                       ? 'Drag column left or right to reorder'
                       : undefined
                   }
                   className={`mb-3 flex items-center justify-between rounded-xl px-1.5 py-1 ${
-                    statusFilter === 'all' ? 'cursor-grab active:cursor-grabbing' : ''
+                    canReorder && statusFilter === 'all' ? 'cursor-grab active:cursor-grabbing' : ''
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    {statusFilter === 'all' && (
+                    {canReorder && statusFilter === 'all' && (
                       <span
                         onPointerDown={(e) => startColumnPointerDown(e, col.id, true)}
                         className="touch-none rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
@@ -823,15 +835,17 @@ export function BoardView() {
                       {cards.length}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    data-col-add="true"
-                    onClick={() => handleQuickAddColumn(col.id)}
-                    title={`Add card to ${col.title}`}
-                    className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
+                  {perms.allowEditCards && (
+                    <button
+                      type="button"
+                      data-col-add="true"
+                      onClick={() => handleQuickAddColumn(col.id)}
+                      title={`Add card to ${col.title}`}
+                      className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
 
                 {/* Cards List */}
@@ -841,12 +855,22 @@ export function BoardView() {
                 >
                   {cards.map((node) => {
                     const completion = getCardCompletion(node.data);
+                    const tpl = getCardTemplate(node.data.cardType);
+                    const TypeIcon = tpl.Icon;
+                    const accentColor = node.data.color || tpl.defaultColor;
                     const total = completion.totalCount;
                     const done = completion.doneCount;
                     const isSelected = selectedNodeId === node.id;
                     const prio = PRIORITY_BADGE[node.data.priority] ?? PRIORITY_BADGE.medium;
-                    const overdue = isOverdue(node.data.dueDate, node.data.status);
+                    const overdue = tpl.usesDueDate && isOverdue(node.data.dueDate, node.data.status);
                     const tags = node.data.tags ?? [];
+                    const findingsCount = node.data.keyFindings?.length ?? 0;
+                    const organizedCount = node.data.organizedItems?.length ?? 0;
+                    const linksCount = node.data.links?.length ?? 0;
+                    const noteMeta = NOTE_TONE_META[node.data.noteTone ?? 'info'];
+                    const isNote = node.data.cardType === 'note';
+                    const isResearch = node.data.cardType === 'research';
+                    const isDecision = node.data.cardType === 'decision';
                     const isBeingDragged =
                       activeDrag?.kind === 'card' && activeDrag.nodeId === node.id;
 
@@ -877,13 +901,14 @@ export function BoardView() {
                           data-board-card={node.id}
                           onPointerDown={(e) => startCardPointerDown(e, node.id, false)}
                           onClick={() => {
-                            if (justDraggedRef.current) return;
+                            if (justDraggedRef.current || !canInspect) return;
                             setContextMenu(null);
                             setSelectedNodeId(node.id);
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             if (
+                              !perms.allowEditCards ||
                               dragStateRef.current.activeDrag ||
                               justDraggedRef.current ||
                               touchCardPressRef.current
@@ -897,38 +922,73 @@ export function BoardView() {
                               nodeId: node.id,
                             });
                           }}
-                          className={`group select-none [-webkit-touch-callout:none] cursor-grab rounded-xl border bg-white p-3.5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:cursor-grabbing dark:bg-slate-900 ${
+                          style={
+                            isResearch || isNote
+                              ? { borderLeftWidth: '4px', borderLeftColor: accentColor }
+                              : undefined
+                          }
+                          className={`group select-none [-webkit-touch-callout:none] rounded-xl border p-3.5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
+                            canReorder
+                              ? 'cursor-grab active:cursor-grabbing'
+                              : canInspect
+                              ? 'cursor-pointer'
+                              : 'cursor-default'
+                          } ${
+                            isNote ? noteMeta.surface : 'bg-white dark:bg-slate-900'
+                          } ${
                             isBeingDragged
                               ? 'scale-[0.97] border-dashed border-indigo-400/80 bg-indigo-50/30 opacity-40 dark:border-indigo-500/50 dark:bg-indigo-950/25'
                               : recentlyMovedId === node.id
                               ? 'animate-card-settle border-indigo-500 ring-2 ring-indigo-500/25'
                               : isSelected
                               ? 'border-indigo-500 ring-2 ring-indigo-500/20'
+                              : isDecision && !completion.isComplete
+                              ? 'border-2 border-dashed border-amber-300/90 dark:border-amber-700/70'
+                              : isNote
+                              ? noteMeta.border
                               : 'border-slate-200/90 dark:border-slate-800'
                           }`}
                         >
                           <div className="mb-2 flex items-center gap-1.5">
-                            <span
-                              data-card-grip={node.id}
-                              onPointerDown={(e) => startCardPointerDown(e, node.id, true)}
-                              title="Drag to reorder card"
-                              className="touch-none rounded p-0.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600 group-hover:text-slate-400 dark:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
-                            >
-                              <GripVertical className="h-3.5 w-3.5" />
+                            {canReorder && (
+                              <span
+                                data-card-grip={node.id}
+                                onPointerDown={(e) => startCardPointerDown(e, node.id, true)}
+                                title="Drag to reorder card"
+                                className="touch-none rounded p-0.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600 group-hover:text-slate-400 dark:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </span>
+                            )}
+                            <TypeIcon className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} />
+                            <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              {node.data.cardType === 'milestone' && node.data.phaseLabel
+                                ? node.data.phaseLabel
+                                : tpl.shortLabel}
                             </span>
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: node.data.color || '#6366f1' }}
-                            />
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                              {node.data.cardType}
-                            </span>
-                            <span
-                              className={`ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize ${prio.pill}`}
-                            >
-                              <span className={`h-1.5 w-1.5 rounded-full ${prio.dot}`} />
-                              {node.data.priority}
-                            </span>
+                            {isNote && node.data.pinned && (
+                              <Pin className="h-3 w-3 shrink-0 text-amber-500" />
+                            )}
+                            {tpl.usesPriority ? (
+                              <span
+                                className={`ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize ${prio.pill}`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${prio.dot}`} />
+                                {node.data.priority}
+                              </span>
+                            ) : isResearch && node.data.confidence ? (
+                              <span className="ml-auto rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold capitalize text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                                {node.data.confidence} conf
+                              </span>
+                            ) : node.data.cardType === 'organize' && node.data.hubCategory ? (
+                              <span className="ml-auto truncate rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                                {node.data.hubCategory}
+                              </span>
+                            ) : isNote ? (
+                              <span className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold ${noteMeta.badge}`}>
+                                {noteMeta.label}
+                              </span>
+                            ) : null}
                           </div>
 
                           <h4 className="font-display text-sm font-bold text-slate-900 dark:text-white">
@@ -936,10 +996,36 @@ export function BoardView() {
                           </h4>
 
                           {node.data.description && (
-                            <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                            <p className={`mt-1 text-xs text-slate-500 dark:text-slate-400 ${isNote ? 'line-clamp-3' : 'line-clamp-2'}`}>
                               {node.data.description}
                             </p>
                           )}
+
+                          {/* Category-specific concise badge row */}
+                          {(node.data.cardType === 'milestone' && node.data.milestoneMetric) ||
+                          (isDecision && node.data.decisionOutcome) ||
+                          (node.data.cardType === 'task' && node.data.estimate) ? (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {node.data.cardType === 'milestone' && node.data.milestoneMetric && (
+                                <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                  <Target className="h-3 w-3 shrink-0" />
+                                  <span className="truncate">{node.data.milestoneMetric}</span>
+                                </span>
+                              )}
+                              {isDecision && node.data.decisionOutcome && (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                                  <Check className="h-3 w-3 shrink-0" />
+                                  {node.data.decisionOutcome}
+                                </span>
+                              )}
+                              {node.data.cardType === 'task' && node.data.estimate && (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  <Clock className="h-2.5 w-2.5" />
+                                  {node.data.estimate}
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
 
                           {tags.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1">
@@ -977,7 +1063,23 @@ export function BoardView() {
                                   {done}/{total} ({completion.percent}%)
                                 </span>
                               )}
-                              {node.data.dueDate && (
+                              {isResearch && findingsCount > 0 && (
+                                <span className="font-medium text-violet-600 dark:text-violet-400">
+                                  {findingsCount} finding{findingsCount > 1 ? 's' : ''}
+                                </span>
+                              )}
+                              {node.data.cardType === 'organize' && organizedCount > 0 && (
+                                <span className="font-medium text-teal-600 dark:text-teal-400">
+                                  {organizedCount} item{organizedCount > 1 ? 's' : ''}
+                                </span>
+                              )}
+                              {linksCount > 0 && (
+                                <span className="inline-flex items-center gap-0.5 font-medium text-indigo-600 dark:text-indigo-400">
+                                  <Link2 className="h-3 w-3" />
+                                  {linksCount}
+                                </span>
+                              )}
+                              {tpl.usesDueDate && node.data.dueDate && (
                                 <span
                                   className={`inline-flex items-center gap-1 ${
                                     overdue ? 'font-semibold text-rose-500 dark:text-rose-400' : ''
@@ -990,41 +1092,47 @@ export function BoardView() {
                             </div>
 
                             <div className="flex items-center gap-1.5">
-                              <div className="flex items-center gap-0.5">
-                                {prevStatus && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      updateCardData(node.id, { status: prevStatus });
-                                    }}
-                                    title="Move to previous column"
-                                    aria-label="Move card to previous column"
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                                  >
-                                    <ChevronLeft className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                                {nextStatus && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      updateCardData(node.id, { status: nextStatus });
-                                    }}
-                                    title="Move to next column"
-                                    aria-label="Move card to next column"
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                                  >
-                                    <ChevronRight className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
+                              {canMoveStatusArrows && (
+                                <div className="flex items-center gap-0.5">
+                                  {prevStatus && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (canInteractive) {
+                                          updateCardData(node.id, { status: prevStatus });
+                                        }
+                                      }}
+                                      title="Move to previous column"
+                                      aria-label="Move card to previous column"
+                                      className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                    >
+                                      <ChevronLeft className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {nextStatus && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (canInteractive) {
+                                          updateCardData(node.id, { status: nextStatus });
+                                        }
+                                      }}
+                                      title="Move to next column"
+                                      aria-label="Move card to next column"
+                                      className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                    >
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
 
                               {node.data.assignee && (
                                 <span
                                   className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                                  style={{ backgroundColor: node.data.color || '#6366f1' }}
+                                  style={{ backgroundColor: accentColor }}
                                   title={node.data.assignee}
                                 >
                                   {getInitials(node.data.assignee)}
@@ -1052,14 +1160,16 @@ export function BoardView() {
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => handleQuickAddColumn(col.id)}
-                    className="mt-1 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 py-2 text-xs font-semibold text-slate-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500 dark:hover:text-indigo-400"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Card
-                  </button>
+                  {perms.allowEditCards && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAddColumn(col.id)}
+                      className="mt-1 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 py-2 text-xs font-semibold text-slate-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500 dark:hover:text-indigo-400"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Card
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -1088,7 +1198,7 @@ export function BoardView() {
                 style={{ backgroundColor: draggedCardNode.data.color || '#6366f1' }}
               />
               <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                {draggedCardNode.data.cardType}
+                {getCardTemplate(draggedCardNode.data.cardType).shortLabel}
               </span>
               <span className="ml-auto rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold capitalize text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300">
                 {draggedCardNode.data.priority}

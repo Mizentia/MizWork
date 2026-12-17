@@ -1,16 +1,10 @@
-import type { Project, TaskPriority, TaskStatus, WorkflowEdge, WorkflowNode } from '../types/workflow';
+import type { Project, TaskPriority, WorkflowEdge, WorkflowNode } from '../types/workflow';
+import { getCardTemplate, getStatusLabelForCard } from '../config/cardTemplates';
 import { getNodeHeight, getNodeWidth } from './collision';
 import { getInitials, isOverdue } from './projectValidation';
 import { computeSmartEdgeRoutes } from './smartEdgeRouter';
 
 const PADDING = 64;
-
-const STATUS_LABELS: Record<TaskStatus, string> = {
-  todo: 'To Do',
-  in_progress: 'In Progress',
-  review: 'In Review',
-  done: 'Done',
-};
 
 const PRIORITY_COLORS: Record<TaskPriority, string> = {
   low: '#94a3b8',
@@ -274,28 +268,55 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     const y = node.position.y;
     const w = getNodeWidth(node);
     const h = getNodeHeight(node);
-    const accent = node.data.color || '#6366f1';
+    const tpl = getCardTemplate(node.data.cardType);
+    const accent = node.data.color || tpl.defaultColor;
     const clipId = `card-clip-${idx}`;
+    const isNote = node.data.cardType === 'note';
+    const isResearch = node.data.cardType === 'research';
+    const isDecision = node.data.cardType === 'decision';
+    const isMilestone = node.data.cardType === 'milestone';
+
+    const noteSurfaceFill = isNote
+      ? darkMode
+        ? '#0c1a2e'
+        : '#f0f9ff'
+      : cardBg;
+    const strokeAttr = isDecision
+      ? `stroke="${darkMode ? '#d97706' : '#f59e0b'}" stroke-width="1.75" stroke-dasharray="6 4"`
+      : `stroke="${cardBorder}" stroke-width="1.5"`;
 
     defsParts.push(`<clipPath id="${clipId}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="16" /></clipPath>`);
 
+    const headerLabel =
+      isMilestone && node.data.phaseLabel
+        ? node.data.phaseLabel.toUpperCase()
+        : tpl.shortLabel.toUpperCase();
+
     const parts: string[] = [
       `<g>`,
-      `  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="16" fill="${cardBg}" stroke="${cardBorder}" stroke-width="1.5" />`,
-      `  <rect x="${x}" y="${y}" width="${w}" height="6" fill="${escapeXml(accent)}" clip-path="url(#${clipId})" />`,
-      `  <text x="${x + 14}" y="${y + 28}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="700" fill="${mutedColor}">${escapeXml(node.data.cardType.toUpperCase())}</text>`,
+      `  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="16" fill="${noteSurfaceFill}" ${strokeAttr} />`,
+      isResearch || isNote
+        ? `  <rect x="${x}" y="${y}" width="5" height="${h}" fill="${escapeXml(accent)}" clip-path="url(#${clipId})" />`
+        : `  <rect x="${x}" y="${y}" width="${w}" height="${isMilestone ? 8 : 6}" fill="${escapeXml(accent)}" clip-path="url(#${clipId})" />`,
+      `  <text x="${x + 14}" y="${y + 28}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="700" fill="${mutedColor}">${escapeXml(headerLabel)}</text>`,
     ];
 
     // Status badge
-    const statusText = STATUS_LABELS[node.data.status] ?? 'To Do';
-    const badgeW = statusText.length * 6.5 + 24;
+    const statusText = getStatusLabelForCard(node.data.cardType, node.data.status);
+    const badgeW = statusText.length * 6.5 + (tpl.usesPriority ? 24 : 16);
     const badgeX = x + w - 14 - badgeW;
     const prioDot = PRIORITY_COLORS[node.data.priority] ?? '#0ea5e9';
-    parts.push(
-      `  <rect x="${badgeX}" y="${y + 15}" width="${badgeW}" height="18" rx="9" fill="${chipBg}" />`,
-      `  <circle cx="${badgeX + 10}" cy="${y + 24}" r="3" fill="${prioDot}" />`,
-      `  <text x="${badgeX + 17}" y="${y + 27.5}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="600" fill="${titleColor}">${escapeXml(statusText)}</text>`
-    );
+    parts.push(`  <rect x="${badgeX}" y="${y + 15}" width="${badgeW}" height="18" rx="9" fill="${chipBg}" />`);
+    if (tpl.usesPriority) {
+      parts.push(
+        `  <circle cx="${badgeX + 10}" cy="${y + 24}" r="3" fill="${prioDot}" />`,
+        `  <text x="${badgeX + 17}" y="${y + 27.5}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="600" fill="${titleColor}">${escapeXml(statusText)}</text>`
+      );
+    } else {
+      parts.push(
+        `  <text x="${badgeX + 8}" y="${y + 27.5}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="600" fill="${titleColor}">${escapeXml(statusText)}</text>`
+      );
+    }
 
     let cursorY = y + 50;
     const titleLines = wrapText(node.data.title || 'Untitled Card', 30, 2);
@@ -306,7 +327,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       cursorY += 18;
     });
 
-    const descLines = wrapText(node.data.description || '', 38, 2);
+    const descLines = wrapText(node.data.description || '', 38, isNote ? 3 : 2);
     if (descLines.length > 0) {
       cursorY += 2;
       descLines.forEach((line) => {
@@ -317,14 +338,43 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       });
     }
 
-    const totalSubs = node.data.subtasks?.length ?? 0;
+    // Category-specific summary line
+    let metaLine = '';
+    if (isMilestone && node.data.milestoneMetric) {
+      metaLine = `Goal: ${node.data.milestoneMetric}`;
+    } else if (isDecision && node.data.decisionOutcome) {
+      metaLine = `Outcome: ${node.data.decisionOutcome}`;
+    } else if (isDecision && (node.data.decisionOptions?.length ?? 0) > 0) {
+      metaLine = `Options: ${node.data.decisionOptions!.slice(0, 3).join(' · ')}`;
+    } else if (isResearch && (node.data.keyFindings?.length ?? 0) > 0) {
+      metaLine = `${node.data.keyFindings!.length} key finding(s)`;
+    } else if (node.data.cardType === 'organize' && (node.data.organizedItems?.length ?? 0) > 0) {
+      metaLine = `${node.data.organizedItems!.length} organized item(s)`;
+    } else if (node.data.cardType === 'task' && node.data.estimate) {
+      metaLine = `Est: ${node.data.estimate}`;
+    } else if (tpl.usesLinks && (node.data.links?.length ?? 0) > 0) {
+      const cnt = node.data.links!.length;
+      metaLine = `${cnt} reference link${cnt > 1 ? 's' : ''}`;
+    }
+    if (metaLine) {
+      const wrappedMeta = wrapText(metaLine, 38, 1);
+      if (wrappedMeta[0]) {
+        cursorY += 4;
+        parts.push(
+          `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${escapeXml(accent)}">${escapeXml(wrappedMeta[0])}</text>`
+        );
+        cursorY += 14;
+      }
+    }
+
+    const totalSubs = tpl.usesSubtasks ? node.data.subtasks?.length ?? 0 : 0;
     if (totalSubs > 0) {
       const doneSubs = node.data.subtasks.filter((s) => s.done).length;
       const pct = doneSubs / totalSubs;
       const barW = w - 28;
       cursorY += 8;
       parts.push(
-        `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">Subtasks</text>`,
+        `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(tpl.subtasksLabel)}</text>`,
         `  <text x="${x + w - 14}" y="${cursorY}" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${doneSubs}/${totalSubs}</text>`,
         `  <rect x="${x + 14}" y="${cursorY + 6}" width="${barW}" height="6" rx="3" fill="${chipBg}" />`
       );
@@ -361,14 +411,15 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       }
     }
 
-    if (node.data.assignee || node.data.dueDate) {
+    const showDueDate = tpl.usesDueDate && Boolean(node.data.dueDate);
+    if (node.data.assignee || showDueDate) {
       const footerY = y + h - 18;
       parts.push(
         `  <line x1="${x + 14}" y1="${footerY - 16}" x2="${x + w - 14}" y2="${footerY - 16}" stroke="${cardBorder}" stroke-width="1" />`
       );
       if (node.data.assignee) {
         const initials = getInitials(node.data.assignee);
-        const maxAssigneeChars = node.data.dueDate ? 18 : 26;
+        const maxAssigneeChars = showDueDate ? 18 : 26;
         const rawAssignee = node.data.assignee.trim();
         const displayAssignee =
           rawAssignee.length > maxAssigneeChars
@@ -380,7 +431,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
           `  <text x="${x + 37}" y="${footerY + 0.5}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(displayAssignee)}</text>`
         );
       }
-      if (node.data.dueDate) {
+      if (showDueDate) {
         const overdue = isOverdue(node.data.dueDate, node.data.status);
         parts.push(
           `  <text x="${x + w - 14}" y="${footerY + 0.5}" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${overdue ? '#f43f5e' : mutedColor}">${escapeXml(node.data.dueDate)}</text>`

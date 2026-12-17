@@ -10,7 +10,10 @@ const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: string }
   {
     title: 'Cards & Quick Actions',
     items: [
-      { keys: ['N', '/', 'M', '/', 'G', '/', 'O'], label: 'Add Task / Milestone / Decision / Note' },
+      {
+        keys: ['N', 'R', 'H', 'M', 'G', 'O'],
+        label: 'New Task / Research / Organize / Milestone / Decision / Note',
+      },
       { keys: ['Shift', 'Enter'], label: 'Add connected next card from selected' },
       { keys: ['Enter'], label: 'Focus & edit selected card title' },
       { keys: ['1', '2', '3', '4'], label: 'Set Status (To Do / Progress / Review / Done)' },

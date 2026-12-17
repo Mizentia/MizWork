@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CheckSquare,
   Columns3,
+  Database,
   FileCode2,
   FileJson,
-  Flag,
   FolderKanban,
-  GitBranch,
   Image as ImageIcon,
   Kanban,
   Keyboard,
@@ -17,18 +15,24 @@ import {
   Redo2,
   Rows3,
   Search,
+  Share2,
   ShieldCheck,
-  StickyNote,
   Sun,
   Undo2,
   X,
 } from 'lucide-react';
+import {
+  CARD_TEMPLATE_LIST,
+  getCardTemplate,
+  getStatusLabelForCard,
+} from '../config/cardTemplates';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import {
   downloadProjectPng,
   downloadProjectSvg,
   slugifyFilename,
 } from '../utils/exportDiagram';
+import { getEffectivePermissions } from '../utils/shareLink';
 
 interface CommandItem {
   id: string;
@@ -44,6 +48,8 @@ interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   onToggleSidebar: () => void;
+  onOpenShare: () => void;
+  onOpenStorageSettings: () => void;
   onToggleFullscreen: () => void;
   onOpenShortcuts: () => void;
 }
@@ -52,6 +58,8 @@ export function CommandPalette({
   open,
   onClose,
   onToggleSidebar,
+  onOpenShare,
+  onOpenStorageSettings,
   onToggleFullscreen,
   onOpenShortcuts,
 }: CommandPaletteProps) {
@@ -62,6 +70,7 @@ export function CommandPalette({
   const workspaces = useWorkflowStore((s) => s.workspaces);
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const viewMode = useWorkflowStore((s) => s.viewMode);
   const darkMode = useWorkflowStore((s) => s.darkMode);
   const sidebarCollapsed = useWorkflowStore((s) => s.sidebarCollapsed);
@@ -69,7 +78,7 @@ export function CommandPalette({
   const setActiveProject = useWorkflowStore((s) => s.setActiveProject);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const requestPanToSelected = useWorkflowStore((s) => s.requestPanToSelected);
-  const addCard = useWorkflowStore((s) => s.addCard);
+  const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const autoLayout = useWorkflowStore((s) => s.autoLayout);
   const fixAllOverlaps = useWorkflowStore((s) => s.fixAllOverlaps);
   const toggleDarkMode = useWorkflowStore((s) => s.toggleDarkMode);
@@ -93,48 +102,56 @@ export function CommandPalette({
     [projects, activeProjectId]
   );
 
+  const perms = getEffectivePermissions(sharedSession);
+  const isShared = Boolean(sharedSession);
+  const canInspect = perms.allowInspectDetails || perms.allowEditCards;
+  const canUndoRedo = perms.allowEditCards || perms.allowInteractiveCheck || perms.allowDragAndDrop;
+
   const items = useMemo<CommandItem[]>(() => {
     const actions: CommandItem[] = [
-      {
-        id: 'act-add-task',
-        group: 'Actions',
-        label: 'New Task Card',
-        shortcut: 'N',
-        Icon: CheckSquare,
-        run: () => addCard({ cardType: 'task' }),
-      },
-      {
-        id: 'act-add-milestone',
-        group: 'Actions',
-        label: 'New Milestone Card',
-        shortcut: 'M',
-        Icon: Flag,
-        run: () => addCard({ cardType: 'milestone' }),
-      },
-      {
-        id: 'act-add-decision',
-        group: 'Actions',
-        label: 'New Decision Gate',
-        shortcut: 'G',
-        Icon: GitBranch,
-        run: () => addCard({ cardType: 'decision' }),
-      },
-      {
-        id: 'act-add-note',
-        group: 'Actions',
-        label: 'New Reference Note',
-        shortcut: 'O',
-        Icon: StickyNote,
-        run: () => addCard({ cardType: 'note' }),
-      },
-      {
-        id: 'act-sidebar',
-        group: 'Workspace & View',
-        label: sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar (More Space)',
-        shortcut: 'Ctrl+B',
-        Icon: PanelLeft,
-        run: () => onToggleSidebar(),
-      },
+      ...(!isShared && activeProject
+        ? [
+            {
+              id: 'act-share-project',
+              group: 'Actions',
+              label: 'Share Project Link & Permissions',
+              subtitle: 'Generate custom role/view/theme share link',
+              Icon: Share2,
+              run: () => onOpenShare(),
+            },
+          ]
+        : []),
+      ...(perms.allowEditCards
+        ? CARD_TEMPLATE_LIST.map((tpl) => ({
+            id: `act-add-${tpl.type}`,
+            group: 'Actions',
+            label: `New ${tpl.label} Card`,
+            subtitle: tpl.tagline,
+            shortcut: tpl.shortcut,
+            Icon: tpl.Icon,
+            run: () => openCreateCardModal({ cardType: tpl.type }),
+          }))
+        : []),
+      ...(!isShared
+        ? [
+            {
+              id: 'act-storage-settings',
+              group: 'Workspace & View',
+              label: 'Connect Your Storage / Database (BYOD)',
+              subtitle: 'Configure Supabase, Firebase, Google Drive, or Custom REST API',
+              Icon: Database,
+              run: () => onOpenStorageSettings(),
+            },
+            {
+              id: 'act-sidebar',
+              group: 'Workspace & View',
+              label: sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar (More Space)',
+              shortcut: 'Ctrl+B',
+              Icon: PanelLeft,
+              run: () => onToggleSidebar(),
+            },
+          ]
+        : []),
       {
         id: 'act-fullscreen',
         group: 'Workspace & View',
@@ -143,127 +160,153 @@ export function CommandPalette({
         Icon: Maximize,
         run: () => onToggleFullscreen(),
       },
-      {
-        id: 'act-view',
-        group: 'Workspace & View',
-        label: viewMode === 'diagram' ? 'Switch to Board View' : 'Switch to Diagram View',
-        shortcut: 'V',
-        Icon: viewMode === 'diagram' ? Kanban : Network,
-        run: () => setViewMode(viewMode === 'diagram' ? 'board' : 'diagram'),
-      },
-      {
-        id: 'act-layout-lr',
-        group: 'Layout',
-        label: 'Auto Layout: Left to Right',
-        shortcut: 'L',
-        Icon: Columns3,
-        run: () => {
-          autoLayout('LR');
-          window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
-          addToast({ message: 'Arranged left-to-right', type: 'info' });
-        },
-      },
-      {
-        id: 'act-layout-tb',
-        group: 'Layout',
-        label: 'Auto Layout: Top to Bottom',
-        Icon: Rows3,
-        run: () => {
-          autoLayout('TB');
-          window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
-          addToast({ message: 'Arranged top-to-bottom', type: 'info' });
-        },
-      },
-      {
-        id: 'act-fix-overlaps',
-        group: 'Layout',
-        label: 'Fix Overlapping Cards Now',
-        Icon: ShieldCheck,
-        run: () => {
-          const count = fixAllOverlaps();
-          addToast({
-            message:
-              count > 0 ? `Separated ${count} overlapping card(s)` : 'No overlapping cards found',
-            type: count > 0 ? 'success' : 'info',
-          });
-        },
-      },
-      {
-        id: 'act-toggle-overlap',
-        group: 'Layout',
-        label: preventOverlap ? 'Disable Auto Overlap Guard' : 'Enable Auto Overlap Guard',
-        Icon: ShieldCheck,
-        run: () => togglePreventOverlap(),
-      },
-      {
-        id: 'act-theme',
-        group: 'Workspace & View',
-        label: darkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme',
-        shortcut: 'T',
-        Icon: darkMode ? Sun : Moon,
-        run: () => toggleDarkMode(),
-      },
-      {
-        id: 'act-undo',
-        group: 'History',
-        label: 'Undo Last Change',
-        shortcut: 'Ctrl+Z',
-        Icon: Undo2,
-        run: () => {
-          undo();
-        },
-      },
-      {
-        id: 'act-redo',
-        group: 'History',
-        label: 'Redo Change',
-        shortcut: 'Ctrl+Y',
-        Icon: Redo2,
-        run: () => {
-          redo();
-        },
-      },
-      {
-        id: 'act-export-json',
-        group: 'Export',
-        label: 'Export Project JSON',
-        Icon: FileJson,
-        run: () => {
-          const json = exportProjectJson();
-          if (!json || !activeProject) return;
-          const blob = new Blob([json], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${slugifyFilename(activeProject.name)}-workflow.json`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-          addToast({ message: 'Exported workflow JSON', type: 'success' });
-        },
-      },
-      {
-        id: 'act-export-svg',
-        group: 'Export',
-        label: 'Export Diagram as SVG',
-        Icon: FileCode2,
-        run: () => {
-          if (!activeProject) return;
-          downloadProjectSvg(activeProject, darkMode);
-          addToast({ message: 'Exported diagram as SVG', type: 'success' });
-        },
-      },
-      {
-        id: 'act-export-png',
-        group: 'Export',
-        label: 'Export Diagram as PNG',
-        Icon: ImageIcon,
-        run: () => {
-          if (!activeProject) return;
-          downloadProjectPng(activeProject, darkMode)
-            .then(() => addToast({ message: 'Exported diagram as PNG', type: 'success' }))
-            .catch(() => addToast({ message: 'Failed to export PNG', type: 'error' }));
-        },
-      },
+      ...(perms.allowedViews === 'both'
+        ? [
+            {
+              id: 'act-view',
+              group: 'Workspace & View',
+              label: viewMode === 'diagram' ? 'Switch to Board View' : 'Switch to Diagram View',
+              shortcut: 'V',
+              Icon: viewMode === 'diagram' ? Kanban : Network,
+              run: () => setViewMode(viewMode === 'diagram' ? 'board' : 'diagram'),
+            },
+          ]
+        : []),
+      ...(perms.allowEditCards
+        ? [
+            {
+              id: 'act-layout-lr',
+              group: 'Layout',
+              label: 'Auto Layout: Left to Right',
+              shortcut: 'L',
+              Icon: Columns3,
+              run: () => {
+                autoLayout('LR');
+                window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
+                addToast({ message: 'Arranged left-to-right', type: 'info' });
+              },
+            },
+            {
+              id: 'act-layout-tb',
+              group: 'Layout',
+              label: 'Auto Layout: Top to Bottom',
+              Icon: Rows3,
+              run: () => {
+                autoLayout('TB');
+                window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
+                addToast({ message: 'Arranged top-to-bottom', type: 'info' });
+              },
+            },
+            {
+              id: 'act-fix-overlaps',
+              group: 'Layout',
+              label: 'Fix Overlapping Cards Now',
+              Icon: ShieldCheck,
+              run: () => {
+                const count = fixAllOverlaps();
+                addToast({
+                  message:
+                    count > 0
+                      ? `Separated ${count} overlapping card(s)`
+                      : 'No overlapping cards found',
+                  type: count > 0 ? 'success' : 'info',
+                });
+              },
+            },
+            {
+              id: 'act-toggle-overlap',
+              group: 'Layout',
+              label: preventOverlap ? 'Disable Auto Overlap Guard' : 'Enable Auto Overlap Guard',
+              Icon: ShieldCheck,
+              run: () => togglePreventOverlap(),
+            },
+          ]
+        : []),
+      ...(perms.themeMode === 'user'
+        ? [
+            {
+              id: 'act-theme',
+              group: 'Workspace & View',
+              label: darkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme',
+              shortcut: 'T',
+              Icon: darkMode ? Sun : Moon,
+              run: () => toggleDarkMode(),
+            },
+          ]
+        : []),
+      ...(canUndoRedo
+        ? [
+            {
+              id: 'act-undo',
+              group: 'History',
+              label: 'Undo Last Change',
+              shortcut: 'Ctrl+Z',
+              Icon: Undo2,
+              run: () => {
+                undo();
+              },
+            },
+            {
+              id: 'act-redo',
+              group: 'History',
+              label: 'Redo Change',
+              shortcut: 'Ctrl+Y',
+              Icon: Redo2,
+              run: () => {
+                redo();
+              },
+            },
+          ]
+        : []),
+      ...(perms.allowDownloadJson
+        ? [
+            {
+              id: 'act-export-json',
+              group: 'Export',
+              label: 'Export Project JSON',
+              Icon: FileJson,
+              run: () => {
+                const json = exportProjectJson();
+                if (!json || !activeProject) return;
+                const blob = new Blob([json], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${slugifyFilename(activeProject.name)}-workflow.json`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                addToast({ message: 'Exported workflow JSON', type: 'success' });
+              },
+            },
+          ]
+        : []),
+      ...(perms.allowDownloadImage
+        ? [
+            {
+              id: 'act-export-svg',
+              group: 'Export',
+              label: 'Export Diagram as SVG',
+              Icon: FileCode2,
+              run: () => {
+                if (!activeProject) return;
+                downloadProjectSvg(activeProject, darkMode);
+                addToast({ message: 'Exported diagram as SVG', type: 'success' });
+              },
+            },
+            {
+              id: 'act-export-png',
+              group: 'Export',
+              label: 'Export Diagram as PNG',
+              Icon: ImageIcon,
+              run: () => {
+                if (!activeProject) return;
+                downloadProjectPng(activeProject, darkMode)
+                  .then(() => addToast({ message: 'Exported diagram as PNG', type: 'success' }))
+                  .catch(() => addToast({ message: 'Failed to export PNG', type: 'error' }));
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-shortcuts',
         group: 'Help',
@@ -274,45 +317,46 @@ export function CommandPalette({
       },
     ];
 
-    const projectItems: CommandItem[] = projects.map((p) => {
-      const ws = workspaces.find((w) => w.id === p.workspaceId);
-      return {
-        id: `proj-${p.id}`,
-        group: 'Projects',
-        label: p.name,
-        subtitle: `${ws?.name ?? 'Workspace'} · ${p.nodes.length} cards`,
-        Icon: FolderKanban,
-        run: () => setActiveProject(p.id),
-      };
-    });
+    const projectItems: CommandItem[] = isShared
+      ? []
+      : projects.map((p) => {
+          const ws = workspaces.find((w) => w.id === p.workspaceId);
+          return {
+            id: `proj-${p.id}`,
+            group: 'Projects',
+            label: p.name,
+            subtitle: `${ws?.name ?? 'Workspace'} · ${p.nodes.length} cards`,
+            Icon: FolderKanban,
+            run: () => setActiveProject(p.id),
+          };
+        });
 
-    const cardItems: CommandItem[] = projects.flatMap((p) =>
-      p.nodes.map((node) => ({
-        id: `card-${p.id}-${node.id}`,
-        group: 'Jump to Card',
-        label: node.data.title || 'Untitled Card',
-        subtitle: `${p.name} · ${node.data.status.replace('_', ' ')}${
-          node.data.assignee ? ` · ${node.data.assignee}` : ''
-        }`,
-        Icon:
-          node.data.cardType === 'milestone'
-            ? Flag
-            : node.data.cardType === 'decision'
-            ? GitBranch
-            : node.data.cardType === 'note'
-            ? StickyNote
-            : CheckSquare,
-        run: () => {
-          if (p.id !== activeProjectId) {
-            setActiveProject(p.id);
-          }
-          setTimeout(() => {
-            setSelectedNodeId(node.id);
-            requestPanToSelected();
-          }, 25);
-        },
-      }))
-    );
+    const cardItems: CommandItem[] = !canInspect
+      ? []
+      : projects.flatMap((p) =>
+          p.nodes.map((node) => {
+            const tpl = getCardTemplate(node.data.cardType);
+            return {
+              id: `card-${p.id}-${node.id}`,
+              group: 'Jump to Card',
+              label: node.data.title || 'Untitled Card',
+              subtitle: `${p.name} · ${tpl.shortLabel} · ${getStatusLabelForCard(
+                node.data.cardType,
+                node.data.status
+              )}${node.data.assignee ? ` · ${node.data.assignee}` : ''}`,
+              Icon: tpl.Icon,
+              run: () => {
+                if (p.id !== activeProjectId) {
+                  setActiveProject(p.id);
+                }
+                setTimeout(() => {
+                  setSelectedNodeId(node.id);
+                  requestPanToSelected();
+                }, 25);
+              },
+            };
+          })
+        );
 
     return [...actions, ...projectItems, ...cardItems];
   }, [
@@ -320,11 +364,17 @@ export function CommandPalette({
     projects,
     activeProject,
     activeProjectId,
+    isShared,
+    perms,
+    canInspect,
+    canUndoRedo,
     viewMode,
     darkMode,
     sidebarCollapsed,
     preventOverlap,
-    addCard,
+    openCreateCardModal,
+    onOpenShare,
+    onOpenStorageSettings,
     autoLayout,
     fixAllOverlaps,
     onToggleSidebar,

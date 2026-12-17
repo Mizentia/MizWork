@@ -7,12 +7,18 @@ import {
   type RefObject,
 } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeft,
+  BookmarkPlus,
   CheckCheck,
   ChevronDown,
+  Cloud,
   Command,
   Download,
+  Eye,
   FileCode2,
   FileJson,
+  HardDrive,
   Image as ImageIcon,
   Kanban,
   Keyboard,
@@ -24,8 +30,12 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Radio,
   Redo2,
+  RefreshCw,
   Search,
+  Share2,
+  Shield,
   SlidersHorizontal,
   Smartphone,
   Sun,
@@ -33,6 +43,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { CARD_TEMPLATE_LIST, getCardTemplate } from '../config/cardTemplates';
+import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { MizWorkLogo } from './MizWorkLogo';
 import type { CardTypeFilter, PriorityFilter, TaskStatus } from '../types/workflow';
@@ -42,10 +54,20 @@ import {
   slugifyFilename,
 } from '../utils/exportDiagram';
 import { isOverdue } from '../utils/projectValidation';
+import {
+  getEffectivePermissions,
+  PROVIDER_LABELS,
+  SHARE_ROLE_LABELS,
+} from '../utils/shareLink';
 
 interface TopBarProps {
   onToggleSidebar: () => void;
   onEditActiveProject: () => void;
+  onOpenShare: () => void;
+  onOpenStorageSettings: () => void;
+  onRefreshLiveShare?: () => void;
+  onExitSharedView: () => void;
+  onSaveSharedCopy: () => void;
   onOpenShortcuts: () => void;
   onOpenCommandPalette: () => void;
   isFullscreen: boolean;
@@ -58,6 +80,11 @@ interface TopBarProps {
 export function TopBar({
   onToggleSidebar,
   onEditActiveProject,
+  onOpenShare,
+  onOpenStorageSettings,
+  onRefreshLiveShare,
+  onExitSharedView,
+  onSaveSharedCopy,
   onOpenShortcuts,
   onOpenCommandPalette,
   isFullscreen,
@@ -76,6 +103,7 @@ export function TopBar({
   const projects = useWorkflowStore((s) => s.projects);
   const activeWorkspaceId = useWorkflowStore((s) => s.activeWorkspaceId);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const sidebarCollapsed = useWorkflowStore((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useWorkflowStore((s) => s.toggleSidebarCollapsed);
   const viewMode = useWorkflowStore((s) => s.viewMode);
@@ -98,6 +126,9 @@ export function TopBar({
   const importProjectJson = useWorkflowStore((s) => s.importProjectJson);
   const addToast = useWorkflowStore((s) => s.addToast);
 
+  const storageProvider = useStorageStore((s) => s.provider);
+  const syncStatus = useStorageStore((s) => s.syncStatus);
+
   const activeWorkspace = useMemo(
     () => workspaces.find((w) => w.id === activeWorkspaceId),
     [workspaces, activeWorkspaceId]
@@ -111,8 +142,8 @@ export function TopBar({
     if (!activeProject) return { total: 0, done: 0, pct: 0, overdue: 0 };
     const total = activeProject.nodes.length;
     const done = activeProject.nodes.filter((n) => n.data.status === 'done').length;
-    const overdue = activeProject.nodes.filter((n) =>
-      isOverdue(n.data.dueDate, n.data.status)
+    const overdue = activeProject.nodes.filter(
+      (n) => getCardTemplate(n.data.cardType).usesDueDate && isOverdue(n.data.dueDate, n.data.status)
     ).length;
     return {
       total,
@@ -131,6 +162,12 @@ export function TopBar({
     statusFilter !== 'all' ||
     priorityFilter !== 'all' ||
     cardTypeFilter !== 'all';
+
+  const perms = getEffectivePermissions(sharedSession);
+  const isShared = Boolean(sharedSession);
+  const canUndoRedo = perms.allowEditCards || perms.allowInteractiveCheck || perms.allowDragAndDrop;
+  const showTransferMenu =
+    perms.allowDownloadJson || perms.allowDownloadImage || !isShared;
 
   useEffect(() => {
     if (!transferMenuOpen) return;
@@ -221,28 +258,32 @@ export function TopBar({
       <header className="flex h-14 items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-4">
         {/* Left: Sidebar Toggle + Brand + Breadcrumb + Progress */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            aria-label="Toggle workspaces menu"
-            className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
+          {!isShared && (
+            <>
+              <button
+                type="button"
+                onClick={onToggleSidebar}
+                aria-label="Toggle workspaces menu"
+                className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={toggleSidebarCollapsed}
-            title={sidebarCollapsed ? 'Show Sidebar (Ctrl+B)' : 'Hide Sidebar (Ctrl+B)'}
-            aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-            className="hidden rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 lg:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-4.5 w-4.5 text-indigo-500" />
-            ) : (
-              <PanelLeftClose className="h-4.5 w-4.5" />
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                title={sidebarCollapsed ? 'Show Sidebar (Ctrl+B)' : 'Hide Sidebar (Ctrl+B)'}
+                aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+                className="hidden rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 lg:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="h-4.5 w-4.5 text-indigo-500" />
+                ) : (
+                  <PanelLeftClose className="h-4.5 w-4.5" />
+                )}
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -270,7 +311,7 @@ export function TopBar({
               <h1 className="font-display truncate text-sm font-bold text-slate-900 sm:text-base dark:text-white">
                 {activeProject?.name ?? 'Select a Project'}
               </h1>
-              {activeProject && (
+              {activeProject && !isShared && (
                 <button
                   type="button"
                   onClick={onEditActiveProject}
@@ -284,7 +325,7 @@ export function TopBar({
             </div>
           </div>
 
-          {activeProject && projectStats.total > 0 && (
+          {activeProject && perms.showProgressStats && projectStats.total > 0 && (
             <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap 2xl:flex">
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 {projectStats.done}/{projectStats.total} done · {projectStats.pct}%
@@ -297,17 +338,50 @@ export function TopBar({
             </div>
           )}
 
-          <span
-            title="Changes auto-saved locally"
-            className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-emerald-600 2xl:flex dark:text-emerald-400"
-          >
-            <CheckCheck className="h-3.5 w-3.5" />
-            Saved
-          </span>
+          {!isShared && (
+            <button
+              type="button"
+              onClick={onOpenStorageSettings}
+              title={`Storage: ${PROVIDER_LABELS[storageProvider]} — click to configure BYOD cloud sync`}
+              className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition lg:inline-flex ${
+                storageProvider === 'local'
+                  ? 'border-slate-200 bg-slate-50 text-emerald-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400'
+                  : syncStatus === 'error'
+                  ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300'
+                  : syncStatus === 'syncing'
+                  ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300'
+              }`}
+            >
+              {storageProvider === 'local' ? (
+                <>
+                  <HardDrive className="h-3 w-3" />
+                  <span className="hidden 2xl:inline">Local ·</span>
+                  <CheckCheck className="h-3 w-3" />
+                </>
+              ) : syncStatus === 'syncing' ? (
+                <>
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  <span>Syncing...</span>
+                </>
+              ) : syncStatus === 'error' ? (
+                <>
+                  <AlertTriangle className="h-3 w-3" />
+                  <span>Sync Error</span>
+                </>
+              ) : (
+                <>
+                  <Cloud className="h-3 w-3" />
+                  <span>{PROVIDER_LABELS[storageProvider]}</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Center: Search & Filters (Desktop) */}
-        <div className="hidden shrink-0 items-center gap-1.5 md:flex">
+        {perms.showSearchAndFilters && (
+          <div className="hidden shrink-0 items-center gap-1.5 md:flex">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
@@ -363,10 +437,11 @@ export function TopBar({
             className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             <option value="all">All Types</option>
-            <option value="task">Task</option>
-            <option value="milestone">Milestone</option>
-            <option value="decision">Decision</option>
-            <option value="note">Note</option>
+            {CARD_TEMPLATE_LIST.map((tpl) => (
+              <option key={tpl.type} value={tpl.type}>
+                {tpl.shortLabel}
+              </option>
+            ))}
           </select>
 
           {hasActiveFilter && (
@@ -378,79 +453,86 @@ export function TopBar({
               Clear
             </button>
           )}
-        </div>
+          </div>
+        )}
 
-        {/* Right: Undo/Redo + Commands + View Switcher + Transfer Menu + Fullscreen + Theme */}
+        {/* Right: Undo/Redo + Share + Commands + View Switcher + Transfer Menu + Fullscreen + Theme */}
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {/* Undo / Redo (Desktop/Tablet header; also in mobile drawer on phones) */}
-          <div className="hidden items-center sm:flex">
-            <button
-              type="button"
-              onClick={() => undo()}
-              disabled={!canUndo}
-              title="Undo (Ctrl+Z)"
-              aria-label="Undo"
-              className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-35 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-            >
-              <Undo2 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => redo()}
-              disabled={!canRedo}
-              title="Redo (Ctrl+Shift+Z)"
-              aria-label="Redo"
-              className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-35 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-            >
-              <Redo2 className="h-4 w-4" />
-            </button>
-          </div>
+          {canUndoRedo && (
+            <div className="hidden items-center sm:flex">
+              <button
+                type="button"
+                onClick={() => undo()}
+                disabled={!canUndo}
+                title="Undo (Ctrl+Z)"
+                aria-label="Undo"
+                className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-35 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <Undo2 className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => redo()}
+                disabled={!canRedo}
+                title="Redo (Ctrl+Shift+Z)"
+                aria-label="Redo"
+                className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-35 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <Redo2 className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
           {/* Mobile Search & Filter Toggle */}
-          <button
-            type="button"
-            onClick={() => setMobileFiltersOpen((v) => !v)}
-            title="Search & Filter"
-            aria-label="Toggle search and filters"
-            className={`relative rounded-xl p-2 transition md:hidden ${
-              mobileFiltersOpen || hasActiveFilter
-                ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300'
-                : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
-            }`}
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            {hasActiveFilter && (
-              <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600" />
-            )}
-          </button>
+          {perms.showSearchAndFilters && (
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              title="Search & Filter"
+              aria-label="Toggle search and filters"
+              className={`relative rounded-xl p-2 transition md:hidden ${
+                mobileFiltersOpen || hasActiveFilter
+                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              {hasActiveFilter && (
+                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600" />
+              )}
+            </button>
+          )}
 
           {/* View Switcher */}
-          <div className="flex rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-800/80">
-            <button
-              type="button"
-              onClick={() => setViewMode('diagram')}
-              className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
-                viewMode === 'diagram'
-                  ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-              }`}
-            >
-              <Network className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Diagram</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('board')}
-              className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
-                viewMode === 'board'
-                  ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-              }`}
-            >
-              <Kanban className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Board</span>
-            </button>
-          </div>
+          {perms.allowedViews === 'both' && (
+            <div className="flex rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-800/80">
+              <button
+                type="button"
+                onClick={() => setViewMode('diagram')}
+                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
+                  viewMode === 'diagram'
+                    ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                }`}
+              >
+                <Network className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Diagram</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('board')}
+                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
+                  viewMode === 'board'
+                    ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                }`}
+              >
+                <Kanban className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Board</span>
+              </button>
+            </div>
+          )}
 
           <input
             ref={fileInputRef}
@@ -460,8 +542,22 @@ export function TopBar({
             className="hidden"
           />
 
+          {/* Share Project Link Button */}
+          {!isShared && activeProject && (
+            <button
+              type="button"
+              onClick={onOpenShare}
+              title="Share Project Link & Permissions"
+              aria-label="Share project link"
+              className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Share</span>
+            </button>
+          )}
+
           {/* PWA Install App Pill (when browser install prompt is available or iOS Safari) */}
-          {showInstallAction && onInstallApp && (
+          {!isShared && showInstallAction && onInstallApp && (
             <button
               type="button"
               onClick={onInstallApp}
@@ -487,61 +583,74 @@ export function TopBar({
           </button>
 
           {/* Unified Import / Export Menu */}
-          <div ref={transferMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setTransferMenuOpen((v) => !v)}
-              title="Import or Export Workflow"
-              aria-label="Import or export project"
-              className="flex items-center gap-1 rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-            >
-              <Download className="h-4 w-4" />
-              <ChevronDown className="hidden h-3 w-3 sm:block" />
-            </button>
-
-            {transferMenuOpen && (
-              <div
-                data-dismissible-popup="true"
-                className="absolute right-0 z-50 mt-2 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+          {showTransferMenu && (
+            <div ref={transferMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setTransferMenuOpen((v) => !v)}
+                title={isShared ? 'Download Project' : 'Import or Export Workflow'}
+                aria-label="Import or export project"
+                className="flex items-center gap-1 rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               >
-                <button
-                  type="button"
-                  onClick={handleExportJson}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <FileJson className="h-4 w-4 text-indigo-500" />
-                  Export Project JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportSvg}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <FileCode2 className="h-4 w-4 text-emerald-500" />
-                  Export Diagram SVG
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportPng}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <ImageIcon className="h-4 w-4 text-sky-500" />
-                  Export Diagram PNG
-                </button>
+                <Download className="h-4 w-4" />
+                <ChevronDown className="hidden h-3 w-3 sm:block" />
+              </button>
 
-                <div className="my-1 h-px bg-slate-100 dark:bg-slate-800" />
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              {transferMenuOpen && (
+                <div
+                  data-dismissible-popup="true"
+                  className="absolute right-0 z-50 mt-2 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
                 >
-                  <Upload className="h-4 w-4 text-amber-500" />
-                  Import Project JSON
-                </button>
-              </div>
-            )}
-          </div>
+                  {perms.allowDownloadJson && (
+                    <button
+                      type="button"
+                      onClick={handleExportJson}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <FileJson className="h-4 w-4 text-indigo-500" />
+                      Export Project JSON
+                    </button>
+                  )}
+                  {perms.allowDownloadImage && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleExportSvg}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <FileCode2 className="h-4 w-4 text-emerald-500" />
+                        Export Diagram SVG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportPng}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <ImageIcon className="h-4 w-4 text-sky-500" />
+                        Export Diagram PNG
+                      </button>
+                    </>
+                  )}
+
+                  {!isShared && (
+                    <>
+                      {(perms.allowDownloadJson || perms.allowDownloadImage) && (
+                        <div className="my-1 h-px bg-slate-100 dark:bg-slate-800" />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <Upload className="h-4 w-4 text-amber-500" />
+                        Import Project JSON
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
@@ -567,20 +676,116 @@ export function TopBar({
             <Keyboard className="h-4 w-4" />
           </button>
 
-          <button
-            type="button"
-            onClick={toggleDarkMode}
-            title={darkMode ? 'Switch to Light Mode (T)' : 'Switch to Dark Mode (T)'}
-            aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
-          </button>
+          {perms.themeMode === 'user' && (
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              title={darkMode ? 'Switch to Light Mode (T)' : 'Switch to Dark Mode (T)'}
+              aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+            </button>
+          )}
         </div>
       </header>
 
+      {/* Shared Link Status & Permissions Banner */}
+      {isShared && sharedSession && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-indigo-100 bg-indigo-50/75 px-3 py-1.5 text-xs dark:border-indigo-900/50 dark:bg-indigo-950/35 sm:px-4">
+          <div className="flex flex-wrap items-center gap-1.5 text-slate-700 dark:text-slate-200">
+            {sharedSession.mode === 'live' && sharedSession.livePointer && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                <Radio className="h-2.5 w-2.5 animate-pulse" />
+                Live · {PROVIDER_LABELS[sharedSession.livePointer.p]}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
+              {perms.allowEditCards ? (
+                <Shield className="h-2.5 w-2.5" />
+              ) : (
+                <Eye className="h-2.5 w-2.5" />
+              )}
+              {SHARE_ROLE_LABELS[perms.role]}
+            </span>
+            {sharedSession.meta.shareLabel && (
+              <span className="font-semibold text-slate-800 dark:text-white">
+                {sharedSession.meta.shareLabel}
+              </span>
+            )}
+            <span className="hidden rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 sm:inline dark:bg-slate-900/70 dark:text-slate-300">
+              {sharedSession.mode === 'live' && sharedSession.liveSupportsWriteBack && perms.allowLiveWriteBack
+                ? 'Live Edits Sync'
+                : perms.allowEditCards
+                ? 'Sandbox Edits ON'
+                : perms.allowInteractiveCheck
+                ? 'Checklists & Status ON'
+                : 'Read-Only'}
+            </span>
+            {sharedSession.mode === 'live' && sharedSession.liveSyncState === 'syncing' && (
+              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+                Saving...
+              </span>
+            )}
+            {sharedSession.mode === 'live' && sharedSession.liveSyncState === 'error' && (
+              <span
+                title={sharedSession.liveSyncError}
+                className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-900/50 dark:text-rose-200"
+              >
+                Sync Failed
+              </span>
+            )}
+            <span className="hidden rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 sm:inline dark:bg-slate-900/70 dark:text-slate-300">
+              {perms.allowDragAndDrop ? 'Drag ON' : 'Drag Locked'}
+            </span>
+            {perms.themeMode !== 'user' && (
+              <span className="hidden rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 md:inline dark:bg-slate-900/70 dark:text-slate-300">
+                {perms.themeMode === 'dark' ? 'Dark Locked' : 'Light Locked'}
+              </span>
+            )}
+            {sharedSession.meta.expiresAt && (
+              <span className="hidden rounded-md bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 md:inline dark:bg-amber-900/50 dark:text-amber-200">
+                Expires {sharedSession.meta.expiresAt.slice(0, 10)}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {sharedSession.mode === 'live' && onRefreshLiveShare && (
+              <button
+                type="button"
+                onClick={onRefreshLiveShare}
+                title="Refresh live project and permissions"
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+            )}
+            {perms.allowImportCopy && (
+              <button
+                type="button"
+                onClick={onSaveSharedCopy}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+                <span>Save Copy to My MizWork</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onExitSharedView}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Exit Shared View</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Collapsible Search & Filter Bar */}
-      {mobileFiltersOpen && (
+      {perms.showSearchAndFilters && mobileFiltersOpen && (
         <div className="space-y-2 border-t border-slate-100 px-3 py-2.5 md:hidden dark:border-slate-800">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -637,10 +842,11 @@ export function TopBar({
               className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <option value="all">All Types</option>
-              <option value="task">Task</option>
-              <option value="milestone">Milestone</option>
-              <option value="decision">Decision</option>
-              <option value="note">Note</option>
+              {CARD_TEMPLATE_LIST.map((tpl) => (
+                <option key={tpl.type} value={tpl.type}>
+                  {tpl.shortLabel}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -657,25 +863,33 @@ export function TopBar({
           )}
 
           {/* Mobile Quick Actions (Undo / Redo / Command Palette / Fullscreen) */}
-          <div className="grid grid-cols-4 gap-1.5 border-t border-slate-100 pt-2 sm:hidden dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => undo()}
-              disabled={!canUndo}
-              className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              <span>Undo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => redo()}
-              disabled={!canRedo}
-              className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              <Redo2 className="h-3.5 w-3.5" />
-              <span>Redo</span>
-            </button>
+          <div
+            className={`grid gap-1.5 border-t border-slate-100 pt-2 sm:hidden dark:border-slate-800 ${
+              canUndoRedo ? 'grid-cols-4' : 'grid-cols-2'
+            }`}
+          >
+            {canUndoRedo && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => undo()}
+                  disabled={!canUndo}
+                  className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => redo()}
+                  disabled={!canRedo}
+                  className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  <Redo2 className="h-3.5 w-3.5" />
+                  <span>Redo</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => {

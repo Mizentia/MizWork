@@ -1,38 +1,40 @@
 import { memo, useContext } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
+  AlertTriangle,
   Calendar,
+  Check,
   CheckCircle2,
-  CheckSquare,
-  Flag,
-  GitBranch,
+  Clock,
+  ExternalLink,
+  FileText,
+  Info,
+  Lightbulb,
+  Link2,
+  Pin,
   Plus,
   Sparkles,
-  StickyNote,
+  Target,
   User,
 } from 'lucide-react';
+import {
+  getCardTemplate,
+  getStatusLabelForCard,
+  NOTE_TONE_META,
+} from '../config/cardTemplates';
 import { useWorkflowStore } from '../store/useWorkflowStore';
-import type { CardType, TaskPriority, TaskStatus, WorkflowNode } from '../types/workflow';
+import type { NoteTone, TaskPriority, TaskStatus, WorkflowNode } from '../types/workflow';
 import { getCardCompletion, getInitials, isOverdue } from '../utils/projectValidation';
+import { getEffectivePermissions } from '../utils/shareLink';
 import { WorkflowProgressContext } from '../utils/workflowProgressContext';
 
-const STATUS_META: Record<TaskStatus, { label: string; badge: string }> = {
-  todo: {
-    label: 'To Do',
-    badge: 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700',
-  },
-  in_progress: {
-    label: 'In Progress',
-    badge: 'bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60',
-  },
-  review: {
-    label: 'In Review',
-    badge: 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-900/60',
-  },
-  done: {
-    label: 'Done',
-    badge: 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60',
-  },
+const STATUS_BADGE_STYLES: Record<TaskStatus, string> = {
+  todo: 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700',
+  in_progress:
+    'bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60',
+  review:
+    'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-900/60',
+  done: 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60',
 };
 
 const PRIORITY_DOT: Record<TaskPriority, string> = {
@@ -42,22 +44,36 @@ const PRIORITY_DOT: Record<TaskPriority, string> = {
   urgent: 'bg-rose-500',
 };
 
-const TYPE_META: Record<CardType, { label: string; Icon: typeof CheckSquare }> = {
-  task: { label: 'Task', Icon: CheckSquare },
-  milestone: { label: 'Milestone', Icon: Flag },
-  decision: { label: 'Decision', Icon: GitBranch },
-  note: { label: 'Note', Icon: StickyNote },
+const NOTE_TONE_ICONS: Record<NoteTone, typeof Info> = {
+  info: Info,
+  tip: Lightbulb,
+  warning: AlertTriangle,
+  spec: FileText,
 };
+
+const LEVEL_BADGE_STYLE = {
+  low: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+  medium: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
+  high: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+} as const;
 
 function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNode>) {
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
-  const addConnectedCard = useWorkflowStore((s) => s.addConnectedCard);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const cycleCardStatus = useWorkflowStore((s) => s.cycleCardStatus);
+  const toggleSubtask = useWorkflowStore((s) => s.toggleSubtask);
+  const updateCardData = useWorkflowStore((s) => s.updateCardData);
   const progressCtx = useContext(WorkflowProgressContext);
 
-  const statusInfo = STATUS_META[data.status] ?? STATUS_META.todo;
-  const typeInfo = TYPE_META[data.cardType] ?? TYPE_META.task;
-  const TypeIcon = typeInfo.Icon;
+  const perms = getEffectivePermissions(sharedSession);
+  const canInteractive = perms.allowEditCards || perms.allowInteractiveCheck;
+
+  const tpl = getCardTemplate(data.cardType);
+  const TypeIcon = tpl.Icon;
+  const accentColor = data.color || tpl.defaultColor;
+  const statusBadgeStyle = STATUS_BADGE_STYLES[data.status] ?? STATUS_BADGE_STYLES.todo;
+  const statusLabel = getStatusLabelForCard(data.cardType, data.status);
   const priorityDot = PRIORITY_DOT[data.priority] ?? PRIORITY_DOT.medium;
 
   const completion = progressCtx.completionByNodeId.get(id) ?? getCardCompletion(data);
@@ -67,107 +83,359 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
   const totalSubtasks = completion.totalCount;
   const completedSubtasks = completion.doneCount;
   const progressPct = completion.percent;
-  const overdue = isOverdue(data.dueDate, data.status);
+  const overdue = tpl.usesDueDate && isOverdue(data.dueDate, data.status);
+
   const tags = data.tags ?? [];
+  const subtasks = data.subtasks ?? [];
+  const keyFindings = data.keyFindings ?? [];
+  const organizedItems = data.organizedItems ?? [];
+  const decisionOptions = data.decisionOptions ?? [];
+  const links = data.links ?? [];
+
+  const isNote = data.cardType === 'note';
+  const isResearch = data.cardType === 'research';
+  const isOrganize = data.cardType === 'organize';
+  const isMilestone = data.cardType === 'milestone';
+  const isDecision = data.cardType === 'decision';
+  const isTask = data.cardType === 'task' || !isNote && !isResearch && !isOrganize && !isMilestone && !isDecision;
+
+  const noteTone = data.noteTone ?? 'info';
+  const noteMeta = NOTE_TONE_META[noteTone];
+  const NoteToneIcon = NOTE_TONE_ICONS[noteTone];
+
+  const surfaceClass = isNote
+    ? `${noteMeta.surface} ${selected ? '' : noteMeta.border}`
+    : 'bg-white dark:bg-slate-900';
+
+  const frameBorderClass = selected
+    ? 'border-indigo-500 ring-4 ring-indigo-500/20 shadow-lg'
+    : isFocusUnlocked
+    ? 'mizwork-card-focus-glow border-emerald-400/90 dark:border-emerald-500/80'
+    : isComplete
+    ? 'border-emerald-300/85 hover:border-emerald-400 hover:shadow-md dark:border-emerald-800/80 dark:hover:border-emerald-700'
+    : isDecision
+    ? 'border-2 border-dashed border-amber-300/90 hover:border-amber-400 hover:shadow-md dark:border-amber-700/70 dark:hover:border-amber-600'
+    : isNote
+    ? `${noteMeta.border} hover:shadow-md`
+    : 'border-slate-200/90 hover:border-slate-300 hover:shadow-md dark:border-slate-800 dark:hover:border-slate-700';
+
+  const leftStripeStyle =
+    isResearch || isNote
+      ? { borderLeftWidth: '4px', borderLeftColor: accentColor }
+      : undefined;
 
   return (
     <div
-      className={`group relative w-[264px] rounded-2xl border bg-white text-slate-800 shadow-sm transition-[border-color,box-shadow] duration-150 dark:bg-slate-900 dark:text-slate-100 ${
-        selected
-          ? 'border-indigo-500 ring-4 ring-indigo-500/20 shadow-lg'
-          : isFocusUnlocked
-          ? 'mizwork-card-focus-glow border-emerald-400/90 dark:border-emerald-500/80'
-          : isComplete
-          ? 'border-emerald-300/85 hover:border-emerald-400 hover:shadow-md dark:border-emerald-800/80 dark:hover:border-emerald-700'
-          : 'border-slate-200/90 hover:border-slate-300 hover:shadow-md dark:border-slate-800 dark:hover:border-slate-700'
-      }`}
+      style={leftStripeStyle}
+      className={`group relative w-[264px] rounded-2xl border text-slate-800 shadow-sm transition-[border-color,box-shadow] duration-150 dark:text-slate-100 ${surfaceClass} ${frameBorderClass}`}
     >
-      {/* Top Color Accent */}
-      <div
-        className="h-1.5 w-full rounded-t-2xl"
-        style={{ backgroundColor: data.color || '#6366f1' }}
-      />
+      {/* Top Color Accent (for Task, Organize, Milestone, Decision — omitted for left-striped Research & Note) */}
+      {!isResearch && !isNote && (
+        <div
+          className={`${isMilestone ? 'h-2' : 'h-1.5'} w-full rounded-t-2xl`}
+          style={{ backgroundColor: accentColor }}
+        />
+      )}
 
       {/* Handles on all 4 sides — all type="source" for React Flow ConnectionMode.Loose */}
-      <Handle type="source" position={Position.Left} id="left" />
-      <Handle type="source" position={Position.Right} id="right" />
-      <Handle type="source" position={Position.Top} id="top" />
-      <Handle type="source" position={Position.Bottom} id="bottom" />
+      <Handle type="source" position={Position.Left} id="left" isConnectable={perms.allowEditCards} />
+      <Handle type="source" position={Position.Right} id="right" isConnectable={perms.allowEditCards} />
+      <Handle type="source" position={Position.Top} id="top" isConnectable={perms.allowEditCards} />
+      <Handle type="source" position={Position.Bottom} id="bottom" isConnectable={perms.allowEditCards} />
 
-      {/* 1-Click Quick-Add Connected Step */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          addConnectedCard(id, 'task');
-        }}
-        title="Add connected next card"
-        aria-label="Add connected next card"
-        className={`nodrag nopan absolute z-10 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-indigo-600 shadow-md transition hover:scale-110 hover:bg-indigo-600 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-400 dark:hover:bg-indigo-500 dark:hover:text-white ${
-          selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-        } ${
-          layoutDirection === 'LR'
-            ? 'top-3 -right-8'
-            : '-bottom-8 right-3'
+      {/* 1-Click Quick-Add Connected Step (opens Category-Aware Card Creator) */}
+      {perms.allowEditCards && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openCreateCardModal({ connectFromNodeId: id });
+          }}
+          title="Add connected next card"
+          aria-label="Add connected next card"
+          className={`nodrag nopan absolute z-10 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-indigo-600 shadow-md transition hover:scale-110 hover:bg-indigo-600 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-400 dark:hover:bg-indigo-500 dark:hover:text-white ${
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          } ${layoutDirection === 'LR' ? 'top-3 -right-8' : '-bottom-8 right-3'}`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      )}
+
+      {/* Subtle Header Tint for Research & Milestone */}
+      <div
+        className={`p-3.5 ${
+          isResearch
+            ? 'rounded-r-2xl bg-gradient-to-b from-violet-50/55 via-transparent to-transparent dark:from-violet-950/20'
+            : isMilestone
+            ? 'bg-gradient-to-b from-emerald-50/55 via-transparent to-transparent dark:from-emerald-950/20'
+            : ''
         }`}
       >
-        <Plus className="h-3.5 w-3.5" />
-      </button>
-
-      <div className="p-3.5">
-        {/* Header Row: Type + Focus/Done Badge + Clickable Status Badge */}
-        <div className="mb-2 flex items-center justify-between gap-2">
+        {/* Header Row: Type + Category Badge + Focus/Done + Clickable Status Badge */}
+        <div className="mb-2 flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            <TypeIcon className="h-3.5 w-3.5 shrink-0" style={{ color: data.color || '#6366f1' }} />
-            <span className="truncate">{typeInfo.label}</span>
+            {isNote ? (
+              <NoteToneIcon className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} />
+            ) : (
+              <TypeIcon className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} />
+            )}
+
+            <span className="truncate">
+              {isMilestone && data.phaseLabel
+                ? data.phaseLabel
+                : isNote
+                ? noteMeta.label
+                : tpl.shortLabel}
+            </span>
+
+            {isNote && data.pinned && (
+              <span
+                title="Pinned note"
+                className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1 py-0.5 text-amber-700 dark:bg-amber-900/60 dark:text-amber-300"
+              >
+                <Pin className="h-2.5 w-2.5" />
+              </span>
+            )}
+
             {isFocusUnlocked && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-normal text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
                 Focus
               </span>
             )}
-            {!isFocusUnlocked && isComplete && (
+
+            {!isFocusUnlocked && isComplete && !isNote && (
               <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-normal text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
                 <Sparkles className="h-2.5 w-2.5" />
                 100%
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              cycleCardStatus(id);
-            }}
-            title="Click to cycle status"
-            className={`nodrag nopan inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition active:scale-95 ${statusInfo.badge}`}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${priorityDot}`} />
-            {statusInfo.label}
-          </button>
+
+          {canInteractive ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                cycleCardStatus(id);
+              }}
+              title="Click to cycle status"
+              className={`nodrag nopan inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition active:scale-95 ${statusBadgeStyle}`}
+            >
+              {tpl.usesPriority && <span className={`h-1.5 w-1.5 rounded-full ${priorityDot}`} />}
+              {statusLabel}
+            </button>
+          ) : (
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${statusBadgeStyle}`}
+            >
+              {tpl.usesPriority && <span className={`h-1.5 w-1.5 rounded-full ${priorityDot}`} />}
+              {statusLabel}
+            </span>
+          )}
         </div>
+
+        {/* Category Meta Chips Row (Research Confidence, Organize Hub Category, Decision Impact, Task Estimate) */}
+        {(isResearch && data.confidence) ||
+        (isOrganize && data.hubCategory) ||
+        (isDecision && data.decisionImpact) ||
+        (isTask && data.estimate) ? (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1">
+            {isResearch && data.confidence && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold capitalize ${
+                  LEVEL_BADGE_STYLE[data.confidence]
+                }`}
+              >
+                {data.confidence} confidence
+              </span>
+            )}
+            {isOrganize && data.hubCategory && (
+              <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                {data.hubCategory}
+              </span>
+            )}
+            {isDecision && data.decisionImpact && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold capitalize ${
+                  LEVEL_BADGE_STYLE[data.decisionImpact]
+                }`}
+              >
+                {data.decisionImpact} impact
+              </span>
+            )}
+            {isTask && data.estimate && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <Clock className="h-2.5 w-2.5" />
+                {data.estimate}
+              </span>
+            )}
+          </div>
+        ) : null}
 
         {/* Title */}
         <h3 className="font-display text-[14px] font-bold leading-snug text-slate-900 dark:text-white">
           {data.title || 'Untitled Card'}
         </h3>
 
-        {/* Description */}
+        {/* Research Question Callout */}
+        {isResearch && data.researchQuestion && (
+          <div className="mt-2 rounded-xl border border-violet-200/70 bg-violet-50/70 px-2.5 py-1.5 text-[11px] italic leading-snug text-violet-900 dark:border-violet-800/60 dark:bg-violet-950/35 dark:text-violet-200">
+            “{data.researchQuestion}”
+          </div>
+        )}
+
+        {/* Milestone Target KPI Callout */}
+        {isMilestone && data.milestoneMetric && (
+          <div className="mt-2 flex items-start gap-1.5 rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-2.5 py-1.5 text-[11px] font-semibold leading-snug text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-200">
+            <Target className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="line-clamp-2">{data.milestoneMetric}</span>
+          </div>
+        )}
+
+        {/* Description (4 lines for Note, 2 lines for others) */}
         {data.description && (
-          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          <p
+            className={`mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300 ${
+              isNote ? 'line-clamp-4' : 'line-clamp-2 text-slate-500 dark:text-slate-400'
+            }`}
+          >
             {data.description}
           </p>
         )}
 
-        {/* Subtask Progress */}
-        {totalSubtasks > 0 && (
-          <div className="mt-3">
+        {/* TASK: Interactive Mini-Checklist + Progress Bar */}
+        {isTask && totalSubtasks > 0 && (
+          <div className="mt-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1">
+                <CheckCircle2
+                  className={`h-3 w-3 ${isComplete ? 'text-emerald-500' : 'text-slate-400'}`}
+                />
+                Checklist
+              </span>
+              <span className={isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
+                {completedSubtasks}/{totalSubtasks} · {progressPct}%
+              </span>
+            </div>
+            <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full transition-[width,background-color] duration-300"
+                style={{
+                  width: `${progressPct}%`,
+                  backgroundColor: isComplete ? '#10b981' : accentColor,
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              {subtasks.slice(0, 3).map((st) => (
+                <label
+                  key={st.id}
+                  onClick={(e) => e.stopPropagation()}
+                  className={`nodrag nopan flex items-center gap-1.5 rounded-lg bg-slate-50/80 px-2 py-1 text-[11px] transition dark:bg-slate-800/60 ${
+                    canInteractive
+                      ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'cursor-default opacity-90'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={st.done}
+                    disabled={!canInteractive}
+                    onChange={() => {
+                      if (canInteractive) toggleSubtask(id, st.id);
+                    }}
+                    className="h-3 w-3 shrink-0 rounded accent-indigo-600 disabled:cursor-default"
+                  />
+                  <span
+                    className={`truncate ${
+                      st.done ? 'text-slate-400 line-through' : 'text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {st.title}
+                  </span>
+                </label>
+              ))}
+              {subtasks.length > 3 && (
+                <p className="px-1 text-[10px] font-medium text-slate-400">
+                  +{subtasks.length - 3} more steps
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* RESEARCH: Key Findings Bullets (NO Checkboxes) */}
+        {isResearch && keyFindings.length > 0 && (
+          <div className="mt-2.5 space-y-1">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Key Findings
+            </span>
+            {keyFindings.slice(0, 3).map((finding, idx) => (
+              <div
+                key={`${idx}-${finding}`}
+                className="flex items-start gap-1.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300"
+              >
+                <span
+                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: accentColor }}
+                />
+                <span className="line-clamp-2">{finding}</span>
+              </div>
+            ))}
+            {keyFindings.length > 3 && (
+              <p className="text-[10px] font-medium text-slate-400">
+                +{keyFindings.length - 3} more findings
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* ORGANIZE: Structured Hub Items (NO Checkboxes) */}
+        {isOrganize && organizedItems.length > 0 && (
+          <div className="mt-2.5 space-y-1">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Organized Items ({organizedItems.length})
+            </span>
+            {organizedItems.slice(0, 3).map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-1 text-[11px] dark:bg-slate-800/70"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold text-slate-700 dark:text-slate-200">
+                    {item.label}
+                  </span>
+                  {item.detail && (
+                    <span className="block truncate text-[10px] text-slate-400">
+                      {item.detail}
+                    </span>
+                  )}
+                </div>
+                {item.group && (
+                  <span className="shrink-0 rounded bg-teal-50 px-1.5 py-0.5 text-[9px] font-bold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                    {item.group}
+                  </span>
+                )}
+              </div>
+            ))}
+            {organizedItems.length > 3 && (
+              <p className="px-1 text-[10px] font-medium text-slate-400">
+                +{organizedItems.length - 3} more items
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* MILESTONE: Deliverables Progress Bar */}
+        {isMilestone && totalSubtasks > 0 && (
+          <div className="mt-2.5">
             <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1">
                 <CheckCircle2
                   className={`h-3 w-3 ${isComplete ? 'text-emerald-500' : 'text-slate-400'}`}
                 />
-                Subtasks
+                Deliverables
               </span>
               <span className={isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
                 {completedSubtasks}/{totalSubtasks} · {progressPct}%
@@ -178,10 +446,91 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                 className="h-full rounded-full transition-[width,background-color] duration-300"
                 style={{
                   width: `${progressPct}%`,
-                  backgroundColor: isComplete ? '#10b981' : data.color || '#6366f1',
+                  backgroundColor: isComplete ? '#10b981' : accentColor,
                 }}
               />
             </div>
+          </div>
+        )}
+
+        {/* DECISION: Interactive Option Chips + Criteria */}
+        {isDecision && decisionOptions.length > 0 && (
+          <div className="mt-2.5">
+            <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {data.decisionOutcome ? 'Chosen Outcome' : 'Select Outcome'}
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {decisionOptions.slice(0, 4).map((opt) => {
+                const chosen = data.decisionOutcome === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={!canInteractive}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (canInteractive) {
+                        updateCardData(id, { decisionOutcome: chosen ? '' : opt });
+                      }
+                    }}
+                    className={`nodrag nopan inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                      chosen
+                        ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
+                        : canInteractive
+                        ? 'border-slate-200 bg-slate-50 text-slate-600 hover:border-amber-300 hover:bg-amber-50/70 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {chosen && <Check className="h-2.5 w-2.5" />}
+                    <span className="max-w-[110px] truncate">{opt}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {isDecision && totalSubtasks > 0 && (
+          <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-50 px-2 py-1 text-[10.5px] font-medium text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+            <span>Review Criteria</span>
+            <span className={isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
+              {completedSubtasks}/{totalSubtasks} checked
+            </span>
+          </div>
+        )}
+
+        {/* NOTE: Clickable Reference Link Chips */}
+        {isNote && links.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-1">
+            {links.slice(0, 2).map((lk) => (
+              <a
+                key={lk.id}
+                href={lk.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="nodrag nopan inline-flex max-w-[118px] items-center gap-1 rounded-lg bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 shadow-2xs ring-1 ring-slate-200/80 transition hover:bg-indigo-50 dark:bg-slate-900/80 dark:text-indigo-300 dark:ring-slate-700"
+              >
+                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                <span className="truncate">{lk.label}</span>
+              </a>
+            ))}
+            {links.length > 2 && (
+              <span className="rounded-lg bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-900/70">
+                +{links.length - 2}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Non-Note Reference Links Count Pill (Research, Organize, Milestone) */}
+        {!isNote && links.length > 0 && (
+          <div className="mt-2 flex items-center gap-1 text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
+            <Link2 className="h-3 w-3 shrink-0" />
+            <span>
+              {links.length} {isResearch ? 'source' : 'resource'}
+              {links.length > 1 ? 's' : ''} attached
+            </span>
           </div>
         )}
 
@@ -191,50 +540,68 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             {tags.slice(0, 3).map((tag) => (
               <span
                 key={tag}
-                className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                className="rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
               >
                 #{tag}
               </span>
             ))}
             {tags.length > 3 && (
-              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              <span className="rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                 +{tags.length - 3}
               </span>
             )}
           </div>
         )}
 
-        {/* Footer: Assignee & Due Date */}
-        {(data.assignee || data.dueDate) && (
-          <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            <div className="flex items-center gap-1.5 truncate">
-              {data.assignee ? (
-                <>
-                  <span
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                    style={{ backgroundColor: data.color || '#6366f1' }}
-                  >
-                    {getInitials(data.assignee)}
+        {/* Footer: Owner & Due Date (Notes show compact author only) */}
+        {isNote ? (
+          data.assignee ? (
+            <div className="mt-2.5 flex items-center gap-1.5 border-t border-slate-200/60 pt-2 text-[11px] text-slate-500 dark:border-slate-700/60 dark:text-slate-400">
+              <span
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
+                style={{ backgroundColor: accentColor }}
+              >
+                {getInitials(data.assignee)}
+              </span>
+              <span className="truncate font-medium">{data.assignee}</span>
+            </div>
+          ) : null
+        ) : (
+          (data.assignee || data.dueDate) && (
+            <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <div className="flex items-center gap-1.5 truncate">
+                {data.assignee ? (
+                  <>
+                    <span
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      {getInitials(data.assignee)}
+                    </span>
+                    <span className="truncate font-medium">{data.assignee}</span>
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-1 opacity-60">
+                    <User className="h-3 w-3" /> Unassigned
                   </span>
-                  <span className="truncate font-medium">{data.assignee}</span>
-                </>
-              ) : (
-                <span className="inline-flex items-center gap-1 opacity-60">
-                  <User className="h-3 w-3" /> Unassigned
+                )}
+              </div>
+              {data.dueDate && (
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 font-medium ${
+                    overdue
+                      ? 'font-semibold text-rose-500 dark:text-rose-400'
+                      : isMilestone
+                      ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                      : ''
+                  }`}
+                >
+                  <Calendar className="h-3 w-3" />
+                  {data.dueDate}
                 </span>
               )}
             </div>
-            {data.dueDate && (
-              <span
-                className={`inline-flex shrink-0 items-center gap-1 font-medium ${
-                  overdue ? 'font-semibold text-rose-500 dark:text-rose-400' : ''
-                }`}
-              >
-                <Calendar className="h-3 w-3" />
-                {data.dueDate}
-              </span>
-            )}
-          </div>
+          )
         )}
       </div>
     </div>

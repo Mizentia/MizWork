@@ -14,15 +14,18 @@ import {
   type NodeChange,
 } from '@xyflow/react';
 import type {
+  ActiveShareSession,
   CanvasViewport,
   CardType,
   CardTypeFilter,
+  CreateCardModalRequest,
   EdgeStyleType,
   LayoutDirection,
   PriorityFilter,
   Project,
   ProjectHistorySnapshot,
-  TaskPriority,
+  SharePayloadMeta,
+  SharePermissions,
   TaskStatus,
   ToastItem,
   ViewMode,
@@ -31,6 +34,12 @@ import type {
   WorkflowNode,
   Workspace,
 } from '../types/workflow';
+import {
+  cloneCardData,
+  getCardTemplate,
+  getDefaultCardData,
+  getTypeSpecificDefaults,
+} from '../config/cardTemplates';
 import { INITIAL_PROJECTS, INITIAL_WORKSPACES } from '../data/seedData';
 import { computeAutoLayout } from '../utils/autoLayout';
 import {
@@ -47,6 +56,7 @@ import {
   isValidDirectionalConnection,
   normalizeImportedProject,
 } from '../utils/projectValidation';
+import { clampDefaultView, getEffectivePermissions } from '../utils/shareLink';
 
 const uid = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -61,6 +71,7 @@ let lastTextEdit: {
   timestamp: number;
 } | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let persistPausedForShare = false;
 
 type PersistedWorkflowState = Pick<
   WorkflowState,
@@ -91,6 +102,11 @@ function createDebouncedPersistStorage<S>(delayMs = 450): PersistStorage<S> & { 
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
+    }
+    if (persistPausedForShare) {
+      pendingKey = null;
+      pendingValue = null;
+      return;
     }
     if (pendingKey !== null && pendingValue !== null && typeof window !== 'undefined') {
       const key = pendingKey;
@@ -132,6 +148,7 @@ function createDebouncedPersistStorage<S>(delayMs = 450): PersistStorage<S> & { 
       }
     },
     setItem: (name, value) => {
+      if (persistPausedForShare) return;
       ensureListeners();
       pendingKey = name;
       pendingValue = value;
@@ -172,11 +189,7 @@ function cloneSnapshot(nodes: WorkflowNode[], edges: WorkflowEdge[]): ProjectHis
     nodes: nodes.map((n) => ({
       ...n,
       position: { ...n.position },
-      data: {
-        ...n.data,
-        tags: [...(n.data.tags ?? [])],
-        subtasks: (n.data.subtasks ?? []).map((st) => ({ ...st })),
-      },
+      data: cloneCardData(n.data),
     })),
     edges: edges.map((e) => ({
       ...e,
@@ -202,6 +215,19 @@ interface ProjectHistoryEntry {
   future: ProjectHistorySnapshot[];
 }
 
+interface SavedLocalBackup {
+  workspaces: Workspace[];
+  projects: Project[];
+  activeWorkspaceId: string;
+  activeProjectId: string;
+  viewMode: ViewMode;
+  darkMode: boolean;
+  showMiniMap: boolean;
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  history: Record<string, ProjectHistoryEntry>;
+}
+
 interface WorkflowState {
   workspaces: Workspace[];
   projects: Project[];
@@ -221,6 +247,9 @@ interface WorkflowState {
   preventOverlap: boolean;
   sidebarCollapsed: boolean;
   clipboardCard: WorkflowNode | null;
+  createCardModal: CreateCardModalRequest | null;
+  sharedSession: ActiveShareSession | null;
+  savedLocalBackup: SavedLocalBackup | null;
   focusTitleTick: number;
   panToNodeTick: number;
   projectViewports: Record<string, CanvasViewport>;
@@ -271,8 +300,15 @@ interface WorkflowState {
     status?: TaskStatus;
     position?: { x: number; y: number };
     color?: string;
+    initialData?: Partial<WorkflowCardData>;
   }) => string;
-  addConnectedCard: (sourceNodeId: string, cardType?: CardType) => string;
+  addConnectedCard: (
+    sourceNodeId: string,
+    cardType?: CardType,
+    initialData?: Partial<WorkflowCardData>
+  ) => string;
+  openCreateCardModal: (req?: CreateCardModalRequest) => void;
+  closeCreateCardModal: () => void;
   updateCardData: (nodeId: string, patch: Partial<WorkflowCardData>) => void;
   nudgeCard: (nodeId: string, dx: number, dy: number) => void;
   cycleCardStatus: (nodeId: string) => void;
@@ -326,25 +362,42 @@ interface WorkflowState {
   exportProjectJson: () => string | null;
   importProjectJson: (jsonText: string) => { ok: boolean; error?: string; projectName?: string };
   resetDemoData: () => void;
+
+  // Shared Link Session & Cloud Sync
+  enterSharedSession: (session: ActiveShareSession) => void;
+  exitSharedSession: () => void;
+  importSharedProjectToLocal: () => string | null;
+  mergeCloudProjects: (remoteProjects: Project[]) => { added: number; updated: number };
+  updateLiveSharedSession: (update: {
+    project?: Project;
+    permissions?: SharePermissions;
+    meta?: SharePayloadMeta;
+    updatedAt?: string;
+    supportsWriteBack?: boolean;
+  }) => void;
+  setLiveSyncStatus: (
+    state: 'idle' | 'syncing' | 'synced' | 'error',
+    error?: string
+  ) => void;
 }
 
-const DEFAULT_CARD_COLORS: Record<CardType, string> = {
-  task: '#6366f1',
-  milestone: '#10b981',
-  decision: '#f59e0b',
-  note: '#0ea5e9',
-};
-
-const DEFAULT_CARD_TITLES: Record<CardType, string> = {
-  task: 'New Workflow Task',
-  milestone: 'Key Milestone',
-  decision: 'Approval / Decision Gate',
-  note: 'Reference Note',
-};
+const TEXT_EDIT_FIELDS = new Set([
+  'title',
+  'description',
+  'assignee',
+  'estimate',
+  'researchQuestion',
+  'hubCategory',
+  'milestoneMetric',
+  'phaseLabel',
+  'decisionOutcome',
+]);
 
 export const useWorkflowStore = create<WorkflowState>()(
   persist(
     (set, get) => {
+      const getPerms = () => getEffectivePermissions(get().sharedSession);
+
       const updateActiveProject = (
         updater: (proj: Project) => Project,
         options?: { touchTimestamp?: boolean }
@@ -402,6 +455,9 @@ export const useWorkflowStore = create<WorkflowState>()(
         preventOverlap: true,
         sidebarCollapsed: false,
         clipboardCard: null,
+        createCardModal: null,
+        sharedSession: null,
+        savedLocalBackup: null,
         focusTitleTick: 0,
         panToNodeTick: 0,
         projectViewports: {},
@@ -410,6 +466,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         toasts: [],
 
         sanitizeState: () => {
+          if (get().sharedSession) return;
           const state = get();
           const workspaces =
             Array.isArray(state.workspaces) && state.workspaces.length > 0
@@ -505,6 +562,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         setActiveWorkspace: (workspaceId) => {
+          if (get().sharedSession) return;
           const { projects } = get();
           const wsProjects = projects.filter((p) => p.workspaceId === workspaceId);
           lastTextEdit = null;
@@ -517,6 +575,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         addWorkspace: (ws) => {
+          if (get().sharedSession) return;
           const newWs: Workspace = { ...ws, id: uid('ws') };
           const starterProject: Project = {
             id: uid('proj'),
@@ -557,6 +616,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         updateWorkspace: (workspaceId, patch) => {
+          if (get().sharedSession) return;
           set((state) => ({
             workspaces: state.workspaces.map((w) =>
               w.id === workspaceId ? { ...w, ...patch } : w
@@ -565,6 +625,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteWorkspace: (workspaceId) => {
+          if (get().sharedSession) return;
           const {
             workspaces,
             projects,
@@ -609,6 +670,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         setActiveProject: (projectId) => {
+          if (get().sharedSession) return;
           const proj = get().projects.find((p) => p.id === projectId);
           if (!proj) return;
           lastTextEdit = null;
@@ -621,6 +683,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         addProject: ({ workspaceId, name, description, color }) => {
+          if (get().sharedSession) return;
           const newProj: Project = {
             id: uid('proj'),
             workspaceId,
@@ -659,6 +722,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         updateProject: (projectId, patch) => {
+          if (get().sharedSession) return;
           set((state) => ({
             projects: state.projects.map((p) =>
               p.id === projectId ? { ...p, ...patch, updatedAt: new Date().toISOString() } : p
@@ -667,6 +731,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         duplicateProject: (projectId) => {
+          if (get().sharedSession) return;
           const proj = get().projects.find((p) => p.id === projectId);
           if (!proj) return;
 
@@ -679,11 +744,7 @@ export const useWorkflowStore = create<WorkflowState>()(
               id: nextId,
               selected: false,
               position: { ...n.position },
-              data: {
-                ...n.data,
-                tags: [...n.data.tags],
-                subtasks: n.data.subtasks.map((st) => ({ ...st, id: uid('sub') })),
-              },
+              data: cloneCardData(n.data, uid),
             };
           });
 
@@ -727,6 +788,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteProject: (projectId) => {
+          if (get().sharedSession) return;
           const {
             projects,
             activeWorkspaceId,
@@ -761,6 +823,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         setSelectedNodeId: (nodeId) => {
+          const perms = getPerms();
+          if (nodeId !== null && !perms.allowInspectDetails && !perms.allowEditCards) return;
           set({ selectedNodeId: nodeId, selectedEdgeId: null });
           updateActiveProject(
             (proj) => ({
@@ -777,6 +841,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         setSelectedEdgeId: (edgeId) => {
+          const perms = getPerms();
+          if (edgeId !== null && !perms.allowInspectDetails && !perms.allowEditCards) return;
           set({ selectedEdgeId: edgeId, selectedNodeId: null });
           updateActiveProject(
             (proj) => ({
@@ -905,6 +971,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         resolveNodeDragOverlaps: (movedIds) => {
+          if (!getPerms().allowDragAndDrop) return 0;
           const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
           if (movedIds.length === 0) return 0;
           const proj = projects.find((p) => p.id === activeProjectId);
@@ -948,6 +1015,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         fixAllOverlaps: () => {
+          if (!getPerms().allowEditCards) return 0;
           const { projects, activeProjectId, snapToGrid } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
           if (!proj || proj.nodes.length < 2) return 0;
@@ -967,7 +1035,18 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         onNodesChange: (changes) => {
-          const removedIds = changes
+          const perms = getPerms();
+          const allowedChanges = changes.filter((c) => {
+            if (c.type === 'remove' && !perms.allowEditCards) return false;
+            if (c.type === 'position' && !perms.allowDragAndDrop) return false;
+            if (c.type === 'select' && c.selected && !perms.allowInspectDetails && !perms.allowEditCards) {
+              return false;
+            }
+            return true;
+          });
+          if (allowedChanges.length === 0) return;
+
+          const removedIds = allowedChanges
             .filter((c) => c.type === 'remove')
             .map((c) => c.id);
 
@@ -976,12 +1055,12 @@ export const useWorkflowStore = create<WorkflowState>()(
             pushHistory();
           }
 
-          const hasMeaningfulChange = changes.some(
+          const hasMeaningfulChange = allowedChanges.some(
             (c) => c.type === 'remove' || (c.type === 'position' && !c.dragging)
           );
           const removedSet = new Set(removedIds);
           const movingIds = new Set(
-            changes
+            allowedChanges
               .filter(
                 (c): c is Extract<NodeChange<WorkflowNode>, { type: 'position' }> =>
                   c.type === 'position' && Boolean(c.position)
@@ -992,10 +1071,10 @@ export const useWorkflowStore = create<WorkflowState>()(
 
           updateActiveProject(
             (proj) => {
-              let constrainedChanges = changes;
+              let constrainedChanges = allowedChanges;
               if (movingIds.size > 0 && proj.edges.length > 0) {
                 const nodeMap = new Map(proj.nodes.map((n) => [n.id, n]));
-                constrainedChanges = changes.map((change) => {
+                constrainedChanges = allowedChanges.map((change) => {
                   if (change.type !== 'position' || !change.position) return change;
                   const node = nodeMap.get(change.id);
                   if (!node) return change;
@@ -1046,7 +1125,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             if (Object.keys(updates).length > 0) {
               set(updates);
             }
-          } else if (changes.some((c) => c.type === 'select')) {
+          } else if (allowedChanges.some((c) => c.type === 'select')) {
             const currentProj = get().projects.find((p) => p.id === get().activeProjectId);
             const selectedNodes = currentProj?.nodes.filter((n) => n.selected) ?? [];
             if (selectedNodes.length > 1) {
@@ -1060,7 +1139,17 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         onEdgesChange: (changes) => {
-          const removedIds = changes
+          const perms = getPerms();
+          const allowedChanges = changes.filter((c) => {
+            if (c.type === 'remove' && !perms.allowEditCards) return false;
+            if (c.type === 'select' && c.selected && !perms.allowInspectDetails && !perms.allowEditCards) {
+              return false;
+            }
+            return true;
+          });
+          if (allowedChanges.length === 0) return;
+
+          const removedIds = allowedChanges
             .filter((c) => c.type === 'remove')
             .map((c) => c.id);
 
@@ -1074,7 +1163,7 @@ export const useWorkflowStore = create<WorkflowState>()(
           updateActiveProject(
             (proj) => ({
               ...proj,
-              edges: applyEdgeChanges(changes, proj.edges),
+              edges: applyEdgeChanges(allowedChanges, proj.edges),
             }),
             { touchTimestamp: removedIds.length > 0 }
           );
@@ -1084,7 +1173,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             if (selectedEdgeId && removedSet.has(selectedEdgeId)) {
               set({ selectedEdgeId: null });
             }
-          } else if (changes.some((c) => c.type === 'select')) {
+          } else if (allowedChanges.some((c) => c.type === 'select')) {
             const currentProj = get().projects.find((p) => p.id === get().activeProjectId);
             const selectedEdges = currentProj?.edges.filter((e) => e.selected) ?? [];
             const selectedNodes = currentProj?.nodes.filter((n) => n.selected) ?? [];
@@ -1102,6 +1191,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         onConnect: (connection) => {
+          if (!getPerms().allowEditCards) return;
           if (!connection.source || !connection.target) return;
           if (connection.source === connection.target) {
             get().addToast({ message: 'Cannot connect a card to itself.', type: 'info' });
@@ -1161,6 +1251,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         onReconnect: (oldEdge, newConnection) => {
+          if (!getPerms().allowEditCards) return false;
           if (!newConnection.source || !newConnection.target) return false;
           if (newConnection.source === newConnection.target) {
             get().addToast({ message: 'Cannot connect a card to itself.', type: 'info' });
@@ -1235,6 +1326,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         connectNodes: (sourceId, targetId, label) => {
+          if (!getPerms().allowEditCards) return false;
           if (!sourceId || !targetId || sourceId === targetId) return false;
           const { projects, activeProjectId, layoutDirection } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
@@ -1282,7 +1374,14 @@ export const useWorkflowStore = create<WorkflowState>()(
           return true;
         },
 
+        openCreateCardModal: (req) => {
+          if (!getPerms().allowEditCards) return;
+          set({ createCardModal: req ?? {} });
+        },
+        closeCreateCardModal: () => set({ createCardModal: null }),
+
         addCard: (options) => {
+          if (!getPerms().allowEditCards) return '';
           const cardType: CardType = options?.cardType ?? 'task';
           const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
@@ -1299,36 +1398,33 @@ export const useWorkflowStore = create<WorkflowState>()(
             y: 100 + Math.floor(count / 4) * 240,
           };
 
-          const safePos =
-            preventOverlap && proj
-              ? findNonOverlappingPosition(
-                  rawPos,
-                  264,
-                  144,
-                  proj.nodes,
-                  24,
-                  snapToGrid ? 16 : undefined
-                )
-              : rawPos;
+          const cardData = getDefaultCardData(cardType, {
+            ...options?.initialData,
+            ...(options?.title !== undefined ? { title: options.title } : {}),
+            ...(options?.status !== undefined ? { status: options.status } : {}),
+            ...(options?.color !== undefined ? { color: options.color } : {}),
+          });
 
           const newNode: WorkflowNode = {
             id: newId,
             type: 'workflowCard',
             selected: true,
-            position: safePos,
-            data: {
-              title: options?.title ?? DEFAULT_CARD_TITLES[cardType],
-              description: '',
-              cardType,
-              status: options?.status ?? 'todo',
-              priority: 'medium' as TaskPriority,
-              assignee: '',
-              dueDate: '',
-              color: options?.color ?? DEFAULT_CARD_COLORS[cardType],
-              tags: [],
-              subtasks: [],
-            },
+            position: rawPos,
+            data: cardData,
           };
+
+          const safePos =
+            preventOverlap && proj
+              ? findNonOverlappingPosition(
+                  rawPos,
+                  getNodeWidth(newNode),
+                  getNodeHeight(newNode),
+                  proj.nodes,
+                  24,
+                  snapToGrid ? 16 : undefined
+                )
+              : rawPos;
+          newNode.position = safePos;
 
           updateActiveProject((p) => ({
             ...p,
@@ -1340,12 +1436,13 @@ export const useWorkflowStore = create<WorkflowState>()(
           return newId;
         },
 
-        addConnectedCard: (sourceNodeId, cardType = 'task') => {
+        addConnectedCard: (sourceNodeId, cardType = 'task', initialData) => {
+          if (!getPerms().allowEditCards) return '';
           const { projects, activeProjectId, layoutDirection, preventOverlap, snapToGrid } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
           const sourceNode = proj?.nodes.find((n) => n.id === sourceNodeId);
           if (!proj || !sourceNode) {
-            return get().addCard({ cardType });
+            return get().addCard({ cardType, initialData });
           }
 
           lastTextEdit = null;
@@ -1371,37 +1468,27 @@ export const useWorkflowStore = create<WorkflowState>()(
                   maxY: Infinity,
                 };
 
+          const newId = uid('node');
+          const newNode: WorkflowNode = {
+            id: newId,
+            type: 'workflowCard',
+            selected: true,
+            position: candidate,
+            data: getDefaultCardData(cardType, initialData),
+          };
+
           const safePos = preventOverlap
             ? findNonOverlappingPosition(
                 candidate,
-                264,
-                144,
+                getNodeWidth(newNode),
+                getNodeHeight(newNode),
                 proj.nodes,
                 24,
                 snapToGrid ? 16 : undefined,
                 directionalBounds
               )
             : candidate;
-
-          const newId = uid('node');
-          const newNode: WorkflowNode = {
-            id: newId,
-            type: 'workflowCard',
-            selected: true,
-            position: safePos,
-            data: {
-              title: DEFAULT_CARD_TITLES[cardType],
-              description: '',
-              cardType,
-              status: 'todo',
-              priority: 'medium',
-              assignee: '',
-              dueDate: '',
-              color: DEFAULT_CARD_COLORS[cardType],
-              tags: [],
-              subtasks: [],
-            },
-          };
+          newNode.position = safePos;
 
           const newEdge: WorkflowEdge = {
             id: uid('edge'),
@@ -1426,11 +1513,17 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         updateCardData: (nodeId, patch) => {
-          const { activeProjectId } = get();
+          const perms = getPerms();
           const keys = Object.keys(patch);
-          const isSingleTextEdit =
-            keys.length === 1 &&
-            (keys[0] === 'title' || keys[0] === 'description' || keys[0] === 'assignee');
+          if (keys.length === 0) return;
+          if (!perms.allowEditCards) {
+            const interactiveAllowed =
+              perms.allowInteractiveCheck &&
+              keys.every((k) => k === 'status' || k === 'decisionOutcome');
+            if (!interactiveAllowed) return;
+          }
+          const { activeProjectId } = get();
+          const isSingleTextEdit = keys.length === 1 && TEXT_EDIT_FIELDS.has(keys[0]);
 
           if (isSingleTextEdit) {
             const now = Date.now();
@@ -1458,13 +1551,42 @@ export const useWorkflowStore = create<WorkflowState>()(
 
           updateActiveProject((proj) => ({
             ...proj,
-            nodes: proj.nodes.map((n) =>
-              n.id === nodeId ? { ...n, data: { ...n.data, ...patch } } : n
-            ),
+            nodes: proj.nodes.map((n) => {
+              if (n.id !== nodeId) return n;
+              let nextData: WorkflowCardData = { ...n.data, ...patch };
+              if (patch.cardType && patch.cardType !== n.data.cardType) {
+                const oldDefaultColor = getCardTemplate(n.data.cardType).defaultColor;
+                const newTpl = getCardTemplate(patch.cardType);
+                if (!patch.color && n.data.color === oldDefaultColor) {
+                  nextData.color = newTpl.defaultColor;
+                }
+                const typeDefaults = getTypeSpecificDefaults(patch.cardType);
+                if (
+                  patch.cardType === 'decision' &&
+                  (!nextData.decisionOptions || nextData.decisionOptions.length === 0)
+                ) {
+                  nextData.decisionOptions = [...(typeDefaults.decisionOptions ?? ['Approve', 'Revise'])];
+                }
+                if (patch.cardType === 'decision' && !nextData.decisionImpact) {
+                  nextData.decisionImpact = 'medium';
+                }
+                if (patch.cardType === 'research' && !nextData.confidence) {
+                  nextData.confidence = 'medium';
+                }
+                if (patch.cardType === 'organize' && !nextData.hubCategory) {
+                  nextData.hubCategory = 'Resources';
+                }
+                if (patch.cardType === 'note' && !nextData.noteTone) {
+                  nextData.noteTone = 'info';
+                }
+              }
+              return { ...n, data: nextData };
+            }),
           }));
         },
 
         nudgeCard: (nodeId, dx, dy) => {
+          if (!getPerms().allowDragAndDrop) return;
           if (dx === 0 && dy === 0) return;
           const { projects, activeProjectId, snapToGrid, preventOverlap } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
@@ -1515,6 +1637,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         duplicateCard: (nodeId) => {
+          if (!getPerms().allowEditCards) return null;
           const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
           const target = proj?.nodes.find((n) => n.id === nodeId);
@@ -1542,10 +1665,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             selected: true,
             position: safePos,
             data: {
-              ...target.data,
+              ...cloneCardData(target.data, uid),
               title: `${target.data.title} (Copy)`,
-              tags: [...target.data.tags],
-              subtasks: target.data.subtasks.map((st) => ({ ...st, id: uid('sub') })),
             },
           };
 
@@ -1559,6 +1680,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         cycleCardStatus: (nodeId) => {
+          const perms = getPerms();
+          if (!perms.allowEditCards && !perms.allowInteractiveCheck) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           const target = proj?.nodes.find((n) => n.id === nodeId);
           if (!target) return;
@@ -1575,17 +1698,14 @@ export const useWorkflowStore = create<WorkflowState>()(
             clipboardCard: {
               ...target,
               position: { ...target.position },
-              data: {
-                ...target.data,
-                tags: [...target.data.tags],
-                subtasks: target.data.subtasks.map((st) => ({ ...st })),
-              },
+              data: cloneCardData(target.data),
             },
           });
           return true;
         },
 
         pasteCard: (position) => {
+          if (!getPerms().allowEditCards) return null;
           const { clipboardCard, projects, activeProjectId, preventOverlap, snapToGrid } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
           if (!clipboardCard || !proj) return null;
@@ -1615,10 +1735,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             selected: true,
             position: safePos,
             data: {
-              ...clipboardCard.data,
+              ...cloneCardData(clipboardCard.data, uid),
               title: `${clipboardCard.data.title} (Copy)`,
-              tags: [...clipboardCard.data.tags],
-              subtasks: clipboardCard.data.subtasks.map((st) => ({ ...st, id: uid('sub') })),
             },
           };
 
@@ -1632,6 +1750,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         selectAllNodes: () => {
+          const perms = getPerms();
+          if (!perms.allowInspectDetails && !perms.allowEditCards) return;
           updateActiveProject(
             (proj) => ({
               ...proj,
@@ -1648,6 +1768,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         alignSelectedNodes: (mode) => {
+          if (!getPerms().allowEditCards) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return;
           const selected = proj.nodes.filter((n) => n.selected);
@@ -1688,6 +1809,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         distributeSelectedNodes: (axis) => {
+          if (!getPerms().allowEditCards) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return;
           const selected = proj.nodes.filter((n) => n.selected);
@@ -1722,6 +1844,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         updateSelectedNodesStatus: (status) => {
+          const perms = getPerms();
+          if (!perms.allowEditCards && !perms.allowInteractiveCheck) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return;
           const selectedSet = new Set(proj.nodes.filter((n) => n.selected).map((n) => n.id));
@@ -1739,6 +1863,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteSelectedNodes: () => {
+          if (!getPerms().allowEditCards) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return;
           const selectedSet = new Set(proj.nodes.filter((n) => n.selected).map((n) => n.id));
@@ -1758,6 +1883,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         reorderBoardColumns: (fromStatus, toStatus) => {
+          if (!getPerms().allowDragAndDrop) return;
           if (fromStatus === toStatus) return;
           const defaultOrder: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
           updateActiveProject((proj) => {
@@ -1777,6 +1903,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         moveBoardCard: (nodeId, targetStatus, targetIndex) => {
+          if (!getPerms().allowDragAndDrop) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return;
           const card = proj.nodes.find((n) => n.id === nodeId);
@@ -1817,6 +1944,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteCard: (nodeId) => {
+          if (!getPerms().allowEditCards) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj || !proj.nodes.some((n) => n.id === nodeId)) return;
 
@@ -1848,6 +1976,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         updateEdge: (edgeId, patch) => {
+          if (!getPerms().allowEditCards) return;
           const { activeProjectId } = get();
           const keys = Object.keys(patch);
           const isLabelOnly = keys.length === 1 && keys[0] === 'label';
@@ -1919,6 +2048,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         reverseEdge: (edgeId) => {
+          if (!getPerms().allowEditCards) return false;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return false;
           const edge = proj.edges.find((e) => e.id === edgeId);
@@ -1965,6 +2095,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteEdge: (edgeId) => {
+          if (!getPerms().allowEditCards) return;
           lastTextEdit = null;
           pushHistory();
 
@@ -1978,6 +2109,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         autoLayout: (direction) => {
+          if (!getPerms().allowEditCards) return;
           const dir = direction ?? get().layoutDirection;
           lastTextEdit = null;
           pushHistory();
@@ -1994,11 +2126,17 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         recordHistorySnapshot: (snapshot) => {
+          const perms = getPerms();
+          if (!perms.allowEditCards && !perms.allowDragAndDrop) return;
           lastTextEdit = null;
           pushHistory(snapshot);
         },
 
         undo: () => {
+          const perms = getPerms();
+          if (!perms.allowEditCards && !perms.allowInteractiveCheck && !perms.allowDragAndDrop) {
+            return false;
+          }
           lastTextEdit = null;
           const { activeProjectId, projects, history, selectedNodeId, selectedEdgeId } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
@@ -2051,6 +2189,10 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         redo: () => {
+          const perms = getPerms();
+          if (!perms.allowEditCards && !perms.allowInteractiveCheck && !perms.allowDragAndDrop) {
+            return false;
+          }
           lastTextEdit = null;
           const { activeProjectId, projects, history, selectedNodeId, selectedEdgeId } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
@@ -2103,6 +2245,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         addSubtask: (nodeId, title) => {
+          if (!getPerms().allowEditCards) return;
           const trimmed = title.trim();
           if (!trimmed) return;
           lastTextEdit = null;
@@ -2128,6 +2271,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         toggleSubtask: (nodeId, subtaskId) => {
+          const perms = getPerms();
+          if (!perms.allowEditCards && !perms.allowInteractiveCheck) return;
           lastTextEdit = null;
           pushHistory();
 
@@ -2150,6 +2295,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteSubtask: (nodeId, subtaskId) => {
+          if (!getPerms().allowEditCards) return;
           lastTextEdit = null;
           pushHistory();
 
@@ -2169,8 +2315,13 @@ export const useWorkflowStore = create<WorkflowState>()(
           }));
         },
 
-        setViewMode: (mode) => set({ viewMode: mode }),
+        setViewMode: (mode) => {
+          const perms = getPerms();
+          if (perms.allowedViews !== 'both' && mode !== perms.allowedViews) return;
+          set({ viewMode: mode });
+        },
         setProjectViewport: (projectId, viewport) => {
+          if (get().sharedSession) return;
           if (
             !projectId ||
             !Number.isFinite(viewport.x) ||
@@ -2199,6 +2350,7 @@ export const useWorkflowStore = create<WorkflowState>()(
           });
         },
         setBoardScrollLeft: (projectId, scrollLeft) => {
+          if (get().sharedSession) return;
           if (!projectId || !Number.isFinite(scrollLeft) || scrollLeft < 0) return;
           set((state) => {
             if (state.boardScrollLeftByProject[projectId] === scrollLeft) return state;
@@ -2210,9 +2362,17 @@ export const useWorkflowStore = create<WorkflowState>()(
             };
           });
         },
-        toggleDarkMode: () => set((s) => ({ darkMode: !s.darkMode })),
+        toggleDarkMode: () => {
+          const perms = getPerms();
+          if (perms.themeMode !== 'user') return;
+          set((s) => ({ darkMode: !s.darkMode }));
+        },
         toggleSnapToGrid: () => set((s) => ({ snapToGrid: !s.snapToGrid })),
-        toggleShowMiniMap: () => set((s) => ({ showMiniMap: !s.showMiniMap })),
+        toggleShowMiniMap: () => {
+          const { sharedSession } = get();
+          if (sharedSession && !sharedSession.permissions.showMiniMap) return;
+          set((s) => ({ showMiniMap: !s.showMiniMap }));
+        },
         togglePreventOverlap: () => set((s) => ({ preventOverlap: !s.preventOverlap })),
         toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
         setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
@@ -2255,12 +2415,16 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         exportProjectJson: () => {
+          if (!getPerms().allowDownloadJson) return null;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
           if (!proj) return null;
           return JSON.stringify(proj, null, 2);
         },
 
         importProjectJson: (jsonText) => {
+          if (get().sharedSession) {
+            return { ok: false, error: 'Exit shared view to import local projects.' };
+          }
           try {
             const parsed = JSON.parse(jsonText) as unknown;
             const res = normalizeImportedProject(parsed, get().activeWorkspaceId, uid);
@@ -2280,6 +2444,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         resetDemoData: () => {
+          if (get().sharedSession) return;
           lastTextEdit = null;
           set({
             workspaces: INITIAL_WORKSPACES,
@@ -2295,6 +2460,289 @@ export const useWorkflowStore = create<WorkflowState>()(
             projectViewports: {},
             boardScrollLeftByProject: {},
             history: {},
+          });
+        },
+
+        enterSharedSession: (session) => {
+          const current = get();
+          if (!current.sharedSession) {
+            flushPersistedWorkflowStorage();
+          }
+          const backup: SavedLocalBackup = current.savedLocalBackup ?? {
+            workspaces: current.workspaces,
+            projects: current.projects,
+            activeWorkspaceId: current.activeWorkspaceId,
+            activeProjectId: current.activeProjectId,
+            viewMode: current.viewMode,
+            darkMode: current.darkMode,
+            showMiniMap: current.showMiniMap,
+            selectedNodeId: current.selectedNodeId,
+            selectedEdgeId: current.selectedEdgeId,
+            history: current.history,
+          };
+
+          persistPausedForShare = true;
+          lastTextEdit = null;
+
+          const { permissions } = session;
+          const nextViewMode = clampDefaultView(permissions.allowedViews, permissions.defaultView);
+          const nextDarkMode =
+            permissions.themeMode === 'dark'
+              ? true
+              : permissions.themeMode === 'light'
+              ? false
+              : backup.darkMode;
+
+          const sharedWorkspace: Workspace = {
+            id: 'ws-shared',
+            name: session.meta.shareLabel?.trim() || 'Shared Project',
+            icon: 'Globe',
+            color: session.project.color || '#6366f1',
+            description: 'Shared via link',
+          };
+
+          const sharedProject: Project = {
+            ...session.project,
+            workspaceId: sharedWorkspace.id,
+          };
+
+          set({
+            workspaces: [sharedWorkspace],
+            projects: [sharedProject],
+            activeWorkspaceId: sharedWorkspace.id,
+            activeProjectId: sharedProject.id,
+            viewMode: nextViewMode,
+            darkMode: nextDarkMode,
+            showMiniMap: permissions.showMiniMap,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            createCardModal: null,
+            searchQuery: '',
+            statusFilter: 'all',
+            priorityFilter: 'all',
+            cardTypeFilter: 'all',
+            history: {},
+            sharedSession: session,
+            savedLocalBackup: backup,
+          });
+        },
+
+        exitSharedSession: () => {
+          const { savedLocalBackup } = get();
+          lastTextEdit = null;
+          persistPausedForShare = false;
+
+          if (!savedLocalBackup) {
+            set({
+              sharedSession: null,
+              savedLocalBackup: null,
+              createCardModal: null,
+            });
+            return;
+          }
+
+          set({
+            workspaces: savedLocalBackup.workspaces,
+            projects: savedLocalBackup.projects,
+            activeWorkspaceId: savedLocalBackup.activeWorkspaceId,
+            activeProjectId: savedLocalBackup.activeProjectId,
+            viewMode: savedLocalBackup.viewMode,
+            darkMode: savedLocalBackup.darkMode,
+            showMiniMap: savedLocalBackup.showMiniMap,
+            selectedNodeId: savedLocalBackup.selectedNodeId,
+            selectedEdgeId: savedLocalBackup.selectedEdgeId,
+            history: savedLocalBackup.history,
+            createCardModal: null,
+            searchQuery: '',
+            statusFilter: 'all',
+            priorityFilter: 'all',
+            cardTypeFilter: 'all',
+            sharedSession: null,
+            savedLocalBackup: null,
+          });
+        },
+
+        importSharedProjectToLocal: () => {
+          const { sharedSession, savedLocalBackup, projects, activeProjectId } = get();
+          if (!sharedSession || !sharedSession.permissions.allowImportCopy || !savedLocalBackup) {
+            return null;
+          }
+          const currentSharedProj = projects.find((p) => p.id === activeProjectId) ?? sharedSession.project;
+
+          const idMap = new Map<string, string>();
+          const clonedNodes: WorkflowNode[] = currentSharedProj.nodes.map((n) => {
+            const nextId = uid('node');
+            idMap.set(n.id, nextId);
+            return {
+              ...n,
+              id: nextId,
+              selected: false,
+              position: { ...n.position },
+              data: cloneCardData(n.data, uid),
+            };
+          });
+
+          const clonedEdges: WorkflowEdge[] = currentSharedProj.edges
+            .filter((e) => idMap.has(e.source) && idMap.has(e.target))
+            .map((e) => ({
+              ...e,
+              id: uid('edge'),
+              source: idMap.get(e.source)!,
+              target: idMap.get(e.target)!,
+              selected: false,
+              style: e.style ? { ...e.style } : undefined,
+              markerEnd:
+                typeof e.markerEnd === 'object' && e.markerEnd !== null
+                  ? { ...e.markerEnd }
+                  : e.markerEnd,
+            }));
+
+          const targetWorkspaceId =
+            savedLocalBackup.workspaces.some((w) => w.id === savedLocalBackup.activeWorkspaceId)
+              ? savedLocalBackup.activeWorkspaceId
+              : savedLocalBackup.workspaces[0]?.id ?? INITIAL_WORKSPACES[0].id;
+
+          const importedProject: Project = {
+            ...currentSharedProj,
+            id: uid('proj'),
+            workspaceId: targetWorkspaceId,
+            name: `${currentSharedProj.name} (Shared Copy)`,
+            updatedAt: new Date().toISOString(),
+            nodes: clonedNodes,
+            edges: clonedEdges,
+          };
+
+          lastTextEdit = null;
+          persistPausedForShare = false;
+
+          set({
+            workspaces: savedLocalBackup.workspaces,
+            projects: [...savedLocalBackup.projects, importedProject],
+            activeWorkspaceId: targetWorkspaceId,
+            activeProjectId: importedProject.id,
+            viewMode: savedLocalBackup.viewMode,
+            darkMode: savedLocalBackup.darkMode,
+            showMiniMap: savedLocalBackup.showMiniMap,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            history: savedLocalBackup.history,
+            createCardModal: null,
+            searchQuery: '',
+            statusFilter: 'all',
+            priorityFilter: 'all',
+            cardTypeFilter: 'all',
+            sharedSession: null,
+            savedLocalBackup: null,
+          });
+
+          flushPersistedWorkflowStorage();
+          return importedProject.name;
+        },
+
+        mergeCloudProjects: (remoteProjects) => {
+          const state = get();
+          if (state.sharedSession || !Array.isArray(remoteProjects) || remoteProjects.length === 0) {
+            return { added: 0, updated: 0 };
+          }
+
+          const fallbackWorkspaceId =
+            state.workspaces.some((w) => w.id === state.activeWorkspaceId)
+              ? state.activeWorkspaceId
+              : state.workspaces[0]?.id ?? INITIAL_WORKSPACES[0].id;
+          const validWsIds = new Set(state.workspaces.map((w) => w.id));
+
+          const nextProjects = [...state.projects];
+          let added = 0;
+          let updated = 0;
+
+          for (const remote of remoteProjects) {
+            if (!remote || typeof remote.id !== 'string' || !remote.id.trim()) continue;
+            const resolvedWsId = validWsIds.has(remote.workspaceId)
+              ? remote.workspaceId
+              : fallbackWorkspaceId;
+            const cleanRemote: Project = {
+              ...remote,
+              workspaceId: resolvedWsId,
+            };
+
+            const idx = nextProjects.findIndex((p) => p.id === cleanRemote.id);
+            if (idx === -1) {
+              nextProjects.push(cleanRemote);
+              added += 1;
+            } else {
+              const localProj = nextProjects[idx];
+              const remoteTs = Date.parse(cleanRemote.updatedAt);
+              const localTs = Date.parse(localProj.updatedAt);
+              const isNewer =
+                Number.isFinite(remoteTs) && (!Number.isFinite(localTs) || remoteTs > localTs);
+
+              if (isNewer || (localProj.nodes.length === 0 && cleanRemote.nodes.length > 0)) {
+                nextProjects[idx] = {
+                  ...cleanRemote,
+                  workspaceId: validWsIds.has(localProj.workspaceId)
+                    ? localProj.workspaceId
+                    : resolvedWsId,
+                };
+                updated += 1;
+              }
+            }
+          }
+
+          if (added > 0 || updated > 0) {
+            lastTextEdit = null;
+            set({ projects: nextProjects });
+          }
+
+          return { added, updated };
+        },
+
+        updateLiveSharedSession: (update) => {
+          const current = get();
+          if (!current.sharedSession) return;
+
+          const nextPerms = update.permissions ?? current.sharedSession.permissions;
+          const nextMeta = update.meta ?? current.sharedSession.meta;
+          const nextProject: Project = update.project
+            ? { ...update.project, workspaceId: 'ws-shared' }
+            : current.projects[0] ?? current.sharedSession.project;
+
+          const nextViewMode = clampDefaultView(nextPerms.allowedViews, current.viewMode);
+          const nextDarkMode =
+            nextPerms.themeMode === 'dark'
+              ? true
+              : nextPerms.themeMode === 'light'
+              ? false
+              : current.darkMode;
+
+          const nextSession: ActiveShareSession = {
+            ...current.sharedSession,
+            project: nextProject,
+            permissions: nextPerms,
+            meta: nextMeta,
+            ...(update.updatedAt ? { liveUpdatedAt: update.updatedAt } : {}),
+            ...(update.supportsWriteBack !== undefined
+              ? { liveSupportsWriteBack: update.supportsWriteBack }
+              : {}),
+          };
+
+          set({
+            projects: [nextProject],
+            viewMode: nextViewMode,
+            darkMode: nextDarkMode,
+            showMiniMap: nextPerms.showMiniMap,
+            sharedSession: nextSession,
+          });
+        },
+
+        setLiveSyncStatus: (liveSyncState, liveSyncError) => {
+          const current = get();
+          if (!current.sharedSession) return;
+          set({
+            sharedSession: {
+              ...current.sharedSession,
+              liveSyncState,
+              liveSyncError,
+            },
           });
         },
       };

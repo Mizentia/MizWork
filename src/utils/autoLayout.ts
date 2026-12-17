@@ -8,11 +8,48 @@ const START_Y = 60;
 
 export function estimateCardHeight(node: WorkflowNode): number {
   const { data } = node;
-  let height = 104;
-  if (data.description?.trim()) height += 38;
-  if (data.subtasks && data.subtasks.length > 0) height += 44;
-  if (data.tags && data.tags.length > 0) height += 30;
-  if (data.assignee || data.dueDate) height += 40;
+  let height = 98;
+  const type = data.cardType ?? 'task';
+
+  if (data.description?.trim()) {
+    height += type === 'note' ? 66 : 38;
+  }
+
+  if (type === 'task') {
+    if (data.estimate?.trim()) height += 22;
+    if (data.subtasks && data.subtasks.length > 0) {
+      height += 44 + Math.min(2, data.subtasks.length) * 20;
+    }
+  } else if (type === 'research') {
+    if (data.researchQuestion?.trim()) height += 44;
+    if (data.keyFindings && data.keyFindings.length > 0) {
+      height += 18 + Math.min(3, data.keyFindings.length) * 18;
+    }
+    if (data.links && data.links.length > 0) height += 24;
+  } else if (type === 'organize') {
+    if (data.hubCategory?.trim()) height += 22;
+    if (data.organizedItems && data.organizedItems.length > 0) {
+      height += 18 + Math.min(3, data.organizedItems.length) * 26;
+    }
+    if (data.links && data.links.length > 0) height += 24;
+  } else if (type === 'milestone') {
+    if (data.milestoneMetric?.trim()) height += 38;
+    if (data.subtasks && data.subtasks.length > 0) height += 44;
+    if (data.links && data.links.length > 0) height += 22;
+  } else if (type === 'decision') {
+    if (data.decisionOptions && data.decisionOptions.length > 0) height += 36;
+    if (data.subtasks && data.subtasks.length > 0) height += 36;
+  } else if (type === 'note') {
+    if (data.links && data.links.length > 0) height += 26;
+  }
+
+  if (data.tags && data.tags.length > 0) height += 28;
+  if (type !== 'note' && (data.assignee || data.dueDate)) {
+    height += 40;
+  } else if (type === 'note' && data.assignee) {
+    height += 34;
+  }
+
   return height;
 }
 

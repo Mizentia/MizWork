@@ -1,8 +1,12 @@
 import { MarkerType } from '@xyflow/react';
 import type {
+  CardLink,
   CardType,
   CardTypeFilter,
   EdgeStyleType,
+  LevelScale,
+  NoteTone,
+  OrganizedItem,
   PriorityFilter,
   Project,
   Subtask,
@@ -12,10 +16,20 @@ import type {
   WorkflowEdge,
   WorkflowNode,
 } from '../types/workflow';
+import { getCardTemplate, normalizeExternalUrl } from '../config/cardTemplates';
 
-const VALID_CARD_TYPES = new Set<CardType>(['task', 'milestone', 'decision', 'note']);
+const VALID_CARD_TYPES = new Set<CardType>([
+  'task',
+  'research',
+  'organize',
+  'milestone',
+  'decision',
+  'note',
+]);
 const VALID_STATUSES = new Set<TaskStatus>(['todo', 'in_progress', 'review', 'done']);
 const VALID_PRIORITIES = new Set<TaskPriority>(['low', 'medium', 'high', 'urgent']);
+const VALID_LEVELS = new Set<LevelScale>(['low', 'medium', 'high']);
+const VALID_NOTE_TONES = new Set<NoteTone>(['info', 'tip', 'warning', 'spec']);
 const VALID_EDGE_TYPES = new Set<EdgeStyleType>(['smoothstep', 'default', 'straight', 'step']);
 
 export type HandleSide = 'left' | 'right' | 'top' | 'bottom';
@@ -99,10 +113,11 @@ const STATUS_PROGRESS_FALLBACK: Record<TaskStatus, number> = {
  * reach 100% only when every subtask is marked done.
  */
 export function getCardCompletion(data: WorkflowCardData): CardCompletionInfo {
+  const tpl = getCardTemplate(data.cardType);
   const subtasks = Array.isArray(data.subtasks) ? data.subtasks : [];
-  const totalCount = subtasks.length;
+  const totalCount = tpl.usesSubtasks ? subtasks.length : 0;
 
-  if (totalCount > 0) {
+  if (tpl.usesSubtasks && totalCount > 0) {
     const doneCount = subtasks.filter((st) => Boolean(st.done)).length;
     const isComplete = doneCount === totalCount;
     const percent = isComplete
@@ -218,8 +233,25 @@ export function matchesCardFilters(
     (data.title ?? '').toLowerCase().includes(q) ||
     (data.description ?? '').toLowerCase().includes(q) ||
     (data.assignee ?? '').toLowerCase().includes(q) ||
+    (data.estimate ?? '').toLowerCase().includes(q) ||
+    (data.researchQuestion ?? '').toLowerCase().includes(q) ||
+    (data.hubCategory ?? '').toLowerCase().includes(q) ||
+    (data.milestoneMetric ?? '').toLowerCase().includes(q) ||
+    (data.phaseLabel ?? '').toLowerCase().includes(q) ||
+    (data.decisionOutcome ?? '').toLowerCase().includes(q) ||
     (data.tags ?? []).some((tag) => tag.toLowerCase().includes(q)) ||
-    (data.subtasks ?? []).some((st) => st.title.toLowerCase().includes(q))
+    (data.subtasks ?? []).some((st) => st.title.toLowerCase().includes(q)) ||
+    (data.keyFindings ?? []).some((f) => f.toLowerCase().includes(q)) ||
+    (data.decisionOptions ?? []).some((opt) => opt.toLowerCase().includes(q)) ||
+    (data.organizedItems ?? []).some(
+      (it) =>
+        it.label.toLowerCase().includes(q) ||
+        it.detail.toLowerCase().includes(q) ||
+        (it.group ?? '').toLowerCase().includes(q)
+    ) ||
+    (data.links ?? []).some(
+      (lk) => lk.label.toLowerCase().includes(q) || lk.url.toLowerCase().includes(q)
+    )
   );
 }
 
@@ -262,7 +294,8 @@ function sanitizeColor(value: unknown, fallback: string): string {
 export function normalizeImportedProject(
   parsed: unknown,
   workspaceId: string,
-  uid: (prefix: string) => string
+  uid: (prefix: string) => string,
+  options?: { preserveName?: boolean; preserveId?: boolean; preserveUpdatedAt?: boolean }
 ): { ok: true; project: Project } | { ok: false; error: string } {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return { ok: false, error: 'Invalid project JSON: expected an object.' };
@@ -347,6 +380,67 @@ export function normalizeImportedProject(
           }))
       : [];
 
+    const keyFindings = Array.isArray(rawData.keyFindings)
+      ? rawData.keyFindings
+          .filter((f): f is string => typeof f === 'string')
+          .map((f) => f.trim())
+          .filter(Boolean)
+      : undefined;
+
+    const decisionOptions = Array.isArray(rawData.decisionOptions)
+      ? Array.from(
+          new Set(
+            rawData.decisionOptions
+              .filter((o): o is string => typeof o === 'string')
+              .map((o) => o.trim())
+              .filter(Boolean)
+          )
+        )
+      : undefined;
+
+    const organizedItems: OrganizedItem[] | undefined = Array.isArray(rawData.organizedItems)
+      ? rawData.organizedItems
+          .filter(
+            (it): it is Record<string, unknown> =>
+              typeof it === 'object' && it !== null && !Array.isArray(it)
+          )
+          .map((it) => ({
+            id: typeof it.id === 'string' && it.id.trim() ? it.id.trim() : uid('org'),
+            label: typeof it.label === 'string' && it.label.trim() ? it.label.trim() : 'Item',
+            detail: typeof it.detail === 'string' ? it.detail.trim() : '',
+            ...(typeof it.group === 'string' && it.group.trim() ? { group: it.group.trim() } : {}),
+          }))
+      : undefined;
+
+    const links: CardLink[] | undefined = Array.isArray(rawData.links)
+      ? rawData.links
+          .filter(
+            (lk): lk is Record<string, unknown> =>
+              typeof lk === 'object' && lk !== null && !Array.isArray(lk)
+          )
+          .map((lk) => {
+            const safeUrl = typeof lk.url === 'string' ? normalizeExternalUrl(lk.url) : null;
+            if (!safeUrl) return null;
+            return {
+              id: typeof lk.id === 'string' && lk.id.trim() ? lk.id.trim() : uid('lnk'),
+              label:
+                typeof lk.label === 'string' && lk.label.trim() ? lk.label.trim() : safeUrl,
+              url: safeUrl,
+            };
+          })
+          .filter((lk): lk is CardLink => lk !== null)
+      : undefined;
+
+    const confidence = VALID_LEVELS.has(rawData.confidence as LevelScale)
+      ? (rawData.confidence as LevelScale)
+      : undefined;
+    const decisionImpact = VALID_LEVELS.has(rawData.decisionImpact as LevelScale)
+      ? (rawData.decisionImpact as LevelScale)
+      : undefined;
+    const noteTone = VALID_NOTE_TONES.has(rawData.noteTone as NoteTone)
+      ? (rawData.noteTone as NoteTone)
+      : undefined;
+
     sanitizedNodes.push({
       id: nextId,
       type: 'workflowCard',
@@ -366,9 +460,35 @@ export function normalizeImportedProject(
           typeof rawData.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawData.dueDate)
             ? rawData.dueDate
             : '',
-        color: sanitizeColor(rawData.color, '#6366f1'),
+        color: sanitizeColor(rawData.color, getCardTemplate(cardType).defaultColor),
         tags,
         subtasks,
+        ...(typeof rawData.estimate === 'string' && rawData.estimate.trim()
+          ? { estimate: rawData.estimate.trim() }
+          : {}),
+        ...(typeof rawData.researchQuestion === 'string' && rawData.researchQuestion.trim()
+          ? { researchQuestion: rawData.researchQuestion.trim() }
+          : {}),
+        ...(keyFindings && keyFindings.length > 0 ? { keyFindings } : {}),
+        ...(confidence ? { confidence } : {}),
+        ...(organizedItems && organizedItems.length > 0 ? { organizedItems } : {}),
+        ...(typeof rawData.hubCategory === 'string' && rawData.hubCategory.trim()
+          ? { hubCategory: rawData.hubCategory.trim() }
+          : {}),
+        ...(typeof rawData.milestoneMetric === 'string' && rawData.milestoneMetric.trim()
+          ? { milestoneMetric: rawData.milestoneMetric.trim() }
+          : {}),
+        ...(typeof rawData.phaseLabel === 'string' && rawData.phaseLabel.trim()
+          ? { phaseLabel: rawData.phaseLabel.trim() }
+          : {}),
+        ...(decisionOptions && decisionOptions.length > 0 ? { decisionOptions } : {}),
+        ...(typeof rawData.decisionOutcome === 'string' && rawData.decisionOutcome.trim()
+          ? { decisionOutcome: rawData.decisionOutcome.trim() }
+          : {}),
+        ...(decisionImpact ? { decisionImpact } : {}),
+        ...(noteTone ? { noteTone } : {}),
+        ...(typeof rawData.pinned === 'boolean' ? { pinned: rawData.pinned } : {}),
+        ...(links && links.length > 0 ? { links } : {}),
       },
     });
   });
@@ -453,13 +573,22 @@ export function normalizeImportedProject(
     ...defaultOrder.filter((s) => !uniqueOrder.includes(s)),
   ];
 
+  const preservedId =
+    options?.preserveId && typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : uid('proj');
+  const preservedUpdatedAt =
+    options?.preserveUpdatedAt &&
+    typeof raw.updatedAt === 'string' &&
+    Number.isFinite(Date.parse(raw.updatedAt))
+      ? raw.updatedAt
+      : new Date().toISOString();
+
   const project: Project = {
-    id: uid('proj'),
+    id: preservedId,
     workspaceId,
-    name: `${raw.name.trim()} (Imported)`,
+    name: options?.preserveName ? raw.name.trim() : `${raw.name.trim()} (Imported)`,
     description: typeof raw.description === 'string' ? raw.description : '',
     color: sanitizeColor(raw.color, '#6366f1'),
-    updatedAt: new Date().toISOString(),
+    updatedAt: preservedUpdatedAt,
     boardColumnOrder,
     nodes: sanitizedNodes,
     edges: deduplicateProjectEdges(sanitizedEdges),

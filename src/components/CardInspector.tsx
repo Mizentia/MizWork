@@ -1,28 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Calendar,
   Check,
+  CheckCircle2,
+  Clock,
   Copy,
+  ExternalLink,
+  Eye,
   Link2,
+  Pin,
   Plus,
+  Target,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
+import {
+  CARD_TEMPLATE_LIST,
+  getCardTemplate,
+  getStatusLabelForCard,
+  NOTE_TONE_META,
+} from '../config/cardTemplates';
 import { useWorkflowStore } from '../store/useWorkflowStore';
-import type { CardType, TaskPriority, TaskStatus } from '../types/workflow';
-import { getCardCompletion } from '../utils/projectValidation';
+import type { TaskStatus } from '../types/workflow';
+import { getCardCompletion, isOverdue } from '../utils/projectValidation';
+import { getEffectivePermissions } from '../utils/shareLink';
+import { CardCategoryFields } from './CardCategoryFields';
 import { EdgeInspector } from './EdgeInspector';
 
-const COLOR_SWATCHES = [
-  '#6366f1',
-  '#8b5cf6',
-  '#ec4899',
-  '#0ea5e9',
-  '#10b981',
-  '#f59e0b',
-  '#ef4444',
-  '#64748b',
-];
+const STATUS_KEYS: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
 
 export function CardInspector() {
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -31,6 +38,7 @@ export function CardInspector() {
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const focusTitleTick = useWorkflowStore((s) => s.focusTitleTick);
   const lastFocusTickRef = useRef(focusTitleTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
@@ -38,7 +46,7 @@ export function CardInspector() {
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
   const duplicateCard = useWorkflowStore((s) => s.duplicateCard);
   const deleteCard = useWorkflowStore((s) => s.deleteCard);
-  const addConnectedCard = useWorkflowStore((s) => s.addConnectedCard);
+  const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const connectNodes = useWorkflowStore((s) => s.connectNodes);
   const deleteEdge = useWorkflowStore((s) => s.deleteEdge);
   const addSubtask = useWorkflowStore((s) => s.addSubtask);
@@ -47,10 +55,10 @@ export function CardInspector() {
   const undo = useWorkflowStore((s) => s.undo);
   const addToast = useWorkflowStore((s) => s.addToast);
 
-  const [newSubtask, setNewSubtask] = useState('');
-  const [newTag, setNewTag] = useState('');
   const [connectTargetId, setConnectTargetId] = useState('');
   const [connectLabel, setConnectLabel] = useState('');
+
+  const perms = getEffectivePermissions(sharedSession);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId),
@@ -63,8 +71,6 @@ export function CardInspector() {
   }, [activeProject, selectedNodeId]);
 
   useEffect(() => {
-    setNewSubtask('');
-    setNewTag('');
     setConnectTargetId('');
     setConnectLabel('');
   }, [selectedNodeId]);
@@ -72,11 +78,15 @@ export function CardInspector() {
   useEffect(() => {
     if (focusTitleTick <= lastFocusTickRef.current) return;
     lastFocusTickRef.current = focusTitleTick;
-    if (selectedNode) {
+    if (selectedNode && perms.allowEditCards) {
       titleInputRef.current?.focus();
       titleInputRef.current?.select();
     }
-  }, [focusTitleTick, selectedNode]);
+  }, [focusTitleTick, selectedNode, perms.allowEditCards]);
+
+  if (!perms.allowInspectDetails && !perms.allowEditCards) {
+    return null;
+  }
 
   if (!selectedNode && selectedEdgeId) {
     return <EdgeInspector />;
@@ -85,30 +95,12 @@ export function CardInspector() {
   if (!selectedNode || !activeProject) return null;
 
   const { data } = selectedNode;
+  const activeTpl = getCardTemplate(data.cardType);
+  const TypeIcon = activeTpl.Icon;
 
   const incomingEdges = activeProject.edges.filter((e) => e.target === selectedNode.id);
   const outgoingEdges = activeProject.edges.filter((e) => e.source === selectedNode.id);
   const otherCards = activeProject.nodes.filter((n) => n.id !== selectedNode.id);
-
-  const handleAddSubtask = () => {
-    if (!newSubtask.trim()) return;
-    addSubtask(selectedNode.id, newSubtask);
-    setNewSubtask('');
-  };
-
-  const handleAddTag = () => {
-    const clean = newTag.trim().replace(/^#/, '');
-    if (!clean || data.tags.includes(clean)) {
-      setNewTag('');
-      return;
-    }
-    updateCardData(selectedNode.id, { tags: [...data.tags, clean] });
-    setNewTag('');
-  };
-
-  const handleRemoveTag = (tag: string) => {
-    updateCardData(selectedNode.id, { tags: data.tags.filter((t) => t !== tag) });
-  };
 
   const handleConnect = () => {
     if (!connectTargetId) return;
@@ -133,6 +125,423 @@ export function CardInspector() {
     });
   };
 
+  if (!perms.allowEditCards) {
+    const canInteractive = perms.allowInteractiveCheck;
+    const completion = getCardCompletion(data);
+    const noteMeta = NOTE_TONE_META[data.noteTone ?? 'info'];
+    const overdue = activeTpl.usesDueDate && isOverdue(data.dueDate, data.status);
+    const subtasks = data.subtasks ?? [];
+    const keyFindings = data.keyFindings ?? [];
+    const organizedItems = data.organizedItems ?? [];
+    const decisionOptions = data.decisionOptions ?? [];
+    const links = data.links ?? [];
+    const tags = data.tags ?? [];
+
+    return (
+      <>
+        <div
+          onClick={() => setSelectedNodeId(null)}
+          className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-[2px] md:hidden"
+        />
+
+        <aside className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-3xl border-t border-slate-200 bg-white shadow-2xl md:static md:z-10 md:h-full md:max-h-none md:w-[348px] md:shrink-0 md:rounded-none md:border-t-0 md:border-l dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex justify-center pt-2.5 md:hidden">
+            <div className="h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+          </div>
+
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 dark:border-slate-800">
+            <div className="flex min-w-0 items-center gap-2">
+              <TypeIcon
+                className="h-4 w-4 shrink-0"
+                style={{ color: data.color || activeTpl.defaultColor }}
+              />
+              <h2 className="font-display truncate text-sm font-bold text-slate-900 dark:text-white">
+                {activeTpl.label} Details
+              </h2>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <Eye className="h-2.5 w-2.5" />
+                {canInteractive ? 'Review' : 'Read-Only'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedNodeId(null)}
+              title="Close inspector"
+              aria-label="Close inspector"
+              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
+            <div>
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  {data.cardType === 'milestone' && data.phaseLabel
+                    ? data.phaseLabel
+                    : activeTpl.shortLabel}
+                </span>
+                {data.cardType === 'note' && (
+                  <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${noteMeta.badge}`}>
+                    {noteMeta.label}
+                  </span>
+                )}
+                {data.cardType === 'note' && data.pinned && (
+                  <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-900/60 dark:text-amber-300">
+                    <Pin className="h-2.5 w-2.5" />
+                    Pinned
+                  </span>
+                )}
+                {activeTpl.usesPriority && (
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold capitalize text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {data.priority} priority
+                  </span>
+                )}
+                {data.cardType === 'task' && data.estimate && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <Clock className="h-2.5 w-2.5" />
+                    {data.estimate}
+                  </span>
+                )}
+                {data.cardType === 'research' && data.confidence && (
+                  <span className="rounded-md bg-violet-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                    {data.confidence} confidence
+                  </span>
+                )}
+                {data.cardType === 'organize' && data.hubCategory && (
+                  <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                    {data.hubCategory}
+                  </span>
+                )}
+                {data.cardType === 'decision' && data.decisionImpact && (
+                  <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                    {data.decisionImpact} impact
+                  </span>
+                )}
+              </div>
+
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                {data.title || 'Untitled Card'}
+              </h3>
+            </div>
+
+            {/* Status */}
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Status
+              </label>
+              {canInteractive ? (
+                <select
+                  value={data.status}
+                  onChange={(e) =>
+                    updateCardData(selectedNode.id, { status: e.target.value as TaskStatus })
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                >
+                  {STATUS_KEYS.map((statusKey) => (
+                    <option key={statusKey} value={statusKey}>
+                      {activeTpl.statusLabels[statusKey]}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-200">
+                  {getStatusLabelForCard(data.cardType, data.status)}
+                </div>
+              )}
+            </div>
+
+            {data.cardType === 'research' && data.researchQuestion && (
+              <div className="rounded-xl border border-violet-200/70 bg-violet-50/70 px-3 py-2 text-xs italic leading-relaxed text-violet-900 dark:border-violet-800/60 dark:bg-violet-950/35 dark:text-violet-200">
+                “{data.researchQuestion}”
+              </div>
+            )}
+
+            {data.cardType === 'milestone' && data.milestoneMetric && (
+              <div className="flex items-start gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-3 py-2 text-xs font-semibold text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-200">
+                <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>{data.milestoneMetric}</span>
+              </div>
+            )}
+
+            {data.description && (
+              <div>
+                <span className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {activeTpl.descriptionLabel}
+                </span>
+                <p className="whitespace-pre-wrap rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-200">
+                  {data.description}
+                </p>
+              </div>
+            )}
+
+            {/* Owner & Due Date */}
+            {(data.assignee || (activeTpl.usesDueDate && data.dueDate)) && (
+              <div className="grid grid-cols-2 gap-2.5">
+                {data.assignee && (
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                    <span className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                      {activeTpl.assigneeLabel}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      <User className="h-3 w-3 text-slate-400" />
+                      {data.assignee}
+                    </span>
+                  </div>
+                )}
+                {activeTpl.usesDueDate && data.dueDate && (
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                    <span className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                      {activeTpl.dueDateLabel}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                        overdue
+                          ? 'text-rose-500 dark:text-rose-400'
+                          : 'text-slate-800 dark:text-slate-100'
+                      }`}
+                    >
+                      <Calendar className="h-3 w-3" />
+                      {data.dueDate}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Research Findings */}
+            {data.cardType === 'research' && keyFindings.length > 0 && (
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Key Findings ({keyFindings.length})
+                </span>
+                <div className="space-y-1.5">
+                  {keyFindings.map((finding, idx) => (
+                    <div
+                      key={`${idx}-${finding}`}
+                      className="flex items-start gap-2 rounded-xl border border-violet-100 bg-violet-50/50 px-2.5 py-1.5 text-xs text-slate-700 dark:border-violet-900/40 dark:bg-violet-950/20 dark:text-slate-200"
+                    >
+                      <span
+                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: data.color || '#8b5cf6' }}
+                      />
+                      <span>{finding}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Organize Items */}
+            {data.cardType === 'organize' && organizedItems.length > 0 && (
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Organized Items ({organizedItems.length})
+                </span>
+                <div className="space-y-1.5">
+                  {organizedItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-teal-100 bg-teal-50/50 px-2.5 py-1.5 dark:border-teal-900/40 dark:bg-teal-950/20"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          {item.label}
+                        </span>
+                        {item.group && (
+                          <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-teal-700 dark:bg-teal-900/60 dark:text-teal-300">
+                            {item.group}
+                          </span>
+                        )}
+                      </div>
+                      {item.detail && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {item.detail}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Decision Options */}
+            {data.cardType === 'decision' && decisionOptions.length > 0 && (
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Decision Options {data.decisionOutcome ? `· Chosen: ${data.decisionOutcome}` : ''}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {decisionOptions.map((opt) => {
+                    const selected = data.decisionOutcome === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        disabled={!canInteractive}
+                        onClick={() => {
+                          if (canInteractive) {
+                            updateCardData(selectedNode.id, {
+                              decisionOutcome: selected ? '' : opt,
+                            });
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition ${
+                          selected
+                            ? 'border-amber-500 bg-amber-500 text-white'
+                            : canInteractive
+                            ? 'border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {selected && <Check className="h-3 w-3" />}
+                        <span>{opt}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Checklist (Task / Milestone / Decision) */}
+            {activeTpl.usesSubtasks && subtasks.length > 0 && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                    {activeTpl.subtasksLabel} ({completion.doneCount}/{completion.totalCount} ·{' '}
+                    {completion.percent}%)
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {subtasks.map((st) => (
+                    <label
+                      key={st.id}
+                      className={`flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-800/60 ${
+                        canInteractive ? 'cursor-pointer' : 'cursor-default'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={st.done}
+                        disabled={!canInteractive}
+                        onChange={() => {
+                          if (canInteractive) toggleSubtask(selectedNode.id, st.id);
+                        }}
+                        className="h-3.5 w-3.5 rounded accent-indigo-600 disabled:cursor-default"
+                      />
+                      <span
+                        className={`flex-1 text-xs ${
+                          st.done
+                            ? 'text-slate-400 line-through'
+                            : 'text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {st.title}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Links */}
+            {activeTpl.usesLinks && links.length > 0 && (
+              <div>
+                <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <Link2 className="h-3.5 w-3.5" />
+                  Reference Links ({links.length})
+                </span>
+                <div className="space-y-1.5">
+                  {links.map((lk) => (
+                    <a
+                      key={lk.id}
+                      href={lk.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 dark:border-slate-800 dark:bg-slate-800/60 dark:text-indigo-400"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{lk.label}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Tags */}
+            {tags.length > 0 && (
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Tags
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-lg bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Connections (Jump only, no edit/delete) */}
+            {(incomingEdges.length > 0 || outgoingEdges.length > 0) && (
+              <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                <span className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <Link2 className="h-3.5 w-3.5" />
+                  Connections ({incomingEdges.length + outgoingEdges.length})
+                </span>
+                <div className="space-y-1.5">
+                  {incomingEdges.map((edge) => {
+                    const peer = activeProject.nodes.find((n) => n.id === edge.source);
+                    return (
+                      <button
+                        key={edge.id}
+                        type="button"
+                        onClick={() => peer && setSelectedNodeId(peer.id)}
+                        className="flex w-full items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-800/60"
+                      >
+                        <span className="shrink-0 text-[10px] font-semibold uppercase text-slate-400">
+                          From
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-slate-200">
+                          {peer?.data.title ?? 'Card'}
+                          {typeof edge.label === 'string' && edge.label ? ` · ${edge.label}` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {outgoingEdges.map((edge) => {
+                    const peer = activeProject.nodes.find((n) => n.id === edge.target);
+                    return (
+                      <button
+                        key={edge.id}
+                        type="button"
+                        onClick={() => peer && setSelectedNodeId(peer.id)}
+                        className="flex w-full items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-800/60"
+                      >
+                        <ArrowRight className="h-3 w-3 shrink-0 text-indigo-500" />
+                        <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-slate-200">
+                          {peer?.data.title ?? 'Card'}
+                          {typeof edge.label === 'string' && edge.label ? ` · ${edge.label}` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </aside>
+      </>
+    );
+  }
+
   return (
     <>
       {/* Mobile Backdrop */}
@@ -141,7 +550,7 @@ export function CardInspector() {
         className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-[2px] md:hidden"
       />
 
-      <aside className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-3xl border-t border-slate-200 bg-white shadow-2xl md:static md:z-10 md:h-full md:max-h-none md:w-[340px] md:shrink-0 md:rounded-none md:border-t-0 md:border-l dark:border-slate-800 dark:bg-slate-900">
+      <aside className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-3xl border-t border-slate-200 bg-white shadow-2xl md:static md:z-10 md:h-full md:max-h-none md:w-[348px] md:shrink-0 md:rounded-none md:border-t-0 md:border-l dark:border-slate-800 dark:bg-slate-900">
         {/* Mobile drag handle indicator */}
         <div className="flex justify-center pt-2.5 md:hidden">
           <div className="h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
@@ -149,19 +558,19 @@ export function CardInspector() {
 
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 dark:border-slate-800">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <span
-              className="h-3 w-3 rounded-full"
-              style={{ backgroundColor: data.color || '#6366f1' }}
+              className="h-3 w-3 shrink-0 rounded-full"
+              style={{ backgroundColor: data.color || activeTpl.defaultColor }}
             />
-            <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              Edit Workflow Card
+            <h2 className="font-display truncate text-sm font-bold text-slate-900 dark:text-white">
+              Edit {activeTpl.label}
             </h2>
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => addConnectedCard(selectedNode.id, 'task')}
+              onClick={() => openCreateCardModal({ connectFromNodeId: selectedNode.id })}
               title="Add connected next card"
               aria-label="Add connected next card"
               className="rounded-lg p-1.5 text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
@@ -200,253 +609,50 @@ export function CardInspector() {
 
         {/* Form Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
-          {/* Title */}
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Card Title
-            </label>
-            <input
-              ref={titleInputRef}
-              type="text"
-              value={data.title}
-              onChange={(e) => updateCardData(selectedNode.id, { title: e.target.value })}
-              placeholder="Enter task or step title..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400"
-            />
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Description
-            </label>
-            <textarea
-              rows={3}
-              value={data.description}
-              onChange={(e) => updateCardData(selectedNode.id, { description: e.target.value })}
-              placeholder="Add details, acceptance criteria, or notes..."
-              className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-            />
-          </div>
-
-          {/* Type & Status Grid */}
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Card Type
-              </label>
-              <select
-                value={data.cardType}
-                onChange={(e) =>
-                  updateCardData(selectedNode.id, { cardType: e.target.value as CardType })
-                }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-              >
-                <option value="task">Task</option>
-                <option value="milestone">Milestone</option>
-                <option value="decision">Decision Gate</option>
-                <option value="note">Note</option>
-              </select>
-            </div>
-
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Status
-              </label>
-              <select
-                value={data.status}
-                onChange={(e) =>
-                  updateCardData(selectedNode.id, { status: e.target.value as TaskStatus })
-                }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-              >
-                <option value="todo">To Do</option>
-                <option value="in_progress">In Progress</option>
-                <option value="review">In Review</option>
-                <option value="done">Done</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Priority & Due Date */}
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Priority
-              </label>
-              <select
-                value={data.priority}
-                onChange={(e) =>
-                  updateCardData(selectedNode.id, { priority: e.target.value as TaskPriority })
-                }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </div>
-
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Due Date
-              </label>
-              <input
-                type="date"
-                value={data.dueDate}
-                onChange={(e) => updateCardData(selectedNode.id, { dueDate: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-              />
-            </div>
-          </div>
-
-          {/* Assignee */}
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Assignee
-            </label>
-            <input
-              type="text"
-              value={data.assignee}
-              onChange={(e) => updateCardData(selectedNode.id, { assignee: e.target.value })}
-              placeholder="e.g., Arafat, Design Team..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-            />
-          </div>
-
-          {/* Accent Color */}
+          {/* 6-Category Template Switcher */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Card Color
+              Card Category
             </label>
-            <div className="flex flex-wrap gap-2">
-              {COLOR_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-label={`Set card color ${c}`}
-                  onClick={() => updateCardData(selectedNode.id, { color: c })}
-                  className="flex h-6 w-6 items-center justify-center rounded-full transition hover:scale-110"
-                  style={{ backgroundColor: c }}
-                >
-                  {data.color === c && <Check className="h-3.5 w-3.5 text-white" />}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Subtasks Checklist */}
-          <div>
-            {(() => {
-              const completion = getCardCompletion(data);
-              return (
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Subtasks ({data.subtasks.filter((s) => s.done).length}/{data.subtasks.length}
-                    {data.subtasks.length > 0 ? ` · ${completion.percent}%` : ''})
-                  </label>
-                  {completion.hasSubtasks && completion.isComplete && (
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      100% Complete
-                    </span>
-                  )}
-                </div>
-              );
-            })()}
-            <div className="space-y-1.5">
-              {data.subtasks.map((st) => (
-                <div
-                  key={st.id}
-                  className="flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-800/60"
-                >
-                  <input
-                    type="checkbox"
-                    checked={st.done}
-                    onChange={() => toggleSubtask(selectedNode.id, st.id)}
-                    className="h-3.5 w-3.5 rounded accent-indigo-600"
-                  />
-                  <span
-                    className={`flex-1 text-xs ${
-                      st.done
-                        ? 'text-slate-400 line-through'
-                        : 'text-slate-700 dark:text-slate-200'
+            <div className="grid grid-cols-3 gap-1.5">
+              {CARD_TEMPLATE_LIST.map((tpl) => {
+                const Icon = tpl.Icon;
+                const active = data.cardType === tpl.type;
+                return (
+                  <button
+                    key={tpl.type}
+                    type="button"
+                    onClick={() => updateCardData(selectedNode.id, { cardType: tpl.type })}
+                    className={`flex flex-col items-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-semibold transition ${
+                      active
+                        ? 'border-indigo-500 bg-indigo-50/70 text-indigo-700 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200'
+                        : 'border-slate-200/80 bg-slate-50/70 text-slate-600 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300'
                     }`}
                   >
-                    {st.title}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => deleteSubtask(selectedNode.id, st.id)}
-                    aria-label={`Delete subtask ${st.title}`}
-                    className="text-slate-400 hover:text-rose-500"
-                  >
-                    <X className="h-3.5 w-3.5" />
+                    <Icon className="h-3.5 w-3.5" style={{ color: tpl.defaultColor }} />
+                    <span className="truncate">{tpl.shortLabel}</span>
                   </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
-            <div className="mt-2 flex gap-1.5">
-              <input
-                type="text"
-                value={newSubtask}
-                onChange={(e) => setNewSubtask(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddSubtask()}
-                placeholder="Add a subtask..."
-                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                onClick={handleAddSubtask}
-                aria-label="Add subtask"
-                className="flex items-center justify-center rounded-xl bg-indigo-600 px-2.5 text-white transition hover:bg-indigo-700"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-slate-400 dark:text-slate-500">
+              {activeTpl.tagline}
+            </p>
           </div>
 
-          {/* Tags */}
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Tags
-            </label>
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {data.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
-                >
-                  #{tag}
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveTag(tag)}
-                    aria-label={`Remove tag ${tag}`}
-                    className="hover:text-rose-500"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newTag}
-                onChange={(e) => setNewTag(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
-                placeholder="Add tag & press Enter"
-                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                onClick={handleAddTag}
-                className="rounded-xl border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                Add
-              </button>
-            </div>
-          </div>
+          <div className="h-px bg-slate-100 dark:bg-slate-800" />
+
+          {/* Category-Tailored Inputs & Settings */}
+          <CardCategoryFields
+            data={data}
+            onPatch={(patch) => updateCardData(selectedNode.id, patch)}
+            mode="edit"
+            resetKey={selectedNode.id}
+            titleInputRef={titleInputRef}
+            onAddSubtask={(title) => addSubtask(selectedNode.id, title)}
+            onToggleSubtask={(subtaskId) => toggleSubtask(selectedNode.id, subtaskId)}
+            onDeleteSubtask={(subtaskId) => deleteSubtask(selectedNode.id, subtaskId)}
+          />
 
           {/* Connections / Dependencies */}
           <div className="border-t border-slate-100 pt-4 dark:border-slate-800">

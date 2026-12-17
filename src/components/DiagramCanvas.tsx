@@ -38,20 +38,18 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceAround,
   CheckCheck,
-  CheckSquare,
   Columns3,
-  Flag,
-  GitBranch,
   Magnet,
   Map as MapIcon,
   Maximize2,
   Plus,
   Rows3,
   ShieldCheck,
-  StickyNote,
   Trash2,
 } from 'lucide-react';
+import { CARD_TEMPLATE_LIST, cloneCardData } from '../config/cardTemplates';
 import { flushPersistedWorkflowStorage, useWorkflowStore } from '../store/useWorkflowStore';
+import { getEffectivePermissions } from '../utils/shareLink';
 import { WorkflowCardNode } from './WorkflowCardNode';
 import {
   EDGE_RECONNECT_RADIUS,
@@ -84,13 +82,6 @@ import {
   type HandleSide,
 } from '../utils/projectValidation';
 import { WorkflowProgressContext } from '../utils/workflowProgressContext';
-
-const PALETTE_ITEMS: { type: CardType; label: string; color: string; Icon: typeof CheckSquare }[] = [
-  { type: 'task', label: 'Task', color: '#6366f1', Icon: CheckSquare },
-  { type: 'milestone', label: 'Milestone', color: '#10b981', Icon: Flag },
-  { type: 'decision', label: 'Decision', color: '#f59e0b', Icon: GitBranch },
-  { type: 'note', label: 'Note', color: '#0ea5e9', Icon: StickyNote },
-];
 
 const EMPTY_STRING_SET = new Set<string>();
 const EMPTY_ROUTE_MAP = new Map<string, RoutedEdgeResult>();
@@ -125,6 +116,7 @@ export function DiagramCanvas() {
 
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
   const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
@@ -134,6 +126,7 @@ export function DiagramCanvas() {
   const onReconnect = useWorkflowStore((s) => s.onReconnect);
   const setProjectViewport = useWorkflowStore((s) => s.setProjectViewport);
   const addCard = useWorkflowStore((s) => s.addCard);
+  const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
   const requestTitleFocus = useWorkflowStore((s) => s.requestTitleFocus);
@@ -164,6 +157,10 @@ export function DiagramCanvas() {
     () => projects.find((p) => p.id === activeProjectId),
     [projects, activeProjectId]
   );
+
+  const perms = getEffectivePermissions(sharedSession);
+  const isShared = Boolean(sharedSession);
+  const canInspect = perms.allowInspectDetails || perms.allowEditCards;
 
   const nodeTypes = useMemo(() => ({ workflowCard: WorkflowCardNode }), []);
   const edgeTypes = useMemo(
@@ -523,6 +520,7 @@ export function DiagramCanvas() {
   const onDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
+      if (!perms.allowEditCards) return;
       const cardType = event.dataTransfer.getData('application/flowgrid-card') as CardType;
       if (!cardType) return;
 
@@ -536,7 +534,7 @@ export function DiagramCanvas() {
         position: { x: position.x - 132, y: position.y - 60 },
       });
     },
-    [screenToFlowPosition, addCard]
+    [screenToFlowPosition, addCard, perms.allowEditCards]
   );
 
   const handleNodesChange = useCallback(
@@ -567,27 +565,32 @@ export function DiagramCanvas() {
         return;
       }
       setContextMenu(null);
+      if (!canInspect) return;
       if (event.shiftKey) return;
       setSelectedNodeId(node.id);
     },
-    [setSelectedNodeId]
+    [setSelectedNodeId, canInspect]
   );
 
   const handleNodeDoubleClick: NodeMouseHandler<WorkflowNode> = useCallback(
     (_event, node) => {
       setContextMenu(null);
+      if (!canInspect) return;
       setSelectedNodeId(node.id);
-      requestTitleFocus();
+      if (perms.allowEditCards) {
+        requestTitleFocus();
+      }
     },
-    [setSelectedNodeId, requestTitleFocus]
+    [setSelectedNodeId, requestTitleFocus, canInspect, perms.allowEditCards]
   );
 
   const handleEdgeClick: EdgeMouseHandler<WorkflowEdge> = useCallback(
     (_event, edge) => {
       setContextMenu(null);
+      if (!canInspect) return;
       setSelectedEdgeId(edge.id);
     },
-    [setSelectedEdgeId]
+    [setSelectedEdgeId, canInspect]
   );
 
   const handleConnectStart: OnConnectStart = useCallback((_event, params) => {
@@ -639,7 +642,7 @@ export function DiagramCanvas() {
   const handleNodeContextMenu: NodeMouseHandler<WorkflowNode> = useCallback(
     (event, node) => {
       event.preventDefault();
-      if (touchActiveRef.current) {
+      if (!perms.allowEditCards || touchActiveRef.current) {
         return;
       }
       setContextMenu({
@@ -649,12 +652,13 @@ export function DiagramCanvas() {
         nodeId: node.id,
       });
     },
-    []
+    [perms.allowEditCards]
   );
 
   const handleEdgeContextMenu: EdgeMouseHandler<WorkflowEdge> = useCallback(
     (event, edge) => {
       event.preventDefault();
+      if (!perms.allowEditCards) return;
       setContextMenu({
         kind: 'edge',
         x: event.clientX,
@@ -662,12 +666,13 @@ export function DiagramCanvas() {
         edgeId: edge.id,
       });
     },
-    []
+    [perms.allowEditCards]
   );
 
   const handlePaneContextMenu = useCallback(
     (event: ReactMouseEvent | MouseEvent) => {
       event.preventDefault();
+      if (!perms.allowEditCards) return;
       const flowPosition = screenToFlowPosition({
         x: event.clientX,
         y: event.clientY,
@@ -679,7 +684,7 @@ export function DiagramCanvas() {
         flowPosition,
       });
     },
-    [screenToFlowPosition]
+    [screenToFlowPosition, perms.allowEditCards]
   );
 
   const handlePointerDownCapture = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
@@ -705,7 +710,7 @@ export function DiagramCanvas() {
     }
 
     const target = e.target as HTMLElement | null;
-    if (!target || target.closest('.nodrag, .react-flow__handle, button, input, textarea, select')) {
+    if (!target || target.closest('.nodrag, .react-flow__handle, button, input, textarea, select, a')) {
       touchTapRef.current = null;
       return;
     }
@@ -771,10 +776,12 @@ export function DiagramCanvas() {
       ) {
         lastTouchTapRef.current = { nodeId: tap.nodeId, until: Date.now() + 450 };
         setContextMenu(null);
-        setSelectedNodeId(tap.nodeId);
+        if (canInspect) {
+          setSelectedNodeId(tap.nodeId);
+        }
       }
     },
-    [scheduleTouchInactive, setSelectedNodeId]
+    [scheduleTouchInactive, setSelectedNodeId, canInspect]
   );
 
   const handleTouchCancelCapture = useCallback(() => {
@@ -810,11 +817,7 @@ export function DiagramCanvas() {
           nodes: activeProject.nodes.map((n) => ({
             ...n,
             position: { ...n.position },
-            data: {
-              ...n.data,
-              tags: [...n.data.tags],
-              subtasks: n.data.subtasks.map((st) => ({ ...st })),
-            },
+            data: cloneCardData(n.data),
           })),
           edges: activeProject.edges.map((e) => ({
             ...e,
@@ -967,9 +970,12 @@ export function DiagramCanvas() {
         x: rect.left + rect.width / 2 + (Math.random() * 80 - 40),
         y: rect.top + rect.height / 2 + (Math.random() * 80 - 40),
       });
-      addCard({ cardType, position: { x: center.x - 132, y: center.y - 60 } });
+      openCreateCardModal({
+        cardType,
+        position: { x: center.x - 132, y: center.y - 60 },
+      });
     } else {
-      addCard({ cardType });
+      openCreateCardModal({ cardType });
     }
   };
 
@@ -1002,6 +1008,7 @@ export function DiagramCanvas() {
     <div
       ref={wrapperRef}
       data-expected-handle={expectedTargetHandle ?? ''}
+      data-readonly-connections={!perms.allowEditCards ? 'true' : undefined}
       onPointerDownCapture={handlePointerDownCapture}
       onTouchStartCapture={handleTouchStartCapture}
       onTouchMoveCapture={handleTouchMoveCapture}
@@ -1017,7 +1024,10 @@ export function DiagramCanvas() {
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           connectionMode={ConnectionMode.Loose}
-          edgesReconnectable
+          nodesDraggable={perms.allowDragAndDrop}
+          nodesConnectable={perms.allowEditCards}
+          edgesReconnectable={perms.allowEditCards}
+          elementsSelectable={canInspect}
           reconnectRadius={EDGE_RECONNECT_RADIUS}
           connectionRadius={28}
           connectionLineType={ConnectionLineType.SmoothStep}
@@ -1060,10 +1070,11 @@ export function DiagramCanvas() {
         snapGrid={[16, 16]}
         selectionOnDrag={false}
         selectionKeyCode={null}
-        panOnDrag
-        zoomOnScroll
-        zoomOnPinch
-        deleteKeyCode={['Backspace', 'Delete']}
+        panOnDrag={perms.allowPanAndZoom}
+        zoomOnScroll={perms.allowPanAndZoom}
+        zoomOnPinch={perms.allowPanAndZoom}
+        zoomOnDoubleClick={perms.allowPanAndZoom}
+        deleteKeyCode={perms.allowEditCards ? ['Backspace', 'Delete'] : null}
         colorMode={darkMode ? 'dark' : 'light'}
         className="bg-slate-50 dark:bg-slate-950"
       >
@@ -1074,13 +1085,15 @@ export function DiagramCanvas() {
           color={darkMode ? '#334155' : '#cbd5e1'}
         />
 
-        <Controls
-          position="bottom-left"
-          showInteractive={false}
-          className="!mb-4"
-        />
+        {perms.allowPanAndZoom && (
+          <Controls
+            position="bottom-left"
+            showInteractive={false}
+            className="!mb-4"
+          />
+        )}
 
-        {showMiniMap && (
+        {perms.showMiniMap && showMiniMap && (
           <MiniMap
             position="bottom-right"
             className="hidden md:block !mb-6"
@@ -1127,7 +1140,7 @@ export function DiagramCanvas() {
         )}
 
         {/* Multi-Select Alignment & Batch Action Bar */}
-        {selectedNodes.length >= 2 && (
+        {perms.allowEditCards && selectedNodes.length >= 2 && (
           <Panel position="bottom-center" className="!mb-4 max-w-[calc(100vw-24px)]">
             <div className="flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white p-1.5 text-xs shadow-xl sm:bg-white/95 sm:backdrop-blur-md dark:border-indigo-900/70 dark:bg-slate-900 sm:dark:bg-slate-900/95">
               <span className="px-2 font-bold text-indigo-600 dark:text-indigo-400">
@@ -1233,134 +1246,152 @@ export function DiagramCanvas() {
           selectedNodes.length < 2 &&
           draggingOverlapIds.size === 0 &&
           draggingBoundedIds.size === 0 &&
-          !reconnectingEdgeId && (
+          !reconnectingEdgeId &&
+          (!isShared || canInspect) && (
           <Panel position="bottom-center" className="!mb-3 hidden lg:block">
             <div className="pointer-events-none rounded-full border border-slate-200/70 bg-white/75 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-xs backdrop-blur-sm dark:border-slate-800/80 dark:bg-slate-900/75 dark:text-slate-400">
-              Drag line ends to reconnect · Right-click for quick actions · Arrow keys navigate cards
+              {perms.allowEditCards
+                ? 'Drag line ends to reconnect · Right-click for quick actions · Arrow keys navigate cards'
+                : 'Click any card or line to inspect details · Arrow keys navigate cards'}
             </div>
           </Panel>
         )}
 
         {/* Floating Drag-and-Drop Card Palette & Studio Toolbar */}
-        <Panel position="top-center" className="!mt-2.5 max-w-[calc(100vw-16px)] sm:!mt-3">
-          <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1 shadow-lg sm:gap-1 sm:bg-white/90 sm:p-1.5 sm:backdrop-blur-md dark:border-slate-800 dark:bg-slate-900 sm:dark:bg-slate-900/90">
-            {PALETTE_ITEMS.map(({ type, label, color, Icon }) => (
-              <button
-                key={type}
-                type="button"
-                draggable
-                onDragStart={(e) => onDragStart(e, type)}
-                onClick={() => handleQuickAdd(type)}
-                title={`Drag onto canvas or click to add ${label}`}
-                className="flex cursor-grab items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 active:cursor-grabbing sm:px-2.5 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <Icon className="h-3.5 w-3.5" style={{ color }} />
-                <span className="hidden sm:inline">{label}</span>
-              </button>
-            ))}
+        {(perms.allowEditCards || perms.allowPanAndZoom || perms.showMiniMap) && (
+          <Panel position="top-center" className="!mt-2.5 max-w-[calc(100vw-16px)] sm:!mt-3">
+            <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1 shadow-lg sm:gap-1 sm:bg-white/90 sm:p-1.5 sm:backdrop-blur-md dark:border-slate-800 dark:bg-slate-900 sm:dark:bg-slate-900/90">
+              {perms.allowEditCards && (
+                <>
+                  {CARD_TEMPLATE_LIST.map(({ type, shortLabel, defaultColor, Icon }) => (
+                    <button
+                      key={type}
+                      type="button"
+                      draggable
+                      onDragStart={(e) => onDragStart(e, type)}
+                      onClick={() => handleQuickAdd(type)}
+                      title={`Click to create ${shortLabel} with tailored fields (or drag onto canvas)`}
+                      className="flex cursor-grab items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 active:cursor-grabbing sm:px-2.5 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: defaultColor }} />
+                      <span className="hidden lg:inline">{shortLabel}</span>
+                    </button>
+                  ))}
 
-            <div className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-700" />
+                  <div className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-700" />
 
-            {/* Auto Layout LR / TB */}
-            <button
-              type="button"
-              onClick={() => handleAutoLayout('LR')}
-              title="Auto-arrange Left to Right"
-              className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
-                layoutDirection === 'LR'
-                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Columns3 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">LR</span>
-            </button>
+                  {/* Auto Layout LR / TB */}
+                  <button
+                    type="button"
+                    onClick={() => handleAutoLayout('LR')}
+                    title="Auto-arrange Left to Right"
+                    className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
+                      layoutDirection === 'LR'
+                        ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Columns3 className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">LR</span>
+                  </button>
 
-            <button
-              type="button"
-              onClick={() => handleAutoLayout('TB')}
-              title="Auto-arrange Top to Bottom"
-              className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
-                layoutDirection === 'TB'
-                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Rows3 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">TB</span>
-            </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAutoLayout('TB')}
+                    title="Auto-arrange Top to Bottom"
+                    className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
+                      layoutDirection === 'TB'
+                        ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Rows3 className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">TB</span>
+                  </button>
+                </>
+              )}
 
-            <button
-              type="button"
-              onClick={() => fitView({ padding: 0.2, duration: 350 })}
-              title="Fit diagram to screen (0)"
-              aria-label="Fit diagram to screen"
-              className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
+              {perms.allowPanAndZoom && (
+                <button
+                  type="button"
+                  onClick={() => fitView({ padding: 0.2, duration: 350 })}
+                  title="Fit diagram to screen (0)"
+                  aria-label="Fit diagram to screen"
+                  className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  {!perms.allowEditCards && <span className="hidden sm:inline">Fit View</span>}
+                </button>
+              )}
 
-            <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
+              {perms.allowEditCards && (
+                <>
+                  <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
 
-            {/* Snap-to-Grid, Overlap Guard & MiniMap Toggles */}
-            <button
-              type="button"
-              onClick={() => {
-                toggleSnapToGrid();
-                addToast({
-                  message: !snapToGrid ? 'Snap to grid enabled' : 'Free positioning enabled',
-                  type: 'info',
-                });
-              }}
-              title={snapToGrid ? 'Snap to Grid: ON' : 'Snap to Grid: OFF'}
-              className={`hidden rounded-xl p-1.5 transition sm:flex ${
-                snapToGrid
-                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
-                  : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Magnet className="h-3.5 w-3.5" />
-            </button>
+                  {/* Snap-to-Grid & Overlap Guard */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleSnapToGrid();
+                      addToast({
+                        message: !snapToGrid ? 'Snap to grid enabled' : 'Free positioning enabled',
+                        type: 'info',
+                      });
+                    }}
+                    title={snapToGrid ? 'Snap to Grid: ON' : 'Snap to Grid: OFF'}
+                    className={`hidden rounded-xl p-1.5 transition sm:flex ${
+                      snapToGrid
+                        ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                        : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Magnet className="h-3.5 w-3.5" />
+                  </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                togglePreventOverlap();
-                addToast({
-                  message: !preventOverlap
-                    ? 'Overlap protection enabled'
-                    : 'Overlap protection paused',
-                  type: 'info',
-                });
-              }}
-              title={
-                preventOverlap
-                  ? 'Overlap Protection: ON (Prevents cards stacking)'
-                  : 'Overlap Protection: OFF'
-              }
-              className={`rounded-xl p-1.5 transition ${
-                preventOverlap
-                  ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300'
-                  : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-            </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      togglePreventOverlap();
+                      addToast({
+                        message: !preventOverlap
+                          ? 'Overlap protection enabled'
+                          : 'Overlap protection paused',
+                        type: 'info',
+                      });
+                    }}
+                    title={
+                      preventOverlap
+                        ? 'Overlap Protection: ON (Prevents cards stacking)'
+                        : 'Overlap Protection: OFF'
+                    }
+                    className={`rounded-xl p-1.5 transition ${
+                      preventOverlap
+                        ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
 
-            <button
-              type="button"
-              onClick={toggleShowMiniMap}
-              title={showMiniMap ? 'Hide MiniMap' : 'Show MiniMap'}
-              className={`hidden rounded-xl p-1.5 transition md:flex ${
-                showMiniMap
-                  ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                  : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <MapIcon className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </Panel>
+              {perms.showMiniMap && (
+                <button
+                  type="button"
+                  onClick={toggleShowMiniMap}
+                  title={showMiniMap ? 'Hide MiniMap' : 'Show MiniMap'}
+                  className={`hidden rounded-xl p-1.5 transition md:flex ${
+                    showMiniMap
+                      ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <MapIcon className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </Panel>
+        )}
       </ReactFlow>
       </SmartEdgeRoutesContext.Provider>
       </WorkflowProgressContext.Provider>
@@ -1370,37 +1401,28 @@ export function DiagramCanvas() {
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
           <div className="pointer-events-auto max-w-sm rounded-3xl border border-dashed border-slate-300 bg-white p-6 text-center shadow-xl sm:bg-white/95 sm:backdrop-blur-md dark:border-slate-700 dark:bg-slate-900 sm:dark:bg-slate-900/95">
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Start mapping "{activeProject.name}"
+              {perms.allowEditCards ? `Start mapping "${activeProject.name}"` : `"${activeProject.name}" is empty`}
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Right-click anywhere on the canvas or add your first card below to start diagramming.
+              {perms.allowEditCards
+                ? 'Right-click anywhere on the canvas or add your first card below to start diagramming.'
+                : 'No workflow cards were included in this shared snapshot.'}
             </p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleQuickAdd('milestone')}
-                className="flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
-              >
-                <Flag className="h-3.5 w-3.5" />
-                Milestone
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickAdd('task')}
-                className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
-              >
-                <CheckSquare className="h-3.5 w-3.5" />
-                Add Task
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickAdd('decision')}
-                className="flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700 transition hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300"
-              >
-                <GitBranch className="h-3.5 w-3.5" />
-                Decision
-              </button>
-            </div>
+            {perms.allowEditCards && (
+              <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {CARD_TEMPLATE_LIST.map(({ type, shortLabel, defaultColor, Icon }) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => handleQuickAdd(type)}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/60"
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: defaultColor }} />
+                    <span>{shortLabel}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1413,8 +1435,8 @@ export function DiagramCanvas() {
         onAutoLayout={handleAutoLayout}
       />
 
-      {/* Mobile Floating Action Button (hidden while inspector sheet is open) */}
-      {!inspectorOpen && (
+      {/* Mobile Floating Action Button (hidden while inspector sheet is open or read-only) */}
+      {perms.allowEditCards && !inspectorOpen && (
         <button
           type="button"
           onClick={() => handleQuickAdd('task')}
