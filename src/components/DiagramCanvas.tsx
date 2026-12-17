@@ -41,11 +41,9 @@ import {
   Columns3,
   Flag,
   GitBranch,
-  Hand,
   Magnet,
   Map as MapIcon,
   Maximize2,
-  MousePointer2,
   Plus,
   Rows3,
   ShieldCheck,
@@ -130,11 +128,9 @@ export function DiagramCanvas() {
   const snapToGrid = useWorkflowStore((s) => s.snapToGrid);
   const showMiniMap = useWorkflowStore((s) => s.showMiniMap);
   const preventOverlap = useWorkflowStore((s) => s.preventOverlap);
-  const interactionMode = useWorkflowStore((s) => s.interactionMode);
   const toggleSnapToGrid = useWorkflowStore((s) => s.toggleSnapToGrid);
   const toggleShowMiniMap = useWorkflowStore((s) => s.toggleShowMiniMap);
   const togglePreventOverlap = useWorkflowStore((s) => s.togglePreventOverlap);
-  const setInteractionMode = useWorkflowStore((s) => s.setInteractionMode);
   const alignSelectedNodes = useWorkflowStore((s) => s.alignSelectedNodes);
   const distributeSelectedNodes = useWorkflowStore((s) => s.distributeSelectedNodes);
   const updateSelectedNodesStatus = useWorkflowStore((s) => s.updateSelectedNodesStatus);
@@ -962,8 +958,11 @@ export function DiagramCanvas() {
         maxZoom={3}
         snapToGrid={snapToGrid}
         snapGrid={[16, 16]}
-        selectionOnDrag={interactionMode === 'select'}
-        panOnDrag={interactionMode === 'pan' ? true : [1, 2]}
+        selectionOnDrag={false}
+        selectionKeyCode={null}
+        panOnDrag
+        zoomOnScroll
+        zoomOnPinch
         deleteKeyCode={['Backspace', 'Delete']}
         colorMode={darkMode ? 'dark' : 'light'}
         className="bg-slate-50 dark:bg-slate-950"
@@ -1161,30 +1160,6 @@ export function DiagramCanvas() {
             ))}
 
             <div className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-700" />
-
-            {/* Pan vs Multi-Select Cursor Toggle */}
-            <button
-              type="button"
-              onClick={() =>
-                setInteractionMode(interactionMode === 'pan' ? 'select' : 'pan')
-              }
-              title={
-                interactionMode === 'pan'
-                  ? 'Hand Pan Mode (Click for Box Select)'
-                  : 'Box Select Mode (Click for Hand Pan)'
-              }
-              className={`rounded-xl p-1.5 transition ${
-                interactionMode === 'select'
-                  ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
-                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
-              }`}
-            >
-              {interactionMode === 'select' ? (
-                <MousePointer2 className="h-3.5 w-3.5" />
-              ) : (
-                <Hand className="h-3.5 w-3.5" />
-              )}
-            </button>
 
             {/* Auto Layout LR / TB */}
             <button

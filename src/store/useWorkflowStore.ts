@@ -110,7 +110,6 @@ interface WorkflowState {
   showMiniMap: boolean;
   preventOverlap: boolean;
   sidebarCollapsed: boolean;
-  interactionMode: 'pan' | 'select';
   clipboardCard: WorkflowNode | null;
   focusTitleTick: number;
   panToNodeTick: number;
@@ -203,7 +202,6 @@ interface WorkflowState {
   togglePreventOverlap: () => void;
   toggleSidebarCollapsed: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
-  setInteractionMode: (mode: 'pan' | 'select') => void;
   setSearchQuery: (q: string) => void;
   setStatusFilter: (status: TaskStatus | 'all') => void;
   setPriorityFilter: (priority: PriorityFilter) => void;
@@ -293,7 +291,6 @@ export const useWorkflowStore = create<WorkflowState>()(
         showMiniMap: true,
         preventOverlap: true,
         sidebarCollapsed: false,
-        interactionMode: 'pan',
         clipboardCard: null,
         focusTitleTick: 0,
         panToNodeTick: 0,
@@ -385,7 +382,6 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeWorkspaceId: validWs,
             activeProjectId: validProj,
             viewMode: state.viewMode === 'board' ? 'board' : 'diagram',
-            interactionMode: state.interactionMode === 'select' ? 'select' : 'pan',
             selectedNodeId: validSelectedNodeId,
             selectedEdgeId: validSelectedEdgeId,
             projectViewports: cleanViewports,
@@ -2110,7 +2106,6 @@ export const useWorkflowStore = create<WorkflowState>()(
         togglePreventOverlap: () => set((s) => ({ preventOverlap: !s.preventOverlap })),
         toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
         setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
-        setInteractionMode: (mode) => set({ interactionMode: mode }),
         setSearchQuery: (q) => set({ searchQuery: q }),
         setStatusFilter: (status) => set({ statusFilter: status }),
         setPriorityFilter: (priority) => set({ priorityFilter: priority }),
@@ -2198,7 +2193,6 @@ export const useWorkflowStore = create<WorkflowState>()(
         showMiniMap: state.showMiniMap,
         preventOverlap: state.preventOverlap,
         sidebarCollapsed: state.sidebarCollapsed,
-        interactionMode: state.interactionMode,
         selectedNodeId: state.selectedNodeId,
         selectedEdgeId: state.selectedEdgeId,
         projectViewports: state.projectViewports,
