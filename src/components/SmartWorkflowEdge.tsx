@@ -6,6 +6,7 @@ import {
   getSmoothStepPath,
   type EdgeProps,
 } from '@xyflow/react';
+import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { WorkflowEdge } from '../types/workflow';
 import {
   buildPathFromPieces,
@@ -129,12 +130,21 @@ function SmartWorkflowEdgeComponent({
       {label && (
         <EdgeLabelRenderer>
           <div
+            onClick={
+              edgePath
+                ? undefined
+                : () => useWorkflowStore.getState().setSelectedEdgeId(id)
+            }
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-              pointerEvents: 'all',
+              pointerEvents: edgePath ? 'none' : 'all',
+              opacity: style?.opacity,
+              transition: style?.transition,
             }}
             className={`nodrag nopan rounded-md border px-2 py-0.5 text-[11px] font-semibold shadow-sm transition-colors ${
+              edgePath ? '' : 'cursor-pointer '
+            }${
               selected
                 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/90 dark:text-indigo-200'
                 : 'border-slate-300/90 bg-white/95 text-slate-800 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-100'

@@ -401,6 +401,7 @@ export function Sidebar({
                 onConfirm: () => {
                   resetDemoData();
                   onClose();
+                  window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
                   addToast({ message: 'Demo templates restored', type: 'info' });
                 },
               })

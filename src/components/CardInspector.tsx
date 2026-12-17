@@ -31,6 +31,7 @@ export function CardInspector() {
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
   const focusTitleTick = useWorkflowStore((s) => s.focusTitleTick);
+  const lastFocusTickRef = useRef(focusTitleTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
@@ -68,11 +69,13 @@ export function CardInspector() {
   }, [selectedNodeId]);
 
   useEffect(() => {
-    if (focusTitleTick > 0 && selectedNodeId) {
+    if (focusTitleTick <= lastFocusTickRef.current) return;
+    lastFocusTickRef.current = focusTitleTick;
+    if (selectedNode) {
       titleInputRef.current?.focus();
       titleInputRef.current?.select();
     }
-  }, [focusTitleTick, selectedNodeId]);
+  }, [focusTitleTick, selectedNode]);
 
   if (!selectedNode && selectedEdgeId) {
     return <EdgeInspector />;

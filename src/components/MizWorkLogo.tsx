@@ -108,12 +108,11 @@ export function MizWorkLogo({
           <path
             d="M16 1.5H48C56 1.5 62.5 8 62.5 16V24C48 18 24 18 1.5 26V16C1.5 8 8 1.5 16 1.5Z"
             fill="#ffffff"
-            fillOpacity="0.14"
-            className="dark:fill-opacity-[0.08]"
+            className="[fill-opacity:0.14] dark:[fill-opacity:0.08]"
           />
 
           {/* Subtle workflow grid dots */}
-          <g fill="#ffffff" className="fill-opacity-20 dark:fill-indigo-300 dark:fill-opacity-25">
+          <g className="fill-white [fill-opacity:0.2] dark:fill-indigo-300 dark:[fill-opacity:0.25]">
             <circle cx="15" cy="14" r="1.15" />
             <circle cx="32" cy="14" r="1.15" />
             <circle cx="49" cy="14" r="1.15" />

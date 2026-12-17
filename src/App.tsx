@@ -50,11 +50,13 @@ export default function App() {
   const addCard = useWorkflowStore((s) => s.addCard);
   const addConnectedCard = useWorkflowStore((s) => s.addConnectedCard);
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
+  const nudgeCard = useWorkflowStore((s) => s.nudgeCard);
   const cycleCardStatus = useWorkflowStore((s) => s.cycleCardStatus);
   const copyCard = useWorkflowStore((s) => s.copyCard);
   const pasteCard = useWorkflowStore((s) => s.pasteCard);
   const duplicateCard = useWorkflowStore((s) => s.duplicateCard);
   const deleteCard = useWorkflowStore((s) => s.deleteCard);
+  const deleteEdge = useWorkflowStore((s) => s.deleteEdge);
   const selectAllNodes = useWorkflowStore((s) => s.selectAllNodes);
   const navigateCard = useWorkflowStore((s) => s.navigateCard);
   const requestTitleFocus = useWorkflowStore((s) => s.requestTitleFocus);
@@ -64,8 +66,6 @@ export default function App() {
   const toggleDarkMode = useWorkflowStore((s) => s.toggleDarkMode);
   const toggleSidebarCollapsed = useWorkflowStore((s) => s.toggleSidebarCollapsed);
   const autoLayout = useWorkflowStore((s) => s.autoLayout);
-  const onNodesChange = useWorkflowStore((s) => s.onNodesChange);
-  const resolveNodeDragOverlaps = useWorkflowStore((s) => s.resolveNodeDragOverlaps);
   const undo = useWorkflowStore((s) => s.undo);
   const redo = useWorkflowStore((s) => s.redo);
   const addToast = useWorkflowStore((s) => s.addToast);
@@ -123,7 +123,9 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (modalState || confirmState || shortcutsOpen || commandPaletteOpen) return;
+      if (modalState || confirmState || shortcutsOpen || commandPaletteOpen || installModalOpen) {
+        return;
+      }
 
       const target = e.target as HTMLElement | null;
       const isEditingText =
@@ -203,19 +205,34 @@ export default function App() {
       // Ignore remaining shortcuts if Ctrl/Cmd/Alt is pressed
       if (mod || e.altKey) return;
 
-      // Delete selected card in Board View
-      if ((e.key === 'Delete' || e.key === 'Backspace') && viewMode === 'board' && selectedNodeId) {
-        e.preventDefault();
-        deleteCard(selectedNodeId);
-        addToast({
-          message: 'Card deleted',
-          type: 'info',
-          actionLabel: 'Undo',
-          onAction: () => {
-            undo();
-          },
-        });
-        return;
+      // Delete selected card or connection in Board View
+      if ((e.key === 'Delete' || e.key === 'Backspace') && viewMode === 'board') {
+        if (selectedNodeId) {
+          e.preventDefault();
+          deleteCard(selectedNodeId);
+          addToast({
+            message: 'Card deleted',
+            type: 'info',
+            actionLabel: 'Undo',
+            onAction: () => {
+              undo();
+            },
+          });
+          return;
+        }
+        if (selectedEdgeId) {
+          e.preventDefault();
+          deleteEdge(selectedEdgeId);
+          addToast({
+            message: 'Connection deleted',
+            type: 'info',
+            actionLabel: 'Undo',
+            onAction: () => {
+              undo();
+            },
+          });
+          return;
+        }
       }
 
       // Arrow key navigation between cards (plain arrows) or 16px nudge (Shift + Arrows)
@@ -229,20 +246,10 @@ export default function App() {
         e.stopPropagation();
 
         if (e.shiftKey && selectedNodeId && viewMode === 'diagram' && activeProject) {
-          const node = activeProject.nodes.find((n) => n.id === selectedNodeId);
-          if (!node) return;
           const step = 16;
           const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
           const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0;
-          onNodesChange([
-            {
-              id: node.id,
-              type: 'position',
-              position: { x: node.position.x + dx, y: node.position.y + dy },
-              dragging: false,
-            },
-          ]);
-          resolveNodeDragOverlaps([node.id]);
+          nudgeCard(selectedNodeId, dx, dy);
           return;
         }
 
@@ -350,7 +357,7 @@ export default function App() {
         e.preventDefault();
         const nextDir = e.shiftKey ? (layoutDirection === 'LR' ? 'TB' : 'LR') : layoutDirection;
         autoLayout(nextDir);
-        window.dispatchEvent(new CustomEvent('flowgrid:fit-view'));
+        window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
         addToast({
           message: `Arranged ${nextDir === 'LR' ? 'left-to-right' : 'top-to-bottom'}`,
           type: 'info',
@@ -372,7 +379,11 @@ export default function App() {
         setShortcutsOpen(true);
         return;
       }
-      if (e.key === 'Escape' && (selectedNodeId || selectedEdgeId)) {
+      if (
+        e.key === 'Escape' &&
+        !document.querySelector('[data-dismissible-popup="true"]') &&
+        (selectedNodeId || selectedEdgeId)
+      ) {
         setSelectedNodeId(null);
         setSelectedEdgeId(null);
       }
@@ -385,6 +396,7 @@ export default function App() {
     confirmState,
     shortcutsOpen,
     commandPaletteOpen,
+    installModalOpen,
     selectedNodeId,
     selectedEdgeId,
     viewMode,
@@ -398,20 +410,20 @@ export default function App() {
     pasteCard,
     duplicateCard,
     deleteCard,
+    deleteEdge,
     selectAllNodes,
     navigateCard,
     requestTitleFocus,
     addCard,
     addConnectedCard,
     updateCardData,
+    nudgeCard,
     cycleCardStatus,
     setSelectedNodeId,
     setSelectedEdgeId,
     setViewMode,
     toggleDarkMode,
     autoLayout,
-    onNodesChange,
-    resolveNodeDragOverlaps,
     addToast,
   ]);
 
@@ -535,6 +547,7 @@ export default function App() {
       <CommandPalette
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
+        onToggleSidebar={handleToggleSidebar}
         onToggleFullscreen={handleToggleFullscreen}
         onOpenShortcuts={() => setShortcutsOpen(true)}
       />

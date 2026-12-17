@@ -500,7 +500,10 @@ export function TopBar({
             </button>
 
             {transferMenuOpen && (
-              <div className="absolute right-0 z-50 mt-2 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+              <div
+                data-dismissible-popup="true"
+                className="absolute right-0 z-50 mt-2 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+              >
                 <button
                   type="button"
                   onClick={handleExportJson}

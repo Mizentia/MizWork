@@ -84,6 +84,7 @@ export function BoardView() {
   const clearFilters = useWorkflowStore((s) => s.clearFilters);
   const setStatusFilter = useWorkflowStore((s) => s.setStatusFilter);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
+  const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
   const addCard = useWorkflowStore((s) => s.addCard);
@@ -94,6 +95,8 @@ export function BoardView() {
 
   const scrollSaveTimerRef = useRef<number | null>(null);
   const pendingScrollRef = useRef<{ projectId: string; scrollLeft: number } | null>(null);
+  const activePointerCleanupRef = useRef<(() => void) | null>(null);
+  const lastPanTickRef = useRef(panToNodeTick);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
@@ -130,11 +133,24 @@ export function BoardView() {
     window.addEventListener('beforeunload', flushScroll);
     window.addEventListener('pagehide', flushScroll);
     return () => {
+      activePointerCleanupRef.current?.();
       flushScroll();
       window.removeEventListener('beforeunload', flushScroll);
       window.removeEventListener('pagehide', flushScroll);
     };
   }, [flushScroll]);
+
+  useEffect(() => {
+    if (panToNodeTick <= lastPanTickRef.current) return;
+    lastPanTickRef.current = panToNodeTick;
+    const currentSelectedId = useWorkflowStore.getState().selectedNodeId;
+    const container = boardScrollRef.current;
+    if (!currentSelectedId || !container) return;
+    const cardEl = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-board-card]')
+    ).find((el) => el.dataset.boardCard === currentSelectedId);
+    cardEl?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  }, [panToNodeTick]);
 
   useEffect(() => {
     const el = boardScrollRef.current;
@@ -409,6 +425,9 @@ export function BoardView() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (activePointerCleanupRef.current === cleanup) {
+        activePointerCleanupRef.current = null;
+      }
     };
 
     const onUp = () => {
@@ -447,6 +466,8 @@ export function BoardView() {
       }
     };
 
+    activePointerCleanupRef.current?.();
+    activePointerCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -515,6 +536,9 @@ export function BoardView() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (activePointerCleanupRef.current === cleanup) {
+        activePointerCleanupRef.current = null;
+      }
     };
 
     const onUp = () => {
@@ -543,6 +567,8 @@ export function BoardView() {
       }
     };
 
+    activePointerCleanupRef.current?.();
+    activePointerCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -578,13 +604,22 @@ export function BoardView() {
       }
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (activePointerCleanupRef.current === cleanup) {
+        activePointerCleanupRef.current = null;
+      }
+    };
+
+    const onUp = () => {
+      cleanup();
       setIsPanning(false);
     };
 
+    activePointerCleanupRef.current?.();
+    activePointerCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);

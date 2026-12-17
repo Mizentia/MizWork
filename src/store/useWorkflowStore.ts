@@ -165,6 +165,7 @@ interface WorkflowState {
   }) => string;
   addConnectedCard: (sourceNodeId: string, cardType?: CardType) => string;
   updateCardData: (nodeId: string, patch: Partial<WorkflowCardData>) => void;
+  nudgeCard: (nodeId: string, dx: number, dy: number) => void;
   cycleCardStatus: (nodeId: string) => void;
   copyCard: (nodeId: string) => boolean;
   pasteCard: (position?: { x: number; y: number }) => string | null;
@@ -178,7 +179,7 @@ interface WorkflowState {
   reorderBoardColumns: (fromStatus: TaskStatus, toStatus: TaskStatus) => void;
   moveBoardCard: (nodeId: string, targetStatus: TaskStatus, targetIndex: number) => void;
   updateEdge: (edgeId: string, patch: EdgeUpdatePatch) => void;
-  reverseEdge: (edgeId: string) => void;
+  reverseEdge: (edgeId: string) => boolean;
   deleteEdge: (edgeId: string) => void;
   autoLayout: (direction?: LayoutDirection) => void;
 
@@ -308,10 +309,19 @@ export const useWorkflowStore = create<WorkflowState>()(
               ? state.workspaces
               : INITIAL_WORKSPACES;
           const rawProjects = Array.isArray(state.projects) ? state.projects : INITIAL_PROJECTS;
-          const projects = rawProjects.map((p) => ({
-            ...p,
-            edges: deduplicateProjectEdges(Array.isArray(p.edges) ? p.edges : []),
-          }));
+          const projects = rawProjects.map((p) => {
+            const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+            const nodeIdSet = new Set(nodes.map((n) => n.id));
+            const rawEdges = Array.isArray(p.edges) ? p.edges : [];
+            const validEdges = rawEdges.filter(
+              (e) => nodeIdSet.has(e.source) && nodeIdSet.has(e.target) && e.source !== e.target
+            );
+            return {
+              ...p,
+              nodes,
+              edges: deduplicateProjectEdges(validEdges),
+            };
+          });
           const validWs = workspaces.some((w) => w.id === state.activeWorkspaceId)
             ? state.activeWorkspaceId
             : workspaces[0].id;
@@ -968,6 +978,20 @@ export const useWorkflowStore = create<WorkflowState>()(
             if (selectedEdgeId && removedSet.has(selectedEdgeId)) {
               set({ selectedEdgeId: null });
             }
+          } else if (changes.some((c) => c.type === 'select')) {
+            const currentProj = get().projects.find((p) => p.id === get().activeProjectId);
+            const selectedEdges = currentProj?.edges.filter((e) => e.selected) ?? [];
+            const selectedNodes = currentProj?.nodes.filter((n) => n.selected) ?? [];
+            if (selectedEdges.length === 1 && selectedNodes.length === 0) {
+              if (get().selectedEdgeId !== selectedEdges[0].id || get().selectedNodeId !== null) {
+                set({ selectedEdgeId: selectedEdges[0].id, selectedNodeId: null });
+              }
+            } else if (
+              get().selectedEdgeId !== null &&
+              (selectedEdges.length !== 1 || selectedNodes.length > 0)
+            ) {
+              set({ selectedEdgeId: null });
+            }
           }
         },
 
@@ -1121,8 +1145,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             (e) =>
               e.source === sourceId &&
               e.target === targetId &&
-              (e.sourceHandle ?? sourceHandle) === sourceHandle &&
-              (e.targetHandle ?? targetHandle) === targetHandle
+              (e.sourceHandle || 'right') === sourceHandle &&
+              (e.targetHandle || 'left') === targetHandle
           );
           if (duplicate) {
             get().addToast({ message: 'This connection already exists.', type: 'info' });
@@ -1153,13 +1177,15 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         addCard: (options) => {
-          lastTextEdit = null;
-          pushHistory();
-
           const cardType: CardType = options?.cardType ?? 'task';
           const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
-          const count = proj?.nodes.length ?? 0;
+          if (!proj) return '';
+
+          lastTextEdit = null;
+          pushHistory();
+
+          const count = proj.nodes.length;
           const newId = uid('node');
 
           const rawPos = options?.position ?? {
@@ -1332,6 +1358,56 @@ export const useWorkflowStore = create<WorkflowState>()(
           }));
         },
 
+        nudgeCard: (nodeId, dx, dy) => {
+          if (dx === 0 && dy === 0) return;
+          const { projects, activeProjectId, snapToGrid, preventOverlap } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!proj) return;
+          const node = proj.nodes.find((n) => n.id === nodeId);
+          if (!node) return;
+
+          const grid = snapToGrid ? 16 : undefined;
+          const movedSet = new Set([nodeId]);
+          const rawDesired = { x: node.position.x + dx, y: node.position.y + dy };
+          const bounds =
+            proj.edges.length > 0
+              ? computeNodeMovementBounds(node, proj.nodes, proj.edges, movedSet, 24)
+              : undefined;
+          const desired = bounds
+            ? clampPositionToBounds(rawDesired, bounds, grid).position
+            : rawDesired;
+
+          let nextNodes = proj.nodes.map((n) =>
+            n.id === nodeId ? { ...n, position: desired } : n
+          );
+          if (preventOverlap) {
+            nextNodes = resolveMovedNodesOverlap(
+              nextNodes,
+              movedSet,
+              24,
+              grid,
+              proj.edges
+            ).nodes;
+          }
+
+          const updatedNode = nextNodes.find((n) => n.id === nodeId);
+          if (
+            !updatedNode ||
+            (Math.abs(updatedNode.position.x - node.position.x) < 0.5 &&
+              Math.abs(updatedNode.position.y - node.position.y) < 0.5)
+          ) {
+            return;
+          }
+
+          lastTextEdit = null;
+          pushHistory();
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: nextNodes,
+          }));
+        },
+
         duplicateCard: (nodeId) => {
           const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
           const proj = projects.find((p) => p.id === activeProjectId);
@@ -1474,8 +1550,8 @@ export const useWorkflowStore = create<WorkflowState>()(
           lastTextEdit = null;
           pushHistory();
 
-          const getW = (n: WorkflowNode) => n.measured?.width ?? 264;
-          const getH = (n: WorkflowNode) => n.measured?.height ?? 160;
+          const getW = getNodeWidth;
+          const getH = getNodeHeight;
 
           let targetVal = 0;
           if (mode === 'left') {
@@ -1635,16 +1711,33 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         deleteCard: (nodeId) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj || !proj.nodes.some((n) => n.id === nodeId)) return;
+
           lastTextEdit = null;
           pushHistory();
 
-          updateActiveProject((proj) => ({
-            ...proj,
-            nodes: proj.nodes.filter((n) => n.id !== nodeId),
-            edges: proj.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: p.nodes.filter((n) => n.id !== nodeId),
+            edges: p.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
           }));
-          if (get().selectedNodeId === nodeId) {
-            set({ selectedNodeId: null });
+
+          const { selectedNodeId, selectedEdgeId, activeProjectId, projects } = get();
+          const currentProj = projects.find((p) => p.id === activeProjectId);
+          const updates: Partial<WorkflowState> = {};
+          if (selectedNodeId === nodeId) {
+            updates.selectedNodeId = null;
+          }
+          if (
+            selectedEdgeId &&
+            currentProj &&
+            !currentProj.edges.some((e) => e.id === selectedEdgeId)
+          ) {
+            updates.selectedEdgeId = null;
+          }
+          if (Object.keys(updates).length > 0) {
+            set(updates);
           }
         },
 
@@ -1720,22 +1813,49 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         reverseEdge: (edgeId) => {
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          if (!proj) return false;
+          const edge = proj.edges.find((e) => e.id === edgeId);
+          if (!edge) return false;
+
+          const nextSource = edge.target;
+          const nextTarget = edge.source;
+          const nextSourceHandle = edge.targetHandle || 'left';
+          const nextTargetHandle = edge.sourceHandle || 'right';
+
+          const duplicate = proj.edges.some(
+            (e) =>
+              e.id !== edgeId &&
+              e.source === nextSource &&
+              e.target === nextTarget &&
+              (e.sourceHandle || 'right') === nextSourceHandle &&
+              (e.targetHandle || 'left') === nextTargetHandle
+          );
+          if (duplicate) {
+            get().addToast({
+              message: 'A connection in the reverse direction already exists.',
+              type: 'info',
+            });
+            return false;
+          }
+
           lastTextEdit = null;
           pushHistory();
 
-          updateActiveProject((proj) => ({
-            ...proj,
-            edges: proj.edges.map((e) => {
+          updateActiveProject((p) => ({
+            ...p,
+            edges: p.edges.map((e) => {
               if (e.id !== edgeId) return e;
               return {
                 ...e,
-                source: e.target,
-                target: e.source,
-                sourceHandle: e.targetHandle || 'left',
-                targetHandle: e.sourceHandle || 'right',
+                source: nextSource,
+                target: nextTarget,
+                sourceHandle: nextSourceHandle,
+                targetHandle: nextTargetHandle,
               };
             }),
           }));
+          return true;
         },
 
         deleteEdge: (edgeId) => {
@@ -1786,14 +1906,30 @@ export const useWorkflowStore = create<WorkflowState>()(
 
           const nextNodeSet = new Set(prev.nodes.map((n) => n.id));
           const nextEdgeSet = new Set(prev.edges.map((e) => e.id));
+          const nextSelectedNodeId =
+            selectedNodeId && nextNodeSet.has(selectedNodeId) ? selectedNodeId : null;
+          const nextSelectedEdgeId =
+            !nextSelectedNodeId && selectedEdgeId && nextEdgeSet.has(selectedEdgeId)
+              ? selectedEdgeId
+              : null;
+          const normalizedNodes = prev.nodes.map((n) =>
+            Boolean(n.selected) === (n.id === nextSelectedNodeId)
+              ? n
+              : { ...n, selected: n.id === nextSelectedNodeId }
+          );
+          const normalizedEdges = prev.edges.map((e) =>
+            Boolean(e.selected) === (e.id === nextSelectedEdgeId)
+              ? e
+              : { ...e, selected: e.id === nextSelectedEdgeId }
+          );
 
           set({
             projects: projects.map((p) =>
               p.id === activeProjectId
                 ? {
                     ...p,
-                    nodes: prev.nodes,
-                    edges: prev.edges,
+                    nodes: normalizedNodes,
+                    edges: normalizedEdges,
                     updatedAt: new Date().toISOString(),
                   }
                 : p
@@ -1802,8 +1938,8 @@ export const useWorkflowStore = create<WorkflowState>()(
               ...history,
               [activeProjectId]: { past: nextPast, future: nextFuture },
             },
-            selectedNodeId: selectedNodeId && nextNodeSet.has(selectedNodeId) ? selectedNodeId : null,
-            selectedEdgeId: selectedEdgeId && nextEdgeSet.has(selectedEdgeId) ? selectedEdgeId : null,
+            selectedNodeId: nextSelectedNodeId,
+            selectedEdgeId: nextSelectedEdgeId,
           });
           return true;
         },
@@ -1822,14 +1958,30 @@ export const useWorkflowStore = create<WorkflowState>()(
 
           const nextNodeSet = new Set(next.nodes.map((n) => n.id));
           const nextEdgeSet = new Set(next.edges.map((e) => e.id));
+          const nextSelectedNodeId =
+            selectedNodeId && nextNodeSet.has(selectedNodeId) ? selectedNodeId : null;
+          const nextSelectedEdgeId =
+            !nextSelectedNodeId && selectedEdgeId && nextEdgeSet.has(selectedEdgeId)
+              ? selectedEdgeId
+              : null;
+          const normalizedNodes = next.nodes.map((n) =>
+            Boolean(n.selected) === (n.id === nextSelectedNodeId)
+              ? n
+              : { ...n, selected: n.id === nextSelectedNodeId }
+          );
+          const normalizedEdges = next.edges.map((e) =>
+            Boolean(e.selected) === (e.id === nextSelectedEdgeId)
+              ? e
+              : { ...e, selected: e.id === nextSelectedEdgeId }
+          );
 
           set({
             projects: projects.map((p) =>
               p.id === activeProjectId
                 ? {
                     ...p,
-                    nodes: next.nodes,
-                    edges: next.edges,
+                    nodes: normalizedNodes,
+                    edges: normalizedEdges,
                     updatedAt: new Date().toISOString(),
                   }
                 : p
@@ -1838,8 +1990,8 @@ export const useWorkflowStore = create<WorkflowState>()(
               ...history,
               [activeProjectId]: { past: nextPast, future: nextFuture },
             },
-            selectedNodeId: selectedNodeId && nextNodeSet.has(selectedNodeId) ? selectedNodeId : null,
-            selectedEdgeId: selectedEdgeId && nextEdgeSet.has(selectedEdgeId) ? selectedEdgeId : null,
+            selectedNodeId: nextSelectedNodeId,
+            selectedEdgeId: nextSelectedEdgeId,
           });
           return true;
         },

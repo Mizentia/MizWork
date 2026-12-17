@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mizwork-pwa-v1';
+const CACHE_NAME = 'mizwork-pwa-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -52,7 +52,18 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() =>
-          caches.match('./index.html').then((cached) => cached || caches.match('./'))
+          caches
+            .match('./index.html')
+            .then((cached) => cached || caches.match('./'))
+            .then(
+              (res) =>
+                res ||
+                new Response('Offline', {
+                  status: 503,
+                  statusText: 'Offline',
+                  headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+                })
+            )
         )
     );
     return;
@@ -68,7 +79,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || new Response('', { status: 503, statusText: 'Offline' }));
 
       return cached || networkFetch;
     })

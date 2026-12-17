@@ -14,6 +14,7 @@ export function InstallAppModal({ open, isIos, onClose }: InstallAppModalProps) 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
@@ -24,10 +25,24 @@ export function InstallAppModal({ open, isIos, onClose }: InstallAppModalProps) 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+    <div
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="install-app-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+      >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-          <MizWorkLogo size="lg" showWordmark showTagline />
+          <div className="flex items-center gap-2">
+            <h2 id="install-app-modal-title" className="sr-only">
+              Install MizWork App
+            </h2>
+            <MizWorkLogo size="lg" showWordmark showTagline />
+          </div>
           <button
             type="button"
             onClick={onClose}

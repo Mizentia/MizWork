@@ -287,7 +287,7 @@ export function normalizeImportedProject(
         ? (rawEdge.style as Record<string, unknown>)
         : {};
     const stroke =
-      typeof rawStyle.stroke === 'string' && rawStyle.stroke.trim()
+      typeof rawStyle.stroke === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(rawStyle.stroke.trim())
         ? rawStyle.stroke.trim()
         : undefined;
     const strokeDasharray =
@@ -303,8 +303,14 @@ export function normalizeImportedProject(
       id: edgeId,
       source,
       target,
-      sourceHandle: typeof rawEdge.sourceHandle === 'string' ? rawEdge.sourceHandle : undefined,
-      targetHandle: typeof rawEdge.targetHandle === 'string' ? rawEdge.targetHandle : undefined,
+      sourceHandle:
+        typeof rawEdge.sourceHandle === 'string'
+          ? normalizeHandleSide(rawEdge.sourceHandle, 'right')
+          : undefined,
+      targetHandle:
+        typeof rawEdge.targetHandle === 'string'
+          ? normalizeHandleSide(rawEdge.targetHandle, 'left')
+          : undefined,
       label: typeof rawEdge.label === 'string' ? rawEdge.label : undefined,
       type: edgeType,
       animated: typeof rawEdge.animated === 'boolean' ? rawEdge.animated : true,

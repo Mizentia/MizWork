@@ -260,6 +260,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
   return (
     <div
       ref={menuRef}
+      data-dismissible-popup="true"
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: coords.left, top: coords.top }}
       className={`fixed z-[60] w-[min(272px,calc(100vw-16px))] max-h-[80dvh] overflow-y-auto rounded-2xl border bg-white/95 p-2 text-xs shadow-2xl backdrop-blur-xl transition-shadow dark:bg-slate-900/95 ${
@@ -695,8 +696,9 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
               <button
                 type="button"
                 onClick={() => {
-                  reverseEdge(edge.id);
-                  addToast({ message: 'Connection direction reversed', type: 'info' });
+                  if (reverseEdge(edge.id)) {
+                    addToast({ message: 'Connection direction reversed', type: 'info' });
+                  }
                   onClose();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"

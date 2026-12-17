@@ -1,9 +1,8 @@
 import type { Project, TaskPriority, TaskStatus, WorkflowEdge, WorkflowNode } from '../types/workflow';
-import { estimateCardHeight } from './autoLayout';
+import { getNodeHeight, getNodeWidth } from './collision';
 import { getInitials, isOverdue } from './projectValidation';
 import { computeSmartEdgeRoutes } from './smartEdgeRouter';
 
-const CARD_WIDTH = 264;
 const PADDING = 64;
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
@@ -66,8 +65,8 @@ function getHandleCoords(
   handleId: string | null | undefined,
   defaultSide: 'left' | 'right' | 'top' | 'bottom'
 ): { x: number; y: number; side: 'left' | 'right' | 'top' | 'bottom' } {
-  const w = node.measured?.width ?? CARD_WIDTH;
-  const h = node.measured?.height ?? estimateCardHeight(node);
+  const w = getNodeWidth(node);
+  const h = getNodeHeight(node);
   const side =
     handleId === 'left' || handleId === 'right' || handleId === 'top' || handleId === 'bottom'
       ? handleId
@@ -160,25 +159,41 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
   const nodeMap = new Map<string, WorkflowNode>();
   project.nodes.forEach((node) => {
     nodeMap.set(node.id, node);
-    const w = node.measured?.width ?? CARD_WIDTH;
-    const h = node.measured?.height ?? estimateCardHeight(node);
+    const w = getNodeWidth(node);
+    const h = getNodeHeight(node);
     minX = Math.min(minX, node.position.x);
     minY = Math.min(minY, node.position.y);
     maxX = Math.max(maxX, node.position.x + w);
     maxY = Math.max(maxY, node.position.y + h);
   });
 
-  routeMap.forEach((route) => {
+  const edgeById = new Map(project.edges.map((e) => [e.id, e]));
+  routeMap.forEach((route, edgeId) => {
     route.waypoints.forEach((pt) => {
       minX = Math.min(minX, pt.x);
       minY = Math.min(minY, pt.y);
       maxX = Math.max(maxX, pt.x);
       maxY = Math.max(maxY, pt.y);
     });
-    minX = Math.min(minX, route.labelX - 50);
-    minY = Math.min(minY, route.labelY - 16);
-    maxX = Math.max(maxX, route.labelX + 50);
-    maxY = Math.max(maxY, route.labelY + 16);
+    route.pieces.forEach((piece) => {
+      if (piece.kind === 'cubic') {
+        for (const pt of [piece.curve.p0, piece.curve.c1, piece.curve.c2, piece.curve.p1]) {
+          minX = Math.min(minX, pt.x);
+          minY = Math.min(minY, pt.y);
+          maxX = Math.max(maxX, pt.x);
+          maxY = Math.max(maxY, pt.y);
+        }
+      }
+    });
+    const edge = edgeById.get(edgeId);
+    const labelText = typeof edge?.label === 'string' ? edge.label.trim() : '';
+    if (labelText) {
+      const halfPill = Math.max(48, labelText.length * 7 + 18) / 2;
+      minX = Math.min(minX, route.labelX - halfPill);
+      minY = Math.min(minY, route.labelY - 16);
+      maxX = Math.max(maxX, route.labelX + halfPill);
+      maxY = Math.max(maxY, route.labelY + 16);
+    }
   });
 
   const vbX = Math.floor(minX - PADDING);
@@ -257,8 +272,8 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
   project.nodes.forEach((node, idx) => {
     const x = node.position.x;
     const y = node.position.y;
-    const w = node.measured?.width ?? CARD_WIDTH;
-    const h = node.measured?.height ?? estimateCardHeight(node);
+    const w = getNodeWidth(node);
+    const h = getNodeHeight(node);
     const accent = node.data.color || '#6366f1';
     const clipId = `card-clip-${idx}`;
 
@@ -311,9 +326,13 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       parts.push(
         `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">Subtasks</text>`,
         `  <text x="${x + w - 14}" y="${cursorY}" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${doneSubs}/${totalSubs}</text>`,
-        `  <rect x="${x + 14}" y="${cursorY + 6}" width="${barW}" height="6" rx="3" fill="${chipBg}" />`,
-        `  <rect x="${x + 14}" y="${cursorY + 6}" width="${Math.max(4, Math.round(barW * pct))}" height="6" rx="3" fill="${pct === 1 ? '#10b981' : escapeXml(accent)}" />`
+        `  <rect x="${x + 14}" y="${cursorY + 6}" width="${barW}" height="6" rx="3" fill="${chipBg}" />`
       );
+      if (doneSubs > 0) {
+        parts.push(
+          `  <rect x="${x + 14}" y="${cursorY + 6}" width="${Math.max(4, Math.round(barW * pct))}" height="6" rx="3" fill="${pct === 1 ? '#10b981' : escapeXml(accent)}" />`
+        );
+      }
       cursorY += 22;
     }
 
@@ -322,7 +341,8 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       let tagX = x + 14;
       const shownTags = node.data.tags.slice(0, 3);
       shownTags.forEach((tag) => {
-        const label = `#${tag}`;
+        const rawLabel = `#${tag}`;
+        const label = rawLabel.length > 13 ? `${rawLabel.slice(0, 10)}...` : rawLabel;
         const tw = Math.min(90, label.length * 6 + 12);
         if (tagX + tw <= x + w - 14) {
           parts.push(
@@ -332,7 +352,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
           tagX += tw + 5;
         }
       });
-      if (node.data.tags.length > 3) {
+      if (node.data.tags.length > 3 && tagX + 26 <= x + w - 14) {
         const extra = `+${node.data.tags.length - 3}`;
         parts.push(
           `  <rect x="${tagX}" y="${cursorY}" width="26" height="18" rx="5" fill="${chipBg}" />`,
@@ -348,10 +368,16 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       );
       if (node.data.assignee) {
         const initials = getInitials(node.data.assignee);
+        const maxAssigneeChars = node.data.dueDate ? 18 : 26;
+        const rawAssignee = node.data.assignee.trim();
+        const displayAssignee =
+          rawAssignee.length > maxAssigneeChars
+            ? `${rawAssignee.slice(0, maxAssigneeChars - 3)}...`
+            : rawAssignee;
         parts.push(
           `  <circle cx="${x + 23}" cy="${footerY - 3}" r="9" fill="${escapeXml(accent)}" />`,
           `  <text x="${x + 23}" y="${footerY + 0.5}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">${escapeXml(initials)}</text>`,
-          `  <text x="${x + 37}" y="${footerY + 0.5}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(node.data.assignee)}</text>`
+          `  <text x="${x + 37}" y="${footerY + 0.5}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(displayAssignee)}</text>`
         );
       }
       if (node.data.dueDate) {

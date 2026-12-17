@@ -171,6 +171,8 @@ export function DiagramCanvas() {
   );
   const pendingViewportRef = useRef<{ projectId: string; viewport: Viewport } | null>(null);
   const viewportSaveTimerRef = useRef<number | null>(null);
+  const lastPanTickRef = useRef(panToNodeTick);
+  const settleTimerRef = useRef<number | null>(null);
 
   const smartEdgeRoutes = useMemo(() => {
     if (!activeProject) return new Map();
@@ -178,7 +180,7 @@ export function DiagramCanvas() {
       ? activeProject.edges.filter((e) => e.id !== reconnectingEdgeId)
       : activeProject.edges;
     return computeSmartEdgeRoutes(activeProject.nodes, edgesToRoute);
-  }, [activeProject, reconnectingEdgeId]);
+  }, [activeProject?.nodes, activeProject?.edges, reconnectingEdgeId]);
 
   const flushPendingViewport = useCallback(() => {
     if (viewportSaveTimerRef.current !== null) {
@@ -278,19 +280,36 @@ export function DiagramCanvas() {
     [activeProjectId, setProjectViewport]
   );
 
-  // Listen for keyboard "0" Fit View event
+  // Listen for keyboard "0" Fit View event (with optional delay after layout changes)
   useEffect(() => {
-    const handleFitEvent = () => {
-      fitView({ padding: 0.2, duration: 350 });
+    let timerId: number | null = null;
+    const handleFitEvent = (e: Event) => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      const delay = (e as CustomEvent<{ delay?: number }>).detail?.delay ?? 0;
+      if (delay > 0) {
+        timerId = window.setTimeout(() => {
+          timerId = null;
+          fitView({ padding: 0.2, duration: 350 });
+        }, delay);
+      } else {
+        fitView({ padding: 0.2, duration: 350 });
+      }
     };
     window.addEventListener('flowgrid:fit-view', handleFitEvent);
-    return () => window.removeEventListener('flowgrid:fit-view', handleFitEvent);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      window.removeEventListener('flowgrid:fit-view', handleFitEvent);
+    };
   }, [fitView]);
 
-  // Smoothly pan camera when jumping to a card via keyboard or Command Palette
+  // Smoothly pan camera only when jumping to a card via keyboard or Command Palette
   useEffect(() => {
-    if (panToNodeTick === 0 || !selectedNodeId || !activeProject) return;
-    const node = activeProject.nodes.find((n) => n.id === selectedNodeId);
+    if (panToNodeTick <= lastPanTickRef.current) return;
+    lastPanTickRef.current = panToNodeTick;
+    const state = useWorkflowStore.getState();
+    if (!state.selectedNodeId) return;
+    const proj = state.projects.find((p) => p.id === state.activeProjectId);
+    const node = proj?.nodes.find((n) => n.id === state.selectedNodeId);
     if (!node) return;
     const w = getNodeWidth(node);
     const h = getNodeHeight(node);
@@ -299,7 +318,16 @@ export function DiagramCanvas() {
       zoom,
       duration: 280,
     });
-  }, [panToNodeTick, selectedNodeId, activeProject, getZoom, setCenter]);
+  }, [panToNodeTick, getZoom, setCenter]);
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
@@ -543,6 +571,10 @@ export function DiagramCanvas() {
         edges: activeProject.edges.map((e) => ({
           ...e,
           style: e.style ? { ...e.style } : undefined,
+          markerEnd:
+            typeof e.markerEnd === 'object' && e.markerEnd !== null
+              ? { ...e.markerEnd }
+              : e.markerEnd,
         })),
       },
       positions,
@@ -613,10 +645,13 @@ export function DiagramCanvas() {
       setDraggingBoundedIds(new Set());
       const started = dragStartRef.current;
       dragStartRef.current = null;
-      if (!started || !activeProject || started.projectId !== activeProject.id) return;
+      const latestProject = started
+        ? useWorkflowStore.getState().projects.find((p) => p.id === started.projectId)
+        : undefined;
+      if (!started || !latestProject) return;
 
       const movedIds: string[] = [];
-      activeProject.nodes.forEach((n) => {
+      latestProject.nodes.forEach((n) => {
         const orig = started.positions.get(n.id);
         if (!orig) return;
         if (Math.abs(n.position.x - orig.x) > 0.5 || Math.abs(n.position.y - orig.y) > 0.5) {
@@ -656,9 +691,15 @@ export function DiagramCanvas() {
       }
 
       setSettlingIds(new Set(targetIds));
-      window.setTimeout(() => setSettlingIds(new Set()), 480);
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = null;
+        setSettlingIds(new Set());
+      }, 480);
     },
-    [activeProject, recordHistorySnapshot, resolveNodeDragOverlaps, addToast]
+    [recordHistorySnapshot, resolveNodeDragOverlaps, addToast]
   );
 
   const handleQuickAdd = (cardType: CardType) => {

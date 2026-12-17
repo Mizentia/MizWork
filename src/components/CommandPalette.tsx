@@ -43,6 +43,7 @@ interface CommandItem {
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  onToggleSidebar: () => void;
   onToggleFullscreen: () => void;
   onOpenShortcuts: () => void;
 }
@@ -50,6 +51,7 @@ interface CommandPaletteProps {
 export function CommandPalette({
   open,
   onClose,
+  onToggleSidebar,
   onToggleFullscreen,
   onOpenShortcuts,
 }: CommandPaletteProps) {
@@ -70,7 +72,6 @@ export function CommandPalette({
   const addCard = useWorkflowStore((s) => s.addCard);
   const autoLayout = useWorkflowStore((s) => s.autoLayout);
   const fixAllOverlaps = useWorkflowStore((s) => s.fixAllOverlaps);
-  const toggleSidebarCollapsed = useWorkflowStore((s) => s.toggleSidebarCollapsed);
   const toggleDarkMode = useWorkflowStore((s) => s.toggleDarkMode);
   const togglePreventOverlap = useWorkflowStore((s) => s.togglePreventOverlap);
   const setViewMode = useWorkflowStore((s) => s.setViewMode);
@@ -132,7 +133,7 @@ export function CommandPalette({
         label: sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar (More Space)',
         shortcut: 'Ctrl+B',
         Icon: PanelLeft,
-        run: () => toggleSidebarCollapsed(),
+        run: () => onToggleSidebar(),
       },
       {
         id: 'act-fullscreen',
@@ -158,6 +159,7 @@ export function CommandPalette({
         Icon: Columns3,
         run: () => {
           autoLayout('LR');
+          window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
           addToast({ message: 'Arranged left-to-right', type: 'info' });
         },
       },
@@ -168,6 +170,7 @@ export function CommandPalette({
         Icon: Rows3,
         run: () => {
           autoLayout('TB');
+          window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
           addToast({ message: 'Arranged top-to-bottom', type: 'info' });
         },
       },
@@ -324,7 +327,7 @@ export function CommandPalette({
     addCard,
     autoLayout,
     fixAllOverlaps,
-    toggleSidebarCollapsed,
+    onToggleSidebar,
     onToggleFullscreen,
     toggleDarkMode,
     togglePreventOverlap,
