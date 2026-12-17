@@ -1,5 +1,9 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import {
+  persist,
+  type PersistStorage,
+  type StorageValue,
+} from 'zustand/middleware';
 import {
   addEdge,
   applyEdgeChanges,
@@ -56,6 +60,112 @@ let lastTextEdit: {
   fieldKey: string;
   timestamp: number;
 } | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+type PersistedWorkflowState = Pick<
+  WorkflowState,
+  | 'workspaces'
+  | 'projects'
+  | 'activeWorkspaceId'
+  | 'activeProjectId'
+  | 'viewMode'
+  | 'darkMode'
+  | 'layoutDirection'
+  | 'snapToGrid'
+  | 'showMiniMap'
+  | 'preventOverlap'
+  | 'sidebarCollapsed'
+  | 'selectedNodeId'
+  | 'selectedEdgeId'
+  | 'projectViewports'
+  | 'boardScrollLeftByProject'
+>;
+
+function createDebouncedPersistStorage<S>(delayMs = 450): PersistStorage<S> & { flush: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pendingKey: string | null = null;
+  let pendingValue: StorageValue<S> | null = null;
+  let listenersAttached = false;
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (pendingKey !== null && pendingValue !== null && typeof window !== 'undefined') {
+      const key = pendingKey;
+      const val = pendingValue;
+      pendingKey = null;
+      pendingValue = null;
+      try {
+        window.localStorage.setItem(key, JSON.stringify(val));
+      } catch {
+        // Ignore storage quota or private browsing write errors
+      }
+    }
+  };
+
+  const ensureListeners = () => {
+    if (listenersAttached || typeof window === 'undefined') return;
+    listenersAttached = true;
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flush();
+      }
+    });
+  };
+
+  return {
+    getItem: (name) => {
+      if (pendingKey === name && pendingValue !== null) {
+        return pendingValue;
+      }
+      if (typeof window === 'undefined') return null;
+      try {
+        const raw = window.localStorage.getItem(name);
+        if (!raw) return null;
+        return JSON.parse(raw) as StorageValue<S>;
+      } catch {
+        return null;
+      }
+    },
+    setItem: (name, value) => {
+      ensureListeners();
+      pendingKey = name;
+      pendingValue = value;
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(flush, delayMs);
+    },
+    removeItem: (name) => {
+      if (pendingKey === name) {
+        pendingKey = null;
+        pendingValue = null;
+      }
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem(name);
+        } catch {
+          // Ignore storage removal errors
+        }
+      }
+    },
+    flush,
+  };
+}
+
+const debouncedWorkflowStorage = createDebouncedPersistStorage<PersistedWorkflowState>(450);
+
+export const flushPersistedWorkflowStorage = () => {
+  debouncedWorkflowStorage.flush();
+};
 
 function cloneSnapshot(nodes: WorkflowNode[], edges: WorkflowEdge[]): ProjectHistorySnapshot {
   return {
@@ -2120,18 +2230,28 @@ export const useWorkflowStore = create<WorkflowState>()(
 
         addToast: (toast) => {
           const id = uid('toast');
-          set((state) => ({
-            toasts: [...state.toasts.slice(-2), { ...toast, id }],
-          }));
-          setTimeout(() => {
+          if (toastTimer) {
+            clearTimeout(toastTimer);
+            toastTimer = null;
+          }
+          set({
+            toasts: [{ ...toast, id }],
+          });
+          toastTimer = setTimeout(() => {
+            toastTimer = null;
             get().dismissToast(id);
           }, 4000);
         },
 
         dismissToast: (id) => {
-          set((state) => ({
-            toasts: state.toasts.filter((t) => t.id !== id),
-          }));
+          set((state) => {
+            const remaining = state.toasts.filter((t) => t.id !== id);
+            if (remaining.length === 0 && toastTimer) {
+              clearTimeout(toastTimer);
+              toastTimer = null;
+            }
+            return { toasts: remaining };
+          });
         },
 
         exportProjectJson: () => {
@@ -2181,7 +2301,8 @@ export const useWorkflowStore = create<WorkflowState>()(
     },
     {
       name: 'flowgrid-workflow-storage-v1',
-      partialize: (state) => ({
+      storage: debouncedWorkflowStorage,
+      partialize: (state): PersistedWorkflowState => ({
         workspaces: state.workspaces,
         projects: state.projects,
         activeWorkspaceId: state.activeWorkspaceId,

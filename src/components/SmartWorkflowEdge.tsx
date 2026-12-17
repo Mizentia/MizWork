@@ -114,25 +114,29 @@ function SmartWorkflowEdgeComponent({
 
   useLayoutEffect(() => {
     if (!edgePath || !isPartial) {
-      setFrontierPt(null);
+      setFrontierPt((prev) => (prev === null ? prev : null));
       return;
     }
     const el = progressPathRef.current;
     if (!el) {
-      setFrontierPt(null);
+      setFrontierPt((prev) => (prev === null ? prev : null));
       return;
     }
     try {
       const total = el.getTotalLength();
       if (Number.isFinite(total) && total > 0) {
         const pt = el.getPointAtLength((total * progress) / 100);
-        setFrontierPt({ x: Math.round(pt.x * 10) / 10, y: Math.round(pt.y * 10) / 10 });
+        const nextX = Math.round(pt.x * 10) / 10;
+        const nextY = Math.round(pt.y * 10) / 10;
+        setFrontierPt((prev) =>
+          prev && prev.x === nextX && prev.y === nextY ? prev : { x: nextX, y: nextY }
+        );
         return;
       }
     } catch {
       // Ignore unmounted or invalid SVG path measurements
     }
-    setFrontierPt(null);
+    setFrontierPt((prev) => (prev === null ? prev : null));
   }, [edgePath, progress, isPartial]);
 
   const customStroke =

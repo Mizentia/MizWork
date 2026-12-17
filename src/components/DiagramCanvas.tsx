@@ -27,6 +27,7 @@ import {
   type OnConnectStart,
   type OnMove,
   type OnMoveEnd,
+  type OnMoveStart,
   type OnNodeDrag,
   type OnReconnect,
   type Viewport,
@@ -50,7 +51,7 @@ import {
   StickyNote,
   Trash2,
 } from 'lucide-react';
-import { useWorkflowStore } from '../store/useWorkflowStore';
+import { flushPersistedWorkflowStorage, useWorkflowStore } from '../store/useWorkflowStore';
 import { WorkflowCardNode } from './WorkflowCardNode';
 import {
   EDGE_RECONNECT_RADIUS,
@@ -74,7 +75,7 @@ import {
   getNodeHeight,
   getNodeWidth,
 } from '../utils/collision';
-import { computeSmartEdgeRoutes } from '../utils/smartEdgeRouter';
+import { computeSmartEdgeRoutes, type RoutedEdgeResult } from '../utils/smartEdgeRouter';
 import {
   computeWorkflowProgress,
   getOppositeHandle,
@@ -91,6 +92,18 @@ const PALETTE_ITEMS: { type: CardType; label: string; color: string; Icon: typeo
   { type: 'note', label: 'Note', color: '#0ea5e9', Icon: StickyNote },
 ];
 
+const EMPTY_STRING_SET = new Set<string>();
+const EMPTY_ROUTE_MAP = new Map<string, RoutedEdgeResult>();
+
+function setsEqual(a: Set<string>, b: Set<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
 export function DiagramCanvas() {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{
@@ -100,8 +113,9 @@ export function DiagramCanvas() {
   } | null>(null);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const [draggingOverlapIds, setDraggingOverlapIds] = useState<Set<string>>(() => new Set());
-  const [draggingBoundedIds, setDraggingBoundedIds] = useState<Set<string>>(() => new Set());
+  const [draggingNodeIds, setDraggingNodeIds] = useState<Set<string>>(EMPTY_STRING_SET);
+  const [draggingOverlapIds, setDraggingOverlapIds] = useState<Set<string>>(EMPTY_STRING_SET);
+  const [draggingBoundedIds, setDraggingBoundedIds] = useState<Set<string>>(EMPTY_STRING_SET);
   const [settlingIds, setSettlingIds] = useState<Set<string>>(() => new Set());
   const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
   const [expectedTargetHandle, setExpectedTargetHandle] = useState<HandleSide | null>(null);
@@ -171,10 +185,14 @@ export function DiagramCanvas() {
     }
   );
   const pendingViewportRef = useRef<{ projectId: string; viewport: Viewport } | null>(null);
-  const viewportSaveTimerRef = useRef<number | null>(null);
   const lastPanTickRef = useRef(panToNodeTick);
   const settleTimerRef = useRef<number | null>(null);
   const isDraggingNodeRef = useRef(false);
+  const isPanningRef = useRef(false);
+  const lastBaseRoutesRef = useRef<Map<string, RoutedEdgeResult>>(EMPTY_ROUTE_MAP);
+  const lastRoutedProjectIdRef = useRef<string | null>(null);
+  const lastProgressRef = useRef<ReturnType<typeof computeWorkflowProgress> | null>(null);
+  const lastProgressProjectIdRef = useRef<string | null>(null);
   const suppressClickRef = useRef<{ nodeId: string; until: number } | null>(null);
   const touchActiveRef = useRef(false);
   const touchEndTimerRef = useRef<number | null>(null);
@@ -187,41 +205,84 @@ export function DiagramCanvas() {
   } | null>(null);
   const lastTouchTapRef = useRef<{ nodeId: string; until: number } | null>(null);
 
-  const smartEdgeRoutes = useMemo(() => {
-    if (!activeProject) return new Map();
+  const syncCanvasInteractingAttr = useCallback(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    if (isDraggingNodeRef.current || isPanningRef.current) {
+      el.setAttribute('data-canvas-interacting', 'true');
+    } else {
+      el.removeAttribute('data-canvas-interacting');
+    }
+  }, []);
+
+  const baseSmartEdgeRoutes = useMemo(() => {
+    if (!activeProject) return EMPTY_ROUTE_MAP;
+    if (draggingNodeIds.size > 0 && lastRoutedProjectIdRef.current === activeProject.id) {
+      return lastBaseRoutesRef.current;
+    }
     const edgesToRoute = reconnectingEdgeId
       ? activeProject.edges.filter((e) => e.id !== reconnectingEdgeId)
       : activeProject.edges;
-    return computeSmartEdgeRoutes(activeProject.nodes, edgesToRoute);
-  }, [activeProject?.nodes, activeProject?.edges, reconnectingEdgeId]);
+    const routes = computeSmartEdgeRoutes(activeProject.nodes, edgesToRoute);
+    lastBaseRoutesRef.current = routes;
+    lastRoutedProjectIdRef.current = activeProject.id;
+    return routes;
+  }, [activeProject?.id, activeProject?.nodes, activeProject?.edges, reconnectingEdgeId, draggingNodeIds.size]);
+
+  const smartEdgeRoutes = useMemo(() => {
+    if (!activeProject || draggingNodeIds.size === 0) {
+      return baseSmartEdgeRoutes;
+    }
+    const filtered = new Map(baseSmartEdgeRoutes);
+    for (const edge of activeProject.edges) {
+      if (draggingNodeIds.has(edge.source) || draggingNodeIds.has(edge.target)) {
+        filtered.delete(edge.id);
+      }
+    }
+    return filtered;
+  }, [baseSmartEdgeRoutes, activeProject?.edges, draggingNodeIds]);
 
   const workflowProgress = useMemo(() => {
     if (!activeProject) {
       return computeWorkflowProgress([], []);
     }
-    return computeWorkflowProgress(activeProject.nodes, activeProject.edges);
-  }, [activeProject?.nodes, activeProject?.edges]);
+    if (
+      draggingNodeIds.size > 0 &&
+      lastProgressRef.current &&
+      lastProgressProjectIdRef.current === activeProject.id
+    ) {
+      return lastProgressRef.current;
+    }
+    const progress = computeWorkflowProgress(activeProject.nodes, activeProject.edges);
+    lastProgressRef.current = progress;
+    lastProgressProjectIdRef.current = activeProject.id;
+    return progress;
+  }, [activeProject?.id, activeProject?.nodes, activeProject?.edges, draggingNodeIds.size]);
 
   const flushPendingViewport = useCallback(() => {
-    if (viewportSaveTimerRef.current !== null) {
-      window.clearTimeout(viewportSaveTimerRef.current);
-      viewportSaveTimerRef.current = null;
-    }
     const pending = pendingViewportRef.current;
     if (pending) {
       pendingViewportRef.current = null;
       useWorkflowStore.getState().setProjectViewport(pending.projectId, pending.viewport);
     }
+    flushPersistedWorkflowStorage();
   }, []);
 
   // Flush any buffered viewport before page unload or unmount
   useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingViewport();
+      }
+    };
     window.addEventListener('beforeunload', flushPendingViewport);
     window.addEventListener('pagehide', flushPendingViewport);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       flushPendingViewport();
       window.removeEventListener('beforeunload', flushPendingViewport);
       window.removeEventListener('pagehide', flushPendingViewport);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [flushPendingViewport]);
 
@@ -229,6 +290,10 @@ export function DiagramCanvas() {
   useEffect(() => {
     if (!activeProjectId) return;
     flushPendingViewport();
+    isDraggingNodeRef.current = false;
+    isPanningRef.current = false;
+    syncCanvasInteractingAttr();
+    setDraggingNodeIds(EMPTY_STRING_SET);
     setContextMenu(null);
     setReconnectingEdgeId(null);
 
@@ -266,38 +331,33 @@ export function DiagramCanvas() {
     };
   }, [activeProjectId, fitView, setViewport, flushPendingViewport]);
 
+  const handleMoveStart: OnMoveStart = useCallback(() => {
+    if (!isPanningRef.current) {
+      isPanningRef.current = true;
+      syncCanvasInteractingAttr();
+    }
+  }, [syncCanvasInteractingAttr]);
+
   const handleMove: OnMove = useCallback(
     (_event, viewport) => {
       if (!activeProjectId) return;
       pendingViewportRef.current = { projectId: activeProjectId, viewport };
-      if (viewportSaveTimerRef.current !== null) {
-        window.clearTimeout(viewportSaveTimerRef.current);
-      }
-      const targetProjId = activeProjectId;
-      viewportSaveTimerRef.current = window.setTimeout(() => {
-        viewportSaveTimerRef.current = null;
-        const pending = pendingViewportRef.current;
-        if (pending && pending.projectId === targetProjId) {
-          pendingViewportRef.current = null;
-          setProjectViewport(pending.projectId, pending.viewport);
-        }
-      }, 80);
     },
-    [activeProjectId, setProjectViewport]
+    [activeProjectId]
   );
 
   const handleMoveEnd: OnMoveEnd = useCallback(
     (_event, viewport) => {
-      if (viewportSaveTimerRef.current !== null) {
-        window.clearTimeout(viewportSaveTimerRef.current);
-        viewportSaveTimerRef.current = null;
+      if (isPanningRef.current) {
+        isPanningRef.current = false;
+        syncCanvasInteractingAttr();
       }
       pendingViewportRef.current = null;
       if (activeProjectId) {
         setProjectViewport(activeProjectId, viewport);
       }
     },
-    [activeProjectId, setProjectViewport]
+    [activeProjectId, setProjectViewport, syncCanvasInteractingAttr]
   );
 
   // Listen for keyboard "0" Fit View event (with optional delay after layout changes)
@@ -372,6 +432,28 @@ export function DiagramCanvas() {
         matchCount: 0,
       };
     }
+
+    if (!hasActiveFilter && draggingOverlapIds.size === 0 && settlingIds.size === 0) {
+      const allEdgesNormalized = activeProject.edges.every(
+        (edge) => Boolean(edge.sourceHandle) && Boolean(edge.targetHandle)
+      );
+      return {
+        filteredNodes: activeProject.nodes,
+        filteredEdges: allEdgesNormalized
+          ? activeProject.edges
+          : activeProject.edges.map((edge) =>
+              edge.sourceHandle && edge.targetHandle
+                ? edge
+                : {
+                    ...edge,
+                    sourceHandle: edge.sourceHandle || 'right',
+                    targetHandle: edge.targetHandle || 'left',
+                  }
+            ),
+        matchCount: activeProject.nodes.length,
+      };
+    }
+
     const matchedIds = new Set<string>();
     const nextNodes: WorkflowNode[] = activeProject.nodes.map((node) => {
       const matches = matchesCardFilters(
@@ -698,45 +780,56 @@ export function DiagramCanvas() {
   const handleTouchCancelCapture = useCallback(() => {
     touchTapRef.current = null;
     isDraggingNodeRef.current = false;
+    isPanningRef.current = false;
+    syncCanvasInteractingAttr();
+    setDraggingNodeIds((prev) => (prev.size === 0 ? prev : EMPTY_STRING_SET));
     scheduleTouchInactive();
-  }, [scheduleTouchInactive]);
+  }, [scheduleTouchInactive, syncCanvasInteractingAttr]);
 
-  const handleNodeDragStart: OnNodeDrag<WorkflowNode> = useCallback(() => {
-    isDraggingNodeRef.current = true;
-    if (touchTapRef.current) {
-      touchTapRef.current.moved = true;
-    }
-    setContextMenu(null);
-    wasBoundedOnDragRef.current = false;
-    setDraggingBoundedIds(new Set());
-    if (!activeProject) return;
-    const positions = new Map<string, { x: number; y: number }>();
-    activeProject.nodes.forEach((n) => positions.set(n.id, { ...n.position }));
+  const handleNodeDragStart: OnNodeDrag<WorkflowNode> = useCallback(
+    (_event, draggedNode, draggedNodes) => {
+      isDraggingNodeRef.current = true;
+      syncCanvasInteractingAttr();
+      const nextDraggingIds = new Set<string>();
+      draggedNodes.forEach((n) => nextDraggingIds.add(n.id));
+      nextDraggingIds.add(draggedNode.id);
+      setDraggingNodeIds(nextDraggingIds);
+      if (touchTapRef.current) {
+        touchTapRef.current.moved = true;
+      }
+      setContextMenu(null);
+      wasBoundedOnDragRef.current = false;
+      setDraggingBoundedIds(EMPTY_STRING_SET);
+      if (!activeProject) return;
+      const positions = new Map<string, { x: number; y: number }>();
+      activeProject.nodes.forEach((n) => positions.set(n.id, { ...n.position }));
 
-    dragStartRef.current = {
-      projectId: activeProject.id,
-      snapshot: {
-        nodes: activeProject.nodes.map((n) => ({
-          ...n,
-          position: { ...n.position },
-          data: {
-            ...n.data,
-            tags: [...n.data.tags],
-            subtasks: n.data.subtasks.map((st) => ({ ...st })),
-          },
-        })),
-        edges: activeProject.edges.map((e) => ({
-          ...e,
-          style: e.style ? { ...e.style } : undefined,
-          markerEnd:
-            typeof e.markerEnd === 'object' && e.markerEnd !== null
-              ? { ...e.markerEnd }
-              : e.markerEnd,
-        })),
-      },
-      positions,
-    };
-  }, [activeProject]);
+      dragStartRef.current = {
+        projectId: activeProject.id,
+        snapshot: {
+          nodes: activeProject.nodes.map((n) => ({
+            ...n,
+            position: { ...n.position },
+            data: {
+              ...n.data,
+              tags: [...n.data.tags],
+              subtasks: n.data.subtasks.map((st) => ({ ...st })),
+            },
+          })),
+          edges: activeProject.edges.map((e) => ({
+            ...e,
+            style: e.style ? { ...e.style } : undefined,
+            markerEnd:
+              typeof e.markerEnd === 'object' && e.markerEnd !== null
+                ? { ...e.markerEnd }
+                : e.markerEnd,
+          })),
+        },
+        positions,
+      };
+    },
+    [activeProject, syncCanvasInteractingAttr]
+  );
 
   const handleNodeDrag: OnNodeDrag<WorkflowNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
@@ -766,16 +859,15 @@ export function DiagramCanvas() {
           }
         });
         wasBoundedOnDragRef.current = bounded.size > 0;
-        setDraggingBoundedIds(bounded);
+        const nextBounded = bounded.size === 0 ? EMPTY_STRING_SET : bounded;
+        setDraggingBoundedIds((prev) => (setsEqual(prev, nextBounded) ? prev : nextBounded));
       } else {
         wasBoundedOnDragRef.current = false;
-        if (draggingBoundedIds.size > 0) {
-          setDraggingBoundedIds(new Set());
-        }
+        setDraggingBoundedIds((prev) => (prev.size === 0 ? prev : EMPTY_STRING_SET));
       }
 
       if (!preventOverlap) {
-        if (draggingOverlapIds.size > 0) setDraggingOverlapIds(new Set());
+        setDraggingOverlapIds((prev) => (prev.size === 0 ? prev : EMPTY_STRING_SET));
         return;
       }
 
@@ -789,25 +881,30 @@ export function DiagramCanvas() {
       if (relevant.size > 0) {
         overlaps.forEach((id) => relevant.add(id));
       }
-      setDraggingOverlapIds(relevant);
+      const nextOverlap = relevant.size === 0 ? EMPTY_STRING_SET : relevant;
+      setDraggingOverlapIds((prev) => (setsEqual(prev, nextOverlap) ? prev : nextOverlap));
     },
-    [activeProject, preventOverlap, snapToGrid, draggingOverlapIds.size, draggingBoundedIds.size]
+    [activeProject, preventOverlap, snapToGrid]
   );
 
   const handleNodeDragStop: OnNodeDrag<WorkflowNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
       isDraggingNodeRef.current = false;
+      syncCanvasInteractingAttr();
       suppressClickRef.current = { nodeId: draggedNode.id, until: Date.now() + 380 };
       const wasBounded = wasBoundedOnDragRef.current;
       wasBoundedOnDragRef.current = false;
-      setDraggingOverlapIds(new Set());
-      setDraggingBoundedIds(new Set());
+      setDraggingOverlapIds(EMPTY_STRING_SET);
+      setDraggingBoundedIds(EMPTY_STRING_SET);
       const started = dragStartRef.current;
       dragStartRef.current = null;
       const latestProject = started
         ? useWorkflowStore.getState().projects.find((p) => p.id === started.projectId)
         : undefined;
-      if (!started || !latestProject) return;
+      if (!started || !latestProject) {
+        setDraggingNodeIds(EMPTY_STRING_SET);
+        return;
+      }
 
       const movedIds: string[] = [];
       latestProject.nodes.forEach((n) => {
@@ -823,6 +920,7 @@ export function DiagramCanvas() {
       );
 
       if (movedIds.length === 0) {
+        setDraggingNodeIds(EMPTY_STRING_SET);
         if (wasBounded) {
           addToast({
             message: 'Kept card positioned between connected neighbors',
@@ -835,6 +933,7 @@ export function DiagramCanvas() {
       recordHistorySnapshot(started.snapshot);
 
       const adjusted = resolveNodeDragOverlaps(targetIds);
+      setDraggingNodeIds(EMPTY_STRING_SET);
       if (adjusted > 0) {
         addToast({
           message: wasBounded
@@ -855,10 +954,10 @@ export function DiagramCanvas() {
       }
       settleTimerRef.current = window.setTimeout(() => {
         settleTimerRef.current = null;
-        setSettlingIds(new Set());
+        setSettlingIds(EMPTY_STRING_SET);
       }, 480);
     },
-    [recordHistorySnapshot, resolveNodeDragOverlaps, addToast]
+    [recordHistorySnapshot, resolveNodeDragOverlaps, addToast, syncCanvasInteractingAttr]
   );
 
   const handleQuickAdd = (cardType: CardType) => {
@@ -935,6 +1034,7 @@ export function DiagramCanvas() {
         onReconnect={handleReconnect}
         onReconnectStart={handleReconnectStart}
         onReconnectEnd={handleReconnectEnd}
+        onMoveStart={handleMoveStart}
         onMove={handleMove}
         onMoveEnd={handleMoveEnd}
         onNodeClick={handleNodeClick}
@@ -1000,7 +1100,7 @@ export function DiagramCanvas() {
         {/* Dragging Boundary Notice */}
         {draggingBoundedIds.size > 0 && (
           <Panel position="bottom-center" className="!mb-14">
-            <div className="rounded-full border border-amber-200 bg-amber-50/95 px-3 py-1 text-[11px] font-semibold text-amber-700 shadow-md backdrop-blur-md dark:border-amber-900/60 dark:bg-amber-950/90 dark:text-amber-300">
+            <div className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-700 shadow-md sm:bg-amber-50/95 sm:backdrop-blur-md dark:border-amber-900/60 dark:bg-amber-950 dark:text-amber-300 sm:dark:bg-amber-950/90">
               Bounded between connected cards — cannot move outside linked neighbors
             </div>
           </Panel>
@@ -1009,7 +1109,7 @@ export function DiagramCanvas() {
         {/* Dragging Overlap Notice */}
         {draggingBoundedIds.size === 0 && draggingOverlapIds.size > 0 && (
           <Panel position="bottom-center" className="!mb-14">
-            <div className="rounded-full border border-rose-200 bg-rose-50/95 px-3 py-1 text-[11px] font-semibold text-rose-600 shadow-md backdrop-blur-md dark:border-rose-900/60 dark:bg-rose-950/90 dark:text-rose-300">
+            <div className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-600 shadow-md sm:bg-rose-50/95 sm:backdrop-blur-md dark:border-rose-900/60 dark:bg-rose-950 dark:text-rose-300 sm:dark:bg-rose-950/90">
               Overlap detected — releasing will place card cleanly nearby
             </div>
           </Panel>
@@ -1018,7 +1118,7 @@ export function DiagramCanvas() {
         {/* Reconnecting Edge Notice */}
         {reconnectingEdgeId && (
           <Panel position="bottom-center" className="!mb-14">
-            <div className="rounded-full border border-indigo-200 bg-indigo-50/95 px-3 py-1 text-[11px] font-semibold text-indigo-700 shadow-md backdrop-blur-md dark:border-indigo-900/60 dark:bg-indigo-950/90 dark:text-indigo-200">
+            <div className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700 shadow-md sm:bg-indigo-50/95 sm:backdrop-blur-md dark:border-indigo-900/60 dark:bg-indigo-950 dark:text-indigo-200 sm:dark:bg-indigo-950/90">
               {expectedTargetHandle
                 ? `Drop onto matching "${expectedTargetHandle.toUpperCase()}" card handle · Release on canvas to cancel`
                 : 'Drop onto any matching card handle · Release on empty canvas to cancel'}
@@ -1029,7 +1129,7 @@ export function DiagramCanvas() {
         {/* Multi-Select Alignment & Batch Action Bar */}
         {selectedNodes.length >= 2 && (
           <Panel position="bottom-center" className="!mb-4 max-w-[calc(100vw-24px)]">
-            <div className="flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white/95 p-1.5 text-xs shadow-xl backdrop-blur-md dark:border-indigo-900/70 dark:bg-slate-900/95">
+            <div className="flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white p-1.5 text-xs shadow-xl sm:bg-white/95 sm:backdrop-blur-md dark:border-indigo-900/70 dark:bg-slate-900 sm:dark:bg-slate-900/95">
               <span className="px-2 font-bold text-indigo-600 dark:text-indigo-400">
                 {selectedNodes.length} selected
               </span>
@@ -1112,7 +1212,7 @@ export function DiagramCanvas() {
         {/* Active Filter Indicator */}
         {hasActiveFilter && selectedNodes.length < 2 && (
           <Panel position="bottom-center" className="!mb-4 max-w-[calc(100vw-24px)]">
-            <div className="flex items-center gap-2 rounded-full border border-indigo-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-lg backdrop-blur-md dark:border-indigo-900/60 dark:bg-slate-900/95 dark:text-slate-200">
+            <div className="flex items-center gap-2 rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-lg sm:bg-white/95 sm:backdrop-blur-md dark:border-indigo-900/60 dark:bg-slate-900 dark:text-slate-200 sm:dark:bg-slate-900/95">
               <span>
                 Showing <strong className="text-indigo-600 dark:text-indigo-400">{matchCount}</strong>{' '}
                 of {activeProject.nodes.length} cards
@@ -1143,7 +1243,7 @@ export function DiagramCanvas() {
 
         {/* Floating Drag-and-Drop Card Palette & Studio Toolbar */}
         <Panel position="top-center" className="!mt-2.5 max-w-[calc(100vw-16px)] sm:!mt-3">
-          <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white/90 p-1 shadow-lg backdrop-blur-md sm:gap-1 sm:p-1.5 dark:border-slate-800 dark:bg-slate-900/90">
+          <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1 shadow-lg sm:gap-1 sm:bg-white/90 sm:p-1.5 sm:backdrop-blur-md dark:border-slate-800 dark:bg-slate-900 sm:dark:bg-slate-900/90">
             {PALETTE_ITEMS.map(({ type, label, color, Icon }) => (
               <button
                 key={type}
@@ -1268,7 +1368,7 @@ export function DiagramCanvas() {
       {/* Empty Canvas Onboarding Overlay */}
       {activeProject.nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-          <div className="pointer-events-auto max-w-sm rounded-3xl border border-dashed border-slate-300 bg-white/95 p-6 text-center shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-slate-900/95">
+          <div className="pointer-events-auto max-w-sm rounded-3xl border border-dashed border-slate-300 bg-white p-6 text-center shadow-xl sm:bg-white/95 sm:backdrop-blur-md dark:border-slate-700 dark:bg-slate-900 sm:dark:bg-slate-900/95">
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
               Start mapping "{activeProject.name}"
             </h3>

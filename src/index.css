@@ -529,3 +529,30 @@
     transition: none !important;
   }
 }
+
+/* Mobile & touch pan/drag GPU compositor optimizations */
+.react-flow__viewport {
+  will-change: transform;
+}
+
+.react-flow__node.dragging {
+  will-change: transform;
+}
+
+.react-flow__node-workflowCard {
+  touch-action: none;
+}
+
+/* Pause decorative CSS animations & transitions only while actively panning or dragging cards */
+[data-canvas-interacting="true"] .mizwork-edge-stream,
+[data-canvas-interacting="true"] .mizwork-frontier-halo,
+[data-canvas-interacting="true"] .mizwork-arrival-ring,
+[data-canvas-interacting="true"] .mizwork-card-focus-glow,
+[data-canvas-interacting="true"] .animate-pulse {
+  animation-play-state: paused !important;
+}
+
+[data-canvas-interacting="true"] .react-flow__node-workflowCard > div,
+[data-canvas-interacting="true"] svg path {
+  transition: none !important;
+}

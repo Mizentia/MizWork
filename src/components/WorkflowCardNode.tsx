@@ -72,7 +72,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
 
   return (
     <div
-      className={`group relative w-[264px] rounded-2xl border bg-white text-slate-800 shadow-sm transition-all duration-150 dark:bg-slate-900 dark:text-slate-100 ${
+      className={`group relative w-[264px] rounded-2xl border bg-white text-slate-800 shadow-sm transition-[border-color,box-shadow] duration-150 dark:bg-slate-900 dark:text-slate-100 ${
         selected
           ? 'border-indigo-500 ring-4 ring-indigo-500/20 shadow-lg'
           : isFocusUnlocked
@@ -175,7 +175,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
               <div
-                className="h-full rounded-full transition-all duration-300"
+                className="h-full rounded-full transition-[width,background-color] duration-300"
                 style={{
                   width: `${progressPct}%`,
                   backgroundColor: isComplete ? '#10b981' : data.color || '#6366f1',
