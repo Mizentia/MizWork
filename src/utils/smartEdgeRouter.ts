@@ -45,16 +45,16 @@ export interface RoutedEdgeResult {
 
 type HandleSide = 'left' | 'right' | 'top' | 'bottom';
 
-const OBSTACLE_PAD = 6;
-const HARD_OBSTACLE_PAD = 1;
-const SOFT_PAD_PENALTY = 140;
-const PRIMARY_OFFSET = 12;
-const SECONDARY_OFFSET = 22;
-const SHARED_HUB_TARGET_LEN = 36;
-const OUTER_PAD_1 = 40;
-const OUTER_PAD_2 = 58;
+const OBSTACLE_PAD = 18;
+const HARD_OBSTACLE_PAD = 2;
+const SOFT_PAD_PENALTY = 450;
+const PRIMARY_OFFSET = 30;
+const SECONDARY_OFFSET = 44;
+const SHARED_HUB_TARGET_LEN = 40;
+const OUTER_PAD_1 = 44;
+const OUTER_PAD_2 = 64;
 const BEND_COST = 45;
-const NEAR_WALL_PENALTY = 15;
+const NEAR_WALL_PENALTY = 75;
 const SHARED_ROAD_DISCOUNT = 0.25;
 const UNRELATED_SEGMENT_OVERLAP_COST = 900;
 const CROSSING_COST = 1200;
@@ -203,8 +203,8 @@ function getSafeStubPoint(
 
     if (facingGap !== null) {
       const safeLimit =
-        facingGap > OBSTACLE_PAD * 2 + 4
-          ? Math.min(facingGap * 0.5, facingGap - OBSTACLE_PAD - 2)
+        facingGap > 28
+          ? Math.min(facingGap * 0.48, facingGap - 14)
           : Math.max(0, Math.floor(facingGap * 0.5));
       maxDist = Math.min(maxDist, safeLimit);
     }
@@ -297,30 +297,59 @@ export function buildPathFromPieces(
 ): string {
   if (rawPieces.length === 0) return '';
 
-  const pieces: RoutePiece[] = rawPieces.map((piece) =>
-    piece.kind === 'cubic'
-      ? {
-          kind: 'cubic',
-          curve: {
-            p0: { ...piece.curve.p0 },
-            c1: { ...piece.curve.c1 },
-            c2: { ...piece.curve.c2 },
-            p1: { ...piece.curve.p1 },
-          },
+  const mergedPieces: RoutePiece[] = [];
+  for (const piece of rawPieces) {
+    if (piece.kind === 'cubic') {
+      mergedPieces.push({
+        kind: 'cubic',
+        curve: {
+          p0: { ...piece.curve.p0 },
+          c1: { ...piece.curve.c1 },
+          c2: { ...piece.curve.c2 },
+          p1: { ...piece.curve.p1 },
+        },
+      });
+    } else {
+      const prev = mergedPieces[mergedPieces.length - 1];
+      if (prev && prev.kind === 'poly') {
+        for (const pt of piece.points) {
+          const tail = prev.points[prev.points.length - 1];
+          if (!tail || Math.abs(tail.x - pt.x) > 0.25 || Math.abs(tail.y - pt.y) > 0.25) {
+            prev.points.push({ ...pt });
+          }
         }
-      : {
+      } else {
+        mergedPieces.push({
           kind: 'poly',
           points: piece.points.map((p) => ({ ...p })),
-        }
-  );
+        });
+      }
+    }
+  }
+
+  const pieces = mergedPieces;
 
   if (snapStart && pieces.length > 0) {
     const first = pieces[0];
     if (first.kind === 'cubic') {
-      const dx = snapStart.x - first.curve.p0.x;
-      const dy = snapStart.y - first.curve.p0.y;
+      const dir = unitVec({
+        x: first.curve.c1.x - first.curve.p0.x,
+        y: first.curve.c1.y - first.curve.p0.y,
+      });
+      const origLen = Math.hypot(
+        first.curve.c1.x - first.curve.p0.x,
+        first.curve.c1.y - first.curve.p0.y
+      );
+      const chordDist = Math.hypot(
+        first.curve.p1.x - snapStart.x,
+        first.curve.p1.y - snapStart.y
+      );
+      const shiftedLen = Math.min(chordDist * 0.55, Math.max(14, origLen));
       first.curve.p0 = { ...snapStart };
-      first.curve.c1 = { x: first.curve.c1.x + dx, y: first.curve.c1.y + dy };
+      first.curve.c1 = {
+        x: snapStart.x + dir.x * shiftedLen,
+        y: snapStart.y + dir.y * shiftedLen,
+      };
     } else if (first.points.length >= 2) {
       if (first.points.length >= 3) {
         if (Math.abs(first.points[0].y - first.points[1].y) < 1) {
@@ -336,10 +365,24 @@ export function buildPathFromPieces(
   if (snapEnd && pieces.length > 0) {
     const last = pieces[pieces.length - 1];
     if (last.kind === 'cubic') {
-      const dx = snapEnd.x - last.curve.p1.x;
-      const dy = snapEnd.y - last.curve.p1.y;
+      const dir = unitVec({
+        x: last.curve.c2.x - last.curve.p1.x,
+        y: last.curve.c2.y - last.curve.p1.y,
+      });
+      const origLen = Math.hypot(
+        last.curve.c2.x - last.curve.p1.x,
+        last.curve.c2.y - last.curve.p1.y
+      );
+      const chordDist = Math.hypot(
+        snapEnd.x - last.curve.p0.x,
+        snapEnd.y - last.curve.p0.y
+      );
+      const shiftedLen = Math.min(chordDist * 0.55, Math.max(14, origLen));
       last.curve.p1 = { ...snapEnd };
-      last.curve.c2 = { x: last.curve.c2.x + dx, y: last.curve.c2.y + dy };
+      last.curve.c2 = {
+        x: snapEnd.x + dir.x * shiftedLen,
+        y: snapEnd.y + dir.y * shiftedLen,
+      };
     } else if (last.points.length >= 2) {
       const n = last.points.length - 1;
       if (last.points.length >= 3) {
@@ -567,38 +610,53 @@ function tryBuildSmoothCurve(
 
   const dotStart = dx * dStart.x + dy * dStart.y;
   const dotEnd = dx * dEnd.x + dy * dEnd.y;
-  if (dotStart < 4 || dotEnd < 4) return null;
+  if (dotStart < 14 || dotEnd < 14) return null;
 
   const isParallelEnds = Math.abs(dStart.x * dEnd.y - dStart.y * dEnd.x) < 0.1;
   let c1: Point;
   let c2: Point;
   if (isParallelEnds) {
     const primarySpan = Math.abs(dx * dStart.x + dy * dStart.y);
+    const crossSpan = Math.abs(dx * dStart.y - dy * dStart.x);
+    if (primarySpan < 28 || (crossSpan > 36 && primarySpan < 36)) {
+      return null;
+    }
     const offset = Math.min(
-      primarySpan * 0.55,
-      Math.max(Math.min(18, primarySpan * 0.5), primarySpan * 0.48)
+      primarySpan * 0.52,
+      Math.max(20, primarySpan * 0.45)
     );
     c1 = { x: p0.x + dStart.x * offset, y: p0.y + dStart.y * offset };
     c2 = { x: p1.x - dEnd.x * offset, y: p1.y - dEnd.y * offset };
   } else {
     const axis1 = Math.abs(dx * dStart.x + dy * dStart.y);
     const axis2 = Math.abs(dx * dEnd.x + dy * dEnd.y);
-    const span1 = Math.min(axis1 * 0.65, axis1);
-    const span2 = Math.min(axis2 * 0.65, axis2);
+    if (axis1 < 22 || axis2 < 24) {
+      return null;
+    }
+    const span1 = Math.min(axis1 * 0.55, 64);
+    const span2 = Math.min(axis2 * 0.55, 64);
     c1 = { x: p0.x + dStart.x * span1, y: p0.y + dStart.y * span1 };
     c2 = { x: p1.x - dEnd.x * span2, y: p1.y - dEnd.y * span2 };
   }
 
   const curve: CubicSegment = { p0, c1, c2, p1 };
   const sampled = sampleCubic(curve, 14);
+  const lastSegIdx = sampled.length - 2;
 
   for (let i = 0; i < sampled.length - 1; i += 1) {
     const a = sampled[i];
     const b = sampled[i + 1];
     for (const box of boxes) {
-      const pad = box.id === source || box.id === target ? 0 : 2;
-      if (segmentIntersectsBox(a, b, box, pad)) {
-        return null;
+      if (box.id === source) {
+        if (i === 0) continue;
+        const pad = i === 1 ? 2 : 14;
+        if (segmentIntersectsBox(a, b, box, pad)) return null;
+      } else if (box.id === target) {
+        if (i === lastSegIdx) continue;
+        const pad = i === lastSegIdx - 1 ? 2 : 14;
+        if (segmentIntersectsBox(a, b, box, pad)) return null;
+      } else {
+        if (segmentIntersectsBox(a, b, box, 12)) return null;
       }
     }
   }
@@ -1347,7 +1405,7 @@ export function computeSmartEdgeRoutes(
   );
   if (rawValidEdges.length === 0) return results;
 
-  const MAX_SHARED_HUB_LEN = 36;
+  const MAX_SHARED_HUB_LEN = 42;
   const outHandleCounts = new Map<string, number>();
   const inHandleCounts = new Map<string, number>();
   const outMinGap = new Map<string, number>();
@@ -1400,12 +1458,12 @@ export function computeSmartEdgeRoutes(
 
   const outDesiredDist = new Map<string, number>();
   for (const [ok, gap] of outMinGap.entries()) {
-    const mid = Math.max(6, Math.min(Math.round(gap * 0.45), MAX_SHARED_HUB_LEN));
+    const mid = Math.max(8, Math.min(Math.round(gap * 0.48), MAX_SHARED_HUB_LEN));
     outDesiredDist.set(ok, mid);
   }
   const inDesiredDist = new Map<string, number>();
   for (const [ik, gap] of inMinGap.entries()) {
-    const mid = Math.max(6, Math.min(Math.round(gap * 0.45), MAX_SHARED_HUB_LEN));
+    const mid = Math.max(8, Math.min(Math.round(gap * 0.48), MAX_SHARED_HUB_LEN));
     inDesiredDist.set(ik, mid);
   }
 
@@ -1588,7 +1646,7 @@ export function computeSmartEdgeRoutes(
   for (let ix = 0; ix < nx; ix += 1) {
     const x = xs[ix];
     for (const b of boxes) {
-      if ((x >= b.x - 24 && x <= b.x) || (x >= b.x + b.w && x <= b.x + b.w + 24)) {
+      if ((x >= b.x - 26 && x <= b.x) || (x >= b.x + b.w && x <= b.x + b.w + 26)) {
         nearWallX[ix] = 1;
         break;
       }
@@ -1597,14 +1655,31 @@ export function computeSmartEdgeRoutes(
   for (let iy = 0; iy < ny; iy += 1) {
     const y = ys[iy];
     for (const b of boxes) {
-      if ((y >= b.y - 24 && y <= b.y) || (y >= b.y + b.h && y <= b.y + b.h + 24)) {
+      if ((y >= b.y - 26 && y <= b.y) || (y >= b.y + b.h && y <= b.y + b.h + 26)) {
         nearWallY[iy] = 1;
         break;
       }
     }
   }
 
-  const sortedEdges = [...validEdges];
+  const sortedEdges = [...validEdges].sort((a, b) => {
+    const aStraight =
+      ((a.srcSide === 'right' || a.srcSide === 'left') &&
+        Math.abs(a.srcAnchor.y - a.tgtAnchor.y) < 12) ||
+      ((a.srcSide === 'top' || a.srcSide === 'bottom') &&
+        Math.abs(a.srcAnchor.x - a.tgtAnchor.x) < 12)
+        ? 0
+        : 1;
+    const bStraight =
+      ((b.srcSide === 'right' || b.srcSide === 'left') &&
+        Math.abs(b.srcAnchor.y - b.tgtAnchor.y) < 12) ||
+      ((b.srcSide === 'top' || b.srcSide === 'bottom') &&
+        Math.abs(b.srcAnchor.x - b.tgtAnchor.x) < 12)
+        ? 0
+        : 1;
+    if (aStraight !== bStraight) return aStraight - bStraight;
+    return a.manhattan - b.manhattan;
+  });
 
   const hUsed = new Map<number, SegOccupant[]>();
   const vUsed = new Map<number, SegOccupant[]>();
@@ -1731,15 +1806,15 @@ export function computeSmartEdgeRoutes(
         if (
           nextDir === 1 &&
           nearWallX[ix] === 1 &&
-          ix !== txIdx &&
-          !(ix === sxIdx && initDir === 1)
+          !(ix === sxIdx && initDir === 1) &&
+          !(nix === txIdx && endDir === 1)
         ) {
           stepCost += NEAR_WALL_PENALTY;
         } else if (
           nextDir === 0 &&
           nearWallY[iy] === 1 &&
-          iy !== tyIdx &&
-          !(iy === syIdx && initDir === 0)
+          !(iy === syIdx && initDir === 0) &&
+          !(niy === tyIdx && endDir === 0)
         ) {
           stepCost += NEAR_WALL_PENALTY;
         }

@@ -162,6 +162,8 @@ function SmartWorkflowEdgeComponent({
       targetX,
       targetY,
       targetPosition,
+      borderRadius: 18,
+      offset: 28,
     });
   }
 
