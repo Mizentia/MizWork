@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { useAnimationStore } from '../store/useAnimationStore';
 
 export type MizWorkLogoSize = 'xs' | 'sm' | 'md' | 'lg';
 
@@ -42,6 +43,8 @@ export function MizWorkLogo({
   animated = true,
   className = '',
 }: MizWorkLogoProps) {
+  const animationsActive = useAnimationStore((s) => s.animationsActive);
+  const effectiveAnimated = animated && animationsActive;
   const uid = useId().replace(/:/g, '');
   const lightBgId = `mw-lbg-${uid}`;
   const darkBgId = `mw-dbg-${uid}`;
@@ -141,7 +144,7 @@ export function MizWorkLogo({
           />
 
           {/* Animated energy flow trace along the "M" */}
-          {animated && (
+          {effectiveAnimated && (
             <path
               d="M16 45 V21 L32 36.5 L48 21 V45"
               stroke={`url(#${pulseId})`}
@@ -194,11 +197,11 @@ export function MizWorkLogo({
             cx="32"
             cy="36.5"
             r="1.7"
-            className={`fill-white ${animated ? 'mizwork-node-core' : ''}`}
+            className={`fill-white ${effectiveAnimated ? 'mizwork-node-core' : ''}`}
           />
         </svg>
 
-        {animated && <span className="mizwork-logo-sheen" />}
+        {effectiveAnimated && <span className="mizwork-logo-sheen" />}
       </span>
 
       {showWordmark && (

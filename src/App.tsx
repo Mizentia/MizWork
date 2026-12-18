@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { AlertCircle, ArrowLeft, Ban, Clock, Loader2, Lock, Share2 } from 'lucide-react';
+import {
+  initGlobalAnimationListeners,
+  releaseAnimationLock,
+  setAnimationLock,
+} from './store/useAnimationStore';
 import { useStorageStore } from './store/useStorageStore';
 import { useWorkflowStore } from './store/useWorkflowStore';
 import { Sidebar } from './components/Sidebar';
@@ -132,6 +137,47 @@ export default function App() {
     () => projects.find((p) => p.id === activeProjectId),
     [projects, activeProjectId]
   );
+
+  // Idle-only global animation controller (pauses off-tab, window blur, input focus, and during edits/modals)
+  useEffect(() => initGlobalAnimationListeners(), []);
+
+  useEffect(() => {
+    setAnimationLock('inspector-open', Boolean(selectedNodeId || selectedEdgeId));
+  }, [selectedNodeId, selectedEdgeId]);
+
+  useEffect(() => {
+    const hasOverlay = Boolean(
+      createCardModal ||
+        modalState ||
+        confirmState ||
+        shortcutsOpen ||
+        commandPaletteOpen ||
+        installModalOpen ||
+        shareModalOpen ||
+        storageModalOpen ||
+        sidebarOpen ||
+        shareBootState.status !== 'idle'
+    );
+    setAnimationLock('overlay-open', hasOverlay);
+  }, [
+    createCardModal,
+    modalState,
+    confirmState,
+    shortcutsOpen,
+    commandPaletteOpen,
+    installModalOpen,
+    shareModalOpen,
+    storageModalOpen,
+    sidebarOpen,
+    shareBootState.status,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      releaseAnimationLock('inspector-open');
+      releaseAnimationLock('overlay-open');
+    };
+  }, []);
 
   const handleWithSuppressedSync = useCallback((fn: () => void) => {
     suppressOwnerSyncRef.current = true;

@@ -113,19 +113,45 @@
   transition: stroke 0.15s ease, stroke-width 0.15s ease;
 }
 
-.react-flow__edge.animated path.react-flow__edge-path:not(.mizwork-edge-track) {
-  stroke-dasharray: 8 4;
-  animation: flowDash 0.6s linear infinite;
+.react-flow__edge.animated path.mizwork-edge-static,
+.react-flow__edge.animated path.mizwork-edge-callout-leader {
+  stroke-dasharray: none;
+  animation: none;
 }
 
-.mizwork-edge-stream {
-  stroke-dasharray: 7 11;
-  animation: mizworkEdgeFlow 0.72s linear infinite;
+.react-flow__edge.animated path.mizwork-edge-track.mizwork-edge-track--solid {
+  stroke-dasharray: none;
+  animation: none;
+}
+
+.react-flow__edge.animated path.mizwork-edge-track.mizwork-edge-track--idle-dash {
+  stroke-dasharray: 3.5 6.5;
+  animation: mizworkTrackFlow 0.95s linear infinite;
+}
+
+@keyframes mizworkTrackFlow {
+  from {
+    stroke-dashoffset: 10;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.react-flow__edge.animated path.react-flow__edge-path:not(.mizwork-edge-track) {
+  stroke-dasharray: 6 5;
+  animation: flowDash 0.7s linear infinite;
+}
+
+.react-flow__edge.animated path.mizwork-edge-stream,
+path.mizwork-edge-stream {
+  stroke-dasharray: 2 13;
+  animation: mizworkEdgeFlow 0.92s linear infinite;
 }
 
 @keyframes mizworkEdgeFlow {
   from {
-    stroke-dashoffset: 18;
+    stroke-dashoffset: 15;
   }
   to {
     stroke-dashoffset: 0;
@@ -521,6 +547,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .react-flow__edge.animated path,
+  .react-flow__connection .animated,
+  .mizwork-edge-track,
   .mizwork-flow-pulse,
   .mizwork-node-core,
   .mizwork-logo-sheen,
@@ -535,7 +564,41 @@
   }
 }
 
-/* Mobile & touch pan/drag GPU compositor optimizations */
+/* Idle-only animation policy: decorative & flow animations run ONLY when user is idle on active tab */
+html:not([data-animations-active="true"]) .react-flow__edge.animated path,
+html:not([data-animations-active="true"]) .react-flow__connection .animated,
+html:not([data-animations-active="true"]) .mizwork-edge-track,
+html:not([data-animations-active="true"]) .mizwork-card-focus-glow,
+html:not([data-animations-active="true"]) .mizwork-node-core,
+html:not([data-animations-active="true"]) .animate-pulse {
+  animation: none !important;
+}
+
+html:not([data-animations-active="true"]) .mizwork-edge-stream,
+html:not([data-animations-active="true"]) .mizwork-frontier-halo,
+html:not([data-animations-active="true"]) .mizwork-arrival-ring,
+html:not([data-animations-active="true"]) .mizwork-flow-pulse,
+html:not([data-animations-active="true"]) .mizwork-logo-sheen {
+  animation: none !important;
+  opacity: 0 !important;
+}
+
+html:not([data-animations-active="true"]) .mizwork-logo-badge,
+html:not([data-animations-active="true"]) .mizwork-logo-badge:hover,
+html:not([data-animations-active="true"]) .group:hover .mizwork-logo-badge {
+  transition: none !important;
+  transform: none !important;
+}
+
+/* Completely freeze all CSS animations & transitions while tab is hidden or window blurred */
+html[data-page-inactive="true"] *,
+html[data-page-inactive="true"] *::before,
+html[data-page-inactive="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Mobile & touch pan/drag/connect GPU compositor optimizations */
 .react-flow__viewport {
   will-change: transform;
 }
@@ -548,16 +611,22 @@
   touch-action: none;
 }
 
-/* Pause decorative CSS animations & transitions only while actively panning or dragging cards */
+/* Disable expensive transitions & decorative pulses immediately during drag, pan, zoom, connect, or board drag */
+[data-canvas-interacting="true"] .react-flow__edge.animated path,
+[data-canvas-interacting="true"] .react-flow__connection .animated,
+[data-canvas-interacting="true"] .mizwork-edge-track,
 [data-canvas-interacting="true"] .mizwork-edge-stream,
 [data-canvas-interacting="true"] .mizwork-frontier-halo,
 [data-canvas-interacting="true"] .mizwork-arrival-ring,
 [data-canvas-interacting="true"] .mizwork-card-focus-glow,
 [data-canvas-interacting="true"] .animate-pulse {
-  animation-play-state: paused !important;
+  animation: none !important;
 }
 
+[data-canvas-interacting="true"] .react-flow__node-workflowCard,
 [data-canvas-interacting="true"] .react-flow__node-workflowCard > div,
-[data-canvas-interacting="true"] svg path {
+[data-canvas-interacting="true"] svg path,
+[data-board-interacting="true"] [data-board-col],
+[data-board-interacting="true"] [data-board-card] {
   transition: none !important;
 }

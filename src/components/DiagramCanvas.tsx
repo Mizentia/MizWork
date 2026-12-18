@@ -48,6 +48,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { CARD_TEMPLATE_LIST, cloneCardData } from '../config/cardTemplates';
+import {
+  acquireAnimationLock,
+  notifyUserActivity,
+  releaseAnimationLock,
+  setAnimationLock,
+} from '../store/useAnimationStore';
 import { flushPersistedWorkflowStorage, useWorkflowStore } from '../store/useWorkflowStore';
 import { getEffectivePermissions } from '../utils/shareLink';
 import { WorkflowCardNode } from './WorkflowCardNode';
@@ -186,6 +192,8 @@ export function DiagramCanvas() {
   const settleTimerRef = useRef<number | null>(null);
   const isDraggingNodeRef = useRef(false);
   const isPanningRef = useRef(false);
+  const isConnectingRef = useRef(false);
+  const isReconnectingRef = useRef(false);
   const lastBaseRoutesRef = useRef<Map<string, RoutedEdgeResult>>(EMPTY_ROUTE_MAP);
   const lastRoutedProjectIdRef = useRef<string | null>(null);
   const lastProgressRef = useRef<ReturnType<typeof computeWorkflowProgress> | null>(null);
@@ -205,7 +213,12 @@ export function DiagramCanvas() {
   const syncCanvasInteractingAttr = useCallback(() => {
     const el = wrapperRef.current;
     if (!el) return;
-    if (isDraggingNodeRef.current || isPanningRef.current) {
+    if (
+      isDraggingNodeRef.current ||
+      isPanningRef.current ||
+      isConnectingRef.current ||
+      isReconnectingRef.current
+    ) {
       el.setAttribute('data-canvas-interacting', 'true');
     } else {
       el.removeAttribute('data-canvas-interacting');
@@ -289,6 +302,12 @@ export function DiagramCanvas() {
     flushPendingViewport();
     isDraggingNodeRef.current = false;
     isPanningRef.current = false;
+    isConnectingRef.current = false;
+    isReconnectingRef.current = false;
+    releaseAnimationLock('canvas-drag');
+    releaseAnimationLock('canvas-pan');
+    releaseAnimationLock('canvas-connect');
+    releaseAnimationLock('canvas-reconnect');
     syncCanvasInteractingAttr();
     setDraggingNodeIds(EMPTY_STRING_SET);
     setContextMenu(null);
@@ -332,11 +351,15 @@ export function DiagramCanvas() {
     if (!isPanningRef.current) {
       isPanningRef.current = true;
       syncCanvasInteractingAttr();
+      acquireAnimationLock('canvas-pan');
     }
   }, [syncCanvasInteractingAttr]);
 
   const handleMove: OnMove = useCallback(
     (_event, viewport) => {
+      if (!isPanningRef.current) {
+        notifyUserActivity();
+      }
       if (!activeProjectId) return;
       pendingViewportRef.current = { projectId: activeProjectId, viewport };
     },
@@ -348,6 +371,7 @@ export function DiagramCanvas() {
       if (isPanningRef.current) {
         isPanningRef.current = false;
         syncCanvasInteractingAttr();
+        releaseAnimationLock('canvas-pan');
       }
       pendingViewportRef.current = null;
       if (activeProjectId) {
@@ -398,7 +422,16 @@ export function DiagramCanvas() {
   }, [panToNodeTick, getZoom, setCenter]);
 
   useEffect(() => {
+    setAnimationLock('canvas-menu', Boolean(contextMenu));
+  }, [contextMenu]);
+
+  useEffect(() => {
     return () => {
+      releaseAnimationLock('canvas-drag');
+      releaseAnimationLock('canvas-pan');
+      releaseAnimationLock('canvas-connect');
+      releaseAnimationLock('canvas-reconnect');
+      releaseAnimationLock('canvas-menu');
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
         settleTimerRef.current = null;
@@ -593,24 +626,36 @@ export function DiagramCanvas() {
     [setSelectedEdgeId, canInspect]
   );
 
-  const handleConnectStart: OnConnectStart = useCallback((_event, params) => {
-    setContextMenu(null);
-    setExpectedTargetHandle(getOppositeHandle(params.handleId));
-  }, []);
+  const handleConnectStart: OnConnectStart = useCallback(
+    (_event, params) => {
+      isConnectingRef.current = true;
+      syncCanvasInteractingAttr();
+      acquireAnimationLock('canvas-connect');
+      setContextMenu(null);
+      setExpectedTargetHandle(getOppositeHandle(params.handleId));
+    },
+    [syncCanvasInteractingAttr]
+  );
 
   const handleConnectEnd = useCallback(() => {
+    isConnectingRef.current = false;
+    syncCanvasInteractingAttr();
+    releaseAnimationLock('canvas-connect');
     setExpectedTargetHandle(null);
-  }, []);
+  }, [syncCanvasInteractingAttr]);
 
   const handleReconnectStart = useCallback(
     (_event: ReactMouseEvent, edge: WorkflowEdge, handleType: HandleType) => {
+      isReconnectingRef.current = true;
+      syncCanvasInteractingAttr();
+      acquireAnimationLock('canvas-reconnect');
       setContextMenu(null);
       setReconnectingEdgeId(edge.id);
       const fixedSide =
         handleType === 'target' ? edge.targetHandle || 'left' : edge.sourceHandle || 'right';
       setExpectedTargetHandle(getOppositeHandle(fixedSide));
     },
-    []
+    [syncCanvasInteractingAttr]
   );
 
   const handleReconnect: OnReconnect<WorkflowEdge> = useCallback(
@@ -624,9 +669,12 @@ export function DiagramCanvas() {
   );
 
   const handleReconnectEnd = useCallback(() => {
+    isReconnectingRef.current = false;
+    syncCanvasInteractingAttr();
+    releaseAnimationLock('canvas-reconnect');
     setReconnectingEdgeId(null);
     setExpectedTargetHandle(null);
-  }, []);
+  }, [syncCanvasInteractingAttr]);
 
   const isValidConnection: IsValidConnection<WorkflowEdge> = useCallback(
     (connection) =>
@@ -688,6 +736,7 @@ export function DiagramCanvas() {
   );
 
   const handlePointerDownCapture = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    notifyUserActivity();
     if (e.pointerType === 'mouse') {
       if (touchEndTimerRef.current !== null) {
         window.clearTimeout(touchEndTimerRef.current);
@@ -698,6 +747,7 @@ export function DiagramCanvas() {
   }, []);
 
   const handleTouchStartCapture = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    notifyUserActivity();
     if (touchEndTimerRef.current !== null) {
       window.clearTimeout(touchEndTimerRef.current);
       touchEndTimerRef.current = null;
@@ -733,6 +783,7 @@ export function DiagramCanvas() {
   }, []);
 
   const handleTouchMoveCapture = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    notifyUserActivity();
     const tap = touchTapRef.current;
     if (!tap || tap.moved) return;
 
@@ -788,6 +839,12 @@ export function DiagramCanvas() {
     touchTapRef.current = null;
     isDraggingNodeRef.current = false;
     isPanningRef.current = false;
+    isConnectingRef.current = false;
+    isReconnectingRef.current = false;
+    releaseAnimationLock('canvas-drag');
+    releaseAnimationLock('canvas-pan');
+    releaseAnimationLock('canvas-connect');
+    releaseAnimationLock('canvas-reconnect');
     syncCanvasInteractingAttr();
     setDraggingNodeIds((prev) => (prev.size === 0 ? prev : EMPTY_STRING_SET));
     scheduleTouchInactive();
@@ -797,6 +854,7 @@ export function DiagramCanvas() {
     (_event, draggedNode, draggedNodes) => {
       isDraggingNodeRef.current = true;
       syncCanvasInteractingAttr();
+      acquireAnimationLock('canvas-drag');
       const nextDraggingIds = new Set<string>();
       draggedNodes.forEach((n) => nextDraggingIds.add(n.id));
       nextDraggingIds.add(draggedNode.id);
@@ -836,6 +894,11 @@ export function DiagramCanvas() {
 
   const handleNodeDrag: OnNodeDrag<WorkflowNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
+      if (!isDraggingNodeRef.current) {
+        isDraggingNodeRef.current = true;
+        syncCanvasInteractingAttr();
+        acquireAnimationLock('canvas-drag');
+      }
       if (!activeProject) return;
       const draggedMap = new Map<string, WorkflowNode>();
       draggedNodes.forEach((n) => draggedMap.set(n.id, n));
@@ -887,13 +950,14 @@ export function DiagramCanvas() {
       const nextOverlap = relevant.size === 0 ? EMPTY_STRING_SET : relevant;
       setDraggingOverlapIds((prev) => (setsEqual(prev, nextOverlap) ? prev : nextOverlap));
     },
-    [activeProject, preventOverlap, snapToGrid]
+    [activeProject, preventOverlap, snapToGrid, syncCanvasInteractingAttr]
   );
 
   const handleNodeDragStop: OnNodeDrag<WorkflowNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
       isDraggingNodeRef.current = false;
       syncCanvasInteractingAttr();
+      releaseAnimationLock('canvas-drag');
       suppressClickRef.current = { nodeId: draggedNode.id, until: Date.now() + 380 };
       const wasBounded = wasBoundedOnDragRef.current;
       wasBoundedOnDragRef.current = false;

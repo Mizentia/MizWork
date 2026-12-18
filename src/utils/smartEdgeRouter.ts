@@ -17,6 +17,11 @@ export type RoutePiece =
   | { kind: 'cubic'; curve: CubicSegment }
   | { kind: 'poly'; points: Point[] };
 
+export interface LabelSpace {
+  w: number;
+  h: number;
+}
+
 export interface RoutedEdgeResult {
   path: string;
   fullPath: string;
@@ -31,6 +36,9 @@ export interface RoutedEdgeResult {
   junctionPoints: Point[];
   labelX: number;
   labelY: number;
+  labelSpace: LabelSpace;
+  labelOnEdgeClear: boolean;
+  calloutPos: Point | null;
   crossings: number;
 }
 
@@ -677,12 +685,399 @@ function injectHubsAlongPolyline(pts: Point[], hubs: Point[]): Point[] {
   return out;
 }
 
-function pickLabelPosition(
+interface LabelRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface EdgeSegmentInfo {
+  edgeId: string;
+  source: string;
+  target: string;
+  a: Point;
+  b: Point;
+}
+
+function pointToSegmentDist(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function getSegmentIntersection(a1: Point, a2: Point, b1: Point, b2: Point): Point | null {
+  if (!segmentsProperlyCross(a1, a2, b1, b2)) return null;
+  const dax = a2.x - a1.x;
+  const day = a2.y - a1.y;
+  const dbx = b2.x - b1.x;
+  const dby = b2.y - b1.y;
+  const denom = dax * dby - day * dbx;
+  if (Math.abs(denom) < 1e-6) return null;
+  const t = ((b1.x - a1.x) * dby - (b1.y - a1.y) * dbx) / denom;
+  return {
+    x: Math.round((a1.x + t * dax) * 10) / 10,
+    y: Math.round((a1.y + t * day) * 10) / 10,
+  };
+}
+
+function rectOverlapsBox(
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  box: CardBox,
+  pad: number
+): boolean {
+  return (
+    cx + halfW > box.x - pad &&
+    cx - halfW < box.x + box.w + pad &&
+    cy + halfH > box.y - pad &&
+    cy - halfH < box.y + box.h + pad
+  );
+}
+
+function rectOverlapsLabelRect(
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  other: LabelRect,
+  pad: number
+): boolean {
+  return (
+    Math.abs(cx - other.x) < halfW + other.w * 0.5 + pad &&
+    Math.abs(cy - other.y) < halfH + other.h * 0.5 + pad
+  );
+}
+
+function rectIntersectsSegment(
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  a: Point,
+  b: Point,
+  pad: number
+): boolean {
+  return segmentIntersectsBox(
+    a,
+    b,
+    { id: '', x: cx - halfW, y: cy - halfH, w: halfW * 2, h: halfH * 2 },
+    pad
+  );
+}
+
+function evaluateRectHazards(
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  edgeId: string,
+  boxes: CardBox[],
+  allSegments: EdgeSegmentInfo[],
+  junctions: Point[],
+  handleAnchors: Point[],
+  usedLabelRects: LabelRect[]
+): {
+  hitsCard: boolean;
+  hitsJunction: boolean;
+  hitsOtherEdge: boolean;
+  hitsOwnEdge: boolean;
+  hitsOtherLabel: boolean;
+} {
+  const hitsCard = boxes.some((b) => rectOverlapsBox(cx, cy, halfW, halfH, b, 5));
+  const hitsJunction =
+    junctions.some(
+      (jp) => Math.abs(cx - jp.x) < halfW + 14 && Math.abs(cy - jp.y) < halfH + 14
+    ) ||
+    handleAnchors.some(
+      (ha) => Math.abs(cx - ha.x) < halfW + 9 && Math.abs(cy - ha.y) < halfH + 9
+    );
+
+  let hitsOtherEdge = false;
+  let hitsOwnEdge = false;
+  for (const seg of allSegments) {
+    if (seg.edgeId === edgeId) {
+      if (!hitsOwnEdge && rectIntersectsSegment(cx, cy, halfW, halfH, seg.a, seg.b, 5)) {
+        hitsOwnEdge = true;
+      }
+    } else if (!hitsOtherEdge && rectIntersectsSegment(cx, cy, halfW, halfH, seg.a, seg.b, 6)) {
+      hitsOtherEdge = true;
+    }
+  }
+
+  const hitsOtherLabel = usedLabelRects.some((lr) =>
+    rectOverlapsLabelRect(cx, cy, halfW, halfH, lr, 6)
+  );
+
+  return { hitsCard, hitsJunction, hitsOtherEdge, hitsOwnEdge, hitsOtherLabel };
+}
+
+function computeFreeRectAtPoint(pt: Point, boxes: CardBox[], margin = 5): LabelSpace {
+  let halfW = 160;
+  let halfH = 96;
+
+  for (const box of boxes) {
+    const left = box.x - margin;
+    const right = box.x + box.w + margin;
+    const top = box.y - margin;
+    const bottom = box.y + box.h + margin;
+    if (bottom > pt.y - 14 && top < pt.y + 14) {
+      if (right <= pt.x) halfW = Math.min(halfW, pt.x - right);
+      else if (left >= pt.x) halfW = Math.min(halfW, left - pt.x);
+      else halfW = 0;
+    }
+  }
+
+  const checkHalfW = Math.min(22, Math.max(6, halfW - 1));
+  for (const box of boxes) {
+    const left = box.x - margin;
+    const right = box.x + box.w + margin;
+    const top = box.y - margin;
+    const bottom = box.y + box.h + margin;
+    if (right > pt.x - checkHalfW && left < pt.x + checkHalfW) {
+      if (bottom <= pt.y) halfH = Math.min(halfH, pt.y - bottom);
+      else if (top >= pt.y) halfH = Math.min(halfH, top - pt.y);
+      else halfH = 0;
+    }
+  }
+
+  return {
+    w: Math.max(0, Math.round(halfW * 2)),
+    h: Math.max(0, Math.round(halfH * 2)),
+  };
+}
+
+function computeEffectiveSpaceAtPoint(
+  pt: Point,
+  edgeId: string,
+  boxes: CardBox[],
+  allSegments: EdgeSegmentInfo[],
+  junctions: Point[],
+  handleAnchors: Point[],
+  usedLabelRects: LabelRect[]
+): { space: LabelSpace; onEdgeClear: boolean } {
+  const cardSpace = computeFreeRectAtPoint(pt, boxes, 5);
+  let halfW = cardSpace.w * 0.5;
+  let halfH = cardSpace.h * 0.5;
+  let onEdgeClear = halfW >= 8 && halfH >= 8;
+
+  for (const jp of junctions) {
+    const dist = Math.hypot(pt.x - jp.x, pt.y - jp.y);
+    if (dist < 22) {
+      onEdgeClear = false;
+    }
+    const dx = Math.max(0, Math.abs(pt.x - jp.x) - 18);
+    const dy = Math.max(0, Math.abs(pt.y - jp.y) - 18);
+    if (Math.abs(pt.y - jp.y) < 16) halfW = Math.min(halfW, dx);
+    if (Math.abs(pt.x - jp.x) < 18) halfH = Math.min(halfH, dy);
+  }
+
+  for (const ha of handleAnchors) {
+    const dist = Math.hypot(pt.x - ha.x, pt.y - ha.y);
+    if (dist < 11) {
+      onEdgeClear = false;
+    }
+    const dx = Math.max(0, Math.abs(pt.x - ha.x) - 6);
+    const dy = Math.max(0, Math.abs(pt.y - ha.y) - 6);
+    if (Math.abs(pt.y - ha.y) < 12) halfW = Math.min(halfW, dx);
+    if (Math.abs(pt.x - ha.x) < 12) halfH = Math.min(halfH, dy);
+  }
+
+  for (const seg of allSegments) {
+    if (seg.edgeId === edgeId) continue;
+    const dist = pointToSegmentDist(pt, seg.a, seg.b);
+    if (dist < 15) {
+      onEdgeClear = false;
+    }
+    const segPad = 8;
+    const isH = Math.abs(seg.a.y - seg.b.y) < 3;
+    const isV = Math.abs(seg.a.x - seg.b.x) < 3;
+    if (isH || isV) {
+      const minSX = Math.min(seg.a.x, seg.b.x) - segPad;
+      const maxSX = Math.max(seg.a.x, seg.b.x) + segPad;
+      const minSY = Math.min(seg.a.y, seg.b.y) - segPad;
+      const maxSY = Math.max(seg.a.y, seg.b.y) + segPad;
+      if (maxSY > pt.y - 12 && minSY < pt.y + 12) {
+        if (maxSX <= pt.x) halfW = Math.min(halfW, pt.x - maxSX);
+        else if (minSX >= pt.x) halfW = Math.min(halfW, minSX - pt.x);
+        else if (maxSY > pt.y - 10 && minSY < pt.y + 10) halfW = 0;
+      }
+      if (maxSX > pt.x - 16 && minSX < pt.x + 16) {
+        if (maxSY <= pt.y) halfH = Math.min(halfH, pt.y - maxSY);
+        else if (minSY >= pt.y) halfH = Math.min(halfH, minSY - pt.y);
+        else if (maxSX > pt.x - 10 && minSX < pt.x + 10) halfH = 0;
+      }
+    } else if (dist < 60) {
+      const clearance = Math.max(0, dist - segPad);
+      halfW = Math.min(halfW, clearance);
+      halfH = Math.min(halfH, clearance);
+    }
+  }
+
+  for (const lr of usedLabelRects) {
+    if (rectOverlapsLabelRect(pt.x, pt.y, 10, 10, lr, 4)) {
+      onEdgeClear = false;
+    }
+    const pad = 5;
+    const gapX = Math.max(0, Math.abs(pt.x - lr.x) - lr.w * 0.5 - pad);
+    const gapY = Math.max(0, Math.abs(pt.y - lr.y) - lr.h * 0.5 - pad);
+    if (gapY < 13) halfW = Math.min(halfW, gapX);
+    if (gapX < 18) halfH = Math.min(halfH, gapY);
+  }
+
+  return {
+    space: {
+      w: Math.max(0, Math.round(halfW * 2)),
+      h: Math.max(0, Math.round(halfH * 2)),
+    },
+    onEdgeClear,
+  };
+}
+
+function findExternalCalloutPosition(
+  anchor: Point,
+  tangent: Point,
+  edgeId: string,
+  boxes: CardBox[],
+  allSegments: EdgeSegmentInfo[],
+  junctions: Point[],
+  handleAnchors: Point[],
+  usedLabelRects: LabelRect[]
+): Point | null {
+  const t = unitVec(tangent);
+  const n = { x: -t.y, y: t.x };
+  const dirs: Point[] = [
+    n,
+    { x: -n.x, y: -n.y },
+    unitVec({ x: n.x + t.x * 0.7, y: n.y + t.y * 0.7 }),
+    unitVec({ x: -n.x + t.x * 0.7, y: -n.y + t.y * 0.7 }),
+    unitVec({ x: n.x - t.x * 0.7, y: n.y - t.y * 0.7 }),
+    unitVec({ x: -n.x - t.x * 0.7, y: -n.y - t.y * 0.7 }),
+    { x: 0, y: -1 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+    { x: 1, y: 0 },
+  ];
+
+  const anchorAdjacentBoxes = new Set<string>();
+  for (const b of boxes) {
+    if (
+      anchor.x >= b.x - 6 &&
+      anchor.x <= b.x + b.w + 6 &&
+      anchor.y >= b.y - 6 &&
+      anchor.y <= b.y + b.h + 6
+    ) {
+      anchorAdjacentBoxes.add(b.id);
+    }
+  }
+
+  const radii = [32, 46, 64, 84, 106, 130, 156];
+  const extSizes: readonly [number, number][] = [
+    [46, 14],
+    [28, 12],
+  ];
+
+  for (const [halfW, halfH] of extSizes) {
+    let bestPt: Point | null = null;
+    let bestScore = Infinity;
+
+    for (const r of radii) {
+      for (const dir of dirs) {
+        const cand: Point = {
+          x: Math.round(anchor.x + dir.x * r),
+          y: Math.round(anchor.y + dir.y * r),
+        };
+        const hazards = evaluateRectHazards(
+          cand.x,
+          cand.y,
+          halfW,
+          halfH,
+          edgeId,
+          boxes,
+          allSegments,
+          junctions,
+          handleAnchors,
+          usedLabelRects
+        );
+
+        let penalty = r * 1.8;
+        if (hazards.hitsCard) penalty += 50000;
+        if (hazards.hitsJunction) penalty += 30000;
+        if (hazards.hitsOtherEdge) penalty += 15000;
+        if (hazards.hitsOtherLabel) penalty += 10000;
+        if (hazards.hitsOwnEdge) penalty += 8000;
+
+        // Avoid leader pointers slicing across unrelated card bodies
+        const leaderBlocked = boxes.some(
+          (b) => !anchorAdjacentBoxes.has(b.id) && segmentIntersectsBox(anchor, cand, b, 2)
+        );
+        if (leaderBlocked) penalty += 20000;
+
+        if (penalty < bestScore) {
+          bestScore = penalty;
+          bestPt = cand;
+        }
+      }
+      if (bestPt && bestScore < 400) {
+        return bestPt;
+      }
+    }
+
+    if (bestPt && bestScore < 12000) {
+      return bestPt;
+    }
+  }
+
+  // Fallback to closest low-hazard spot outside boxes/junctions if canvas is extraordinarily packed
+  let fallback: Point | null = null;
+  let fallbackScore = Infinity;
+  for (const r of radii) {
+    for (const dir of dirs) {
+      const cand: Point = {
+        x: Math.round(anchor.x + dir.x * r),
+        y: Math.round(anchor.y + dir.y * r),
+      };
+      const hazards = evaluateRectHazards(
+        cand.x,
+        cand.y,
+        24,
+        11,
+        edgeId,
+        boxes,
+        allSegments,
+        junctions,
+        handleAnchors,
+        usedLabelRects
+      );
+      let penalty = r * 2;
+      if (hazards.hitsCard) penalty += 50000;
+      if (hazards.hitsJunction) penalty += 30000;
+      if (hazards.hitsOtherEdge) penalty += 15000;
+      if (hazards.hitsOtherLabel) penalty += 10000;
+      if (penalty < fallbackScore) {
+        fallbackScore = penalty;
+        fallback = cand;
+      }
+    }
+  }
+  return fallback;
+}
+
+function pickLabelAndCalloutPosition(
+  edgeId: string,
   pieces: RoutePiece[],
   fallbackWaypoints: Point[],
   boxes: CardBox[],
-  usedLabels: Point[]
-): Point {
+  allSegments: EdgeSegmentInfo[],
+  junctions: Point[],
+  handleAnchors: Point[],
+  usedLabelRects: LabelRect[]
+): { x: number; y: number; space: LabelSpace; onEdgeClear: boolean; calloutPos: Point | null } {
   let bestPos: Point =
     fallbackWaypoints.length >= 2
       ? {
@@ -690,27 +1085,68 @@ function pickLabelPosition(
           y: (fallbackWaypoints[0].y + fallbackWaypoints[fallbackWaypoints.length - 1].y) / 2,
         }
       : fallbackWaypoints[0] ?? { x: 0, y: 0 };
+  let bestTangent: Point =
+    fallbackWaypoints.length >= 2
+      ? unitVec({
+          x: fallbackWaypoints[fallbackWaypoints.length - 1].x - fallbackWaypoints[0].x,
+          y: fallbackWaypoints[fallbackWaypoints.length - 1].y - fallbackWaypoints[0].y,
+        })
+      : { x: 1, y: 0 };
+
+  const initEval = computeEffectiveSpaceAtPoint(
+    bestPos,
+    edgeId,
+    boxes,
+    allSegments,
+    junctions,
+    handleAnchors,
+    usedLabelRects
+  );
+  let bestSpace = initEval.space;
+  let bestOnEdgeClear = initEval.onEdgeClear;
   let bestScore = -Infinity;
 
-  const evaluateCandidate = (candidate: Point, segLen: number, centerDist: number, bonus = 0) => {
-    const insideCard = boxes.some(
-      (box) =>
-        candidate.x >= box.x - 24 &&
-        candidate.x <= box.x + box.w + 24 &&
-        candidate.y >= box.y - 16 &&
-        candidate.y <= box.y + box.h + 16
+  const evaluateCandidate = (
+    candidate: Point,
+    tangent: Point,
+    segLen: number,
+    centerDist: number,
+    bonus = 0
+  ) => {
+    const { space, onEdgeClear } = computeEffectiveSpaceAtPoint(
+      candidate,
+      edgeId,
+      boxes,
+      allSegments,
+      junctions,
+      handleAnchors,
+      usedLabelRects
     );
-    const nearOtherLabel = usedLabels.some(
-      (lbl) => Math.abs(lbl.x - candidate.x) < 76 && Math.abs(lbl.y - candidate.y) < 28
-    );
+    const insideCard =
+      space.w < 8 ||
+      space.h < 8 ||
+      boxes.some(
+        (box) =>
+          candidate.x >= box.x - 4 &&
+          candidate.x <= box.x + box.w + 4 &&
+          candidate.y >= box.y - 4 &&
+          candidate.y <= box.y + box.h + 4
+      );
+    const fitsWide = space.w >= 96 && space.h >= 24 ? 120 : 0;
+    const fitsSquare = space.w >= 44 && space.h >= 44 ? 60 : 0;
+    const spaceBonus =
+      Math.min(space.w, 120) * 1.4 + Math.min(space.h, 52) * 0.9 + fitsWide + fitsSquare;
 
-    let score = segLen + bonus - centerDist * 30;
-    if (insideCard) score -= 10000;
-    if (nearOtherLabel) score -= 600;
+    let score = segLen + bonus + spaceBonus - centerDist * 30;
+    if (onEdgeClear) score += 2000;
+    if (insideCard) score -= 12000;
 
     if (score > bestScore) {
       bestScore = score;
       bestPos = candidate;
+      bestTangent = tangent;
+      bestSpace = space;
+      bestOnEdgeClear = onEdgeClear;
     }
   };
 
@@ -722,13 +1158,12 @@ function pickLabelPosition(
         arcLen += Math.hypot(sampled[i + 1].x - sampled[i].x, sampled[i + 1].y - sampled[i].y);
       }
       if (arcLen < 12) continue;
-      for (const t of [0.5, 0.38, 0.62, 0.28, 0.72]) {
-        evaluateCandidate(
-          evalCubicAt(piece.curve, t),
-          arcLen,
-          Math.abs(t - 0.5),
-          pieces.length === 1 ? 20 : 0
-        );
+      for (const t of [0.5, 0.38, 0.62, 0.28, 0.72, 0.18, 0.82]) {
+        const pt = evalCubicAt(piece.curve, t);
+        const pBefore = evalCubicAt(piece.curve, Math.max(0, t - 0.03));
+        const pAfter = evalCubicAt(piece.curve, Math.min(1, t + 0.03));
+        const tangent = unitVec({ x: pAfter.x - pBefore.x, y: pAfter.y - pBefore.y });
+        evaluateCandidate(pt, tangent, arcLen, Math.abs(t - 0.5), pieces.length === 1 ? 20 : 0);
       }
     } else {
       const pts = piece.points;
@@ -736,10 +1171,12 @@ function pickLabelPosition(
         const a = pts[i];
         const b = pts[i + 1];
         const len = Math.hypot(b.x - a.x, b.y - a.y);
-        if (len < 12) continue;
-        for (const f of [0.5, 0.35, 0.65, 0.25, 0.75]) {
+        if (len < 10) continue;
+        const tangent = unitVec({ x: b.x - a.x, y: b.y - a.y });
+        for (const f of [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85]) {
           evaluateCandidate(
             { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f },
+            tangent,
             len,
             Math.abs(f - 0.5),
             0
@@ -749,8 +1186,45 @@ function pickLabelPosition(
     }
   }
 
-  usedLabels.push(bestPos);
-  return { x: Math.round(bestPos.x), y: Math.round(bestPos.y) };
+  const roundedPos = { x: Math.round(bestPos.x), y: Math.round(bestPos.y) };
+  const needsCallout = !bestOnEdgeClear || bestSpace.w < 16 || bestSpace.h < 16;
+  const calloutPos = needsCallout
+    ? findExternalCalloutPosition(
+        roundedPos,
+        bestTangent,
+        edgeId,
+        boxes,
+        allSegments,
+        junctions,
+        handleAnchors,
+        usedLabelRects
+      )
+    : null;
+
+  if (needsCallout && calloutPos) {
+    usedLabelRects.push({ x: calloutPos.x, y: calloutPos.y, w: 92, h: 28 });
+  } else {
+    const estW =
+      bestSpace.w >= 96 && bestSpace.h >= 24
+        ? 94
+        : bestSpace.w >= 44 && bestSpace.h >= 44
+        ? 44
+        : bestSpace.w >= 36 && bestSpace.h >= 20
+        ? 36
+        : bestSpace.w >= 26 && bestSpace.h >= 20
+        ? 30
+        : 18;
+    const estH = bestSpace.w >= 44 && bestSpace.h >= 44 && bestSpace.w < 94 ? 44 : 24;
+    usedLabelRects.push({ x: roundedPos.x, y: roundedPos.y, w: estW, h: estH });
+  }
+
+  return {
+    x: roundedPos.x,
+    y: roundedPos.y,
+    space: bestSpace,
+    onEdgeClear: bestOnEdgeClear,
+    calloutPos,
+  };
 }
 
 export function computeSmartEdgeRoutes(
@@ -1662,10 +2136,31 @@ export function computeSmartEdgeRoutes(
     });
   }
 
-  // Pass 2: Smooth corner-free curve generation respecting all active trunk merge junctions
-  const routedSegments: { edgeId: string; source: string; target: string; a: Point; b: Point }[] =
-    [];
-  const usedLabels: Point[] = [];
+  // Pass 2: Smooth corner-free curve generation & global junction/crossing collection
+  const routedSegments: EdgeSegmentInfo[] = [];
+  const crossingPoints: Point[] = [];
+  const trimJunctionPoints: Point[] = [];
+  const handleAnchors: Point[] = [];
+
+  interface PendingRouteRecord {
+    edgeId: string;
+    path: string;
+    fullPath: string;
+    waypoints: Point[];
+    trimmedWaypoints: Point[];
+    pieces: RoutePiece[];
+    fullPieces: RoutePiece[];
+    curve: CubicSegment | null;
+    fullCurve: CubicSegment | null;
+    trimmedAtStart: boolean;
+    trimmedAtEnd: boolean;
+    junctionPoints: Point[];
+    crossings: number;
+    labelPieces: RoutePiece[];
+    labelFallback: Point[];
+  }
+
+  const pendingRoutes: PendingRouteRecord[] = [];
 
   for (const entry of staged) {
     const {
@@ -1681,20 +2176,33 @@ export function computeSmartEdgeRoutes(
       startTrunkDir,
       endTrunkDir,
     } = entry;
-    const { edge, srcSide, tgtSide } = item;
+    const { edge, srcSide, tgtSide, srcAnchor, tgtAnchor } = item;
+    handleAnchors.push(srcAnchor, tgtAnchor);
 
     if (isDirectStraight) {
       const directPath = buildSvgPathFromWaypoints(baseTrimmed, 'straight');
       const directPieces: RoutePiece[] = [{ kind: 'poly', points: baseTrimmed }];
-      const labelPos = pickLabelPosition(directPieces, baseTrimmed, boxes, usedLabels);
+      let directCrossings = 0;
+      const a = baseTrimmed[0];
+      const b = baseTrimmed[1];
+      for (const prevSeg of routedSegments) {
+        if (prevSeg.source !== edge.source && prevSeg.target !== edge.target) {
+          const hit = getSegmentIntersection(a, b, prevSeg.a, prevSeg.b);
+          if (hit) {
+            directCrossings += 1;
+            crossingPoints.push(hit);
+          }
+        }
+      }
       routedSegments.push({
         edgeId: edge.id,
         source: edge.source,
         target: edge.target,
-        a: baseTrimmed[0],
-        b: baseTrimmed[1],
+        a,
+        b,
       });
-      results.set(edge.id, {
+      pendingRoutes.push({
+        edgeId: edge.id,
         path: directPath,
         fullPath: directPath,
         waypoints: fullWaypoints,
@@ -1706,9 +2214,9 @@ export function computeSmartEdgeRoutes(
         trimmedAtStart: false,
         trimmedAtEnd: false,
         junctionPoints: [],
-        labelX: labelPos.x,
-        labelY: labelPos.y,
-        crossings: 0,
+        crossings: directCrossings,
+        labelPieces: directPieces,
+        labelFallback: baseTrimmed,
       });
       continue;
     }
@@ -1740,8 +2248,8 @@ export function computeSmartEdgeRoutes(
     const fullPath = buildPathFromPieces(finalFullPieces, effectiveType);
 
     if (isCollapsed || baseTrimmed.length < 2) {
-      const labelPos = pickLabelPosition(finalFullPieces, fullWaypoints, boxes, usedLabels);
-      results.set(edge.id, {
+      pendingRoutes.push({
+        edgeId: edge.id,
         path: '',
         fullPath,
         waypoints: fullWaypoints,
@@ -1753,9 +2261,9 @@ export function computeSmartEdgeRoutes(
         trimmedAtStart,
         trimmedAtEnd,
         junctionPoints: [],
-        labelX: labelPos.x,
-        labelY: labelPos.y,
         crossings: 0,
+        labelPieces: finalFullPieces,
+        labelFallback: fullWaypoints,
       });
       continue;
     }
@@ -1766,6 +2274,12 @@ export function computeSmartEdgeRoutes(
     ]);
 
     let trimmedWaypoints = injectHubsAlongPolyline(baseTrimmed, relevantHubs);
+    if (trimmedAtStart && trimmedWaypoints.length > 0) {
+      trimJunctionPoints.push(trimmedWaypoints[0]);
+    }
+    if (trimmedAtEnd && trimmedWaypoints.length > 0) {
+      trimJunctionPoints.push(trimmedWaypoints[trimmedWaypoints.length - 1]);
+    }
 
     if (allowSmoothCurve && edge.type === 'straight' && trimmedWaypoints.length >= 3) {
       const hasHubOnInterior = trimmedWaypoints
@@ -1907,12 +2421,12 @@ export function computeSmartEdgeRoutes(
       const a = crossSamples[i];
       const b = crossSamples[i + 1];
       for (const prevSeg of routedSegments) {
-        if (
-          prevSeg.source !== edge.source &&
-          prevSeg.target !== edge.target &&
-          segmentsProperlyCross(a, b, prevSeg.a, prevSeg.b)
-        ) {
-          crossings += 1;
+        if (prevSeg.source !== edge.source && prevSeg.target !== edge.target) {
+          const hit = getSegmentIntersection(a, b, prevSeg.a, prevSeg.b);
+          if (hit) {
+            crossings += 1;
+            crossingPoints.push(hit);
+          }
         }
       }
       routedSegments.push({
@@ -1927,9 +2441,9 @@ export function computeSmartEdgeRoutes(
     const branchCurve =
       finalPieces.length === 1 && finalPieces[0].kind === 'cubic' ? finalPieces[0].curve : null;
     const path = buildPathFromPieces(finalPieces, effectiveType);
-    const labelPos = pickLabelPosition(finalPieces, trimmedWaypoints, boxes, usedLabels);
 
-    results.set(edge.id, {
+    pendingRoutes.push({
+      edgeId: edge.id,
       path,
       fullPath,
       waypoints: fullWaypoints,
@@ -1940,10 +2454,53 @@ export function computeSmartEdgeRoutes(
       fullCurve,
       trimmedAtStart,
       trimmedAtEnd,
-      junctionPoints: [],
+      junctionPoints: relevantHubs,
+      crossings,
+      labelPieces: finalPieces,
+      labelFallback: trimmedWaypoints,
+    });
+  }
+
+  // Pass 3: Global junction-aware & obstruction-free edge label and callout placement
+  const allJunctions = deduplicatePoints([
+    ...Array.from(mergeHubsByOutStyle.values()).flat(),
+    ...Array.from(mergeHubsByInStyle.values()).flat(),
+    ...trimJunctionPoints,
+    ...crossingPoints,
+  ]);
+  const dedupedHandles = deduplicatePoints(handleAnchors);
+  const usedLabelRects: LabelRect[] = [];
+
+  for (const rec of pendingRoutes) {
+    const labelPos = pickLabelAndCalloutPosition(
+      rec.edgeId,
+      rec.labelPieces,
+      rec.labelFallback,
+      boxes,
+      routedSegments,
+      allJunctions,
+      dedupedHandles,
+      usedLabelRects
+    );
+
+    results.set(rec.edgeId, {
+      path: rec.path,
+      fullPath: rec.fullPath,
+      waypoints: rec.waypoints,
+      trimmedWaypoints: rec.trimmedWaypoints,
+      pieces: rec.pieces,
+      fullPieces: rec.fullPieces,
+      curve: rec.curve,
+      fullCurve: rec.fullCurve,
+      trimmedAtStart: rec.trimmedAtStart,
+      trimmedAtEnd: rec.trimmedAtEnd,
+      junctionPoints: rec.junctionPoints,
       labelX: labelPos.x,
       labelY: labelPos.y,
-      crossings,
+      labelSpace: labelPos.space,
+      labelOnEdgeClear: labelPos.onEdgeClear,
+      calloutPos: labelPos.calloutPos,
+      crossings: rec.crossings,
     });
   }
 

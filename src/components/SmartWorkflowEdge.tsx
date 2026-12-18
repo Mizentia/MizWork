@@ -6,8 +6,11 @@ import {
   getSmoothStepPath,
   type EdgeProps,
 } from '@xyflow/react';
+import { Check } from 'lucide-react';
+import { useAnimationStore } from '../store/useAnimationStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { WorkflowEdge } from '../types/workflow';
+import { getEffectivePermissions } from '../utils/shareLink';
 import {
   buildPathFromPieces,
   type RoutedEdgeResult,
@@ -17,6 +20,41 @@ import { WorkflowProgressContext } from '../utils/workflowProgressContext';
 export const EDGE_RECONNECT_RADIUS = 12;
 
 export const SmartEdgeRoutesContext = createContext<Map<string, RoutedEdgeResult>>(new Map());
+
+export type EdgeBadgeTier = 'wide' | 'square' | 'percent' | 'ready_dot' | 'dot' | 'callout';
+
+export function resolveEdgeBadgeLayout(
+  availW: number,
+  availH: number,
+  hasUserLabel: boolean,
+  hasProgress: boolean,
+  onEdgeClear = true,
+  hasCalloutPos = false
+): EdgeBadgeTier {
+  if (!onEdgeClear && hasCalloutPos) {
+    return 'callout';
+  }
+  const wideMinW = hasUserLabel && hasProgress ? 116 : hasProgress ? 94 : 72;
+  if (availW >= wideMinW && availH >= 24) {
+    return 'wide';
+  }
+  if (availW >= 44 && availH >= 44) {
+    return 'square';
+  }
+  if (hasProgress && availW >= 36 && availH >= 20) {
+    return 'percent';
+  }
+  if (availW >= 26 && availH >= 20) {
+    return 'ready_dot';
+  }
+  if (availW >= 16 && availH >= 16) {
+    return 'dot';
+  }
+  if (hasCalloutPos) {
+    return 'callout';
+  }
+  return 'dot';
+}
 
 function shiftAnchor(
   x: number,
@@ -49,12 +87,16 @@ function SmartWorkflowEdgeComponent({
 }: EdgeProps<WorkflowEdge>) {
   const routeMap = useContext(SmartEdgeRoutesContext);
   const progressCtx = useContext(WorkflowProgressContext);
+  const animationsActive = useAnimationStore((s) => s.animationsActive);
+  const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const route = routeMap.get(id);
   const rawUid = useId().replace(/:/g, '');
   const maskId = `mw-edge-mask-${rawUid}`;
   const arrowMarkerId = `mw-edge-arrow-${rawUid}`;
   const progressPathRef = useRef<SVGPathElement>(null);
   const [frontierPt, setFrontierPt] = useState<{ x: number; y: number } | null>(null);
+  const perms = getEffectivePermissions(sharedSession);
+  const canInspectEdge = perms.allowInspectDetails || perms.allowEditCards;
 
   let edgePath = '';
   let labelX = (sourceX + targetX) / 2;
@@ -111,6 +153,13 @@ function SmartWorkflowEdgeComponent({
   const isComplete = Boolean(srcCompletion?.isComplete);
   const isPartial = progress > 0 && progress < 100;
   const isAnimatedFlow = animated !== false;
+  const shouldAnimateEdge = isAnimatedFlow && animationsActive;
+  const progressDashStyle = {
+    strokeDasharray: `${progress} 102`,
+    ...(animationsActive
+      ? { transition: 'stroke-dasharray 320ms cubic-bezier(0.22, 1, 0.36, 1)' }
+      : {}),
+  };
 
   useLayoutEffect(() => {
     if (!edgePath || !isPartial) {
@@ -163,8 +212,10 @@ function SmartWorkflowEdgeComponent({
   const isStartTrimmed = Boolean(route?.trimmedAtStart && !selected);
   const isEndTrimmed = Boolean(route?.trimmedAtEnd && !selected);
 
-  const hasUserLabel = Boolean(label);
-  const showAutoBadge = !hasUserLabel && Boolean(edgePath) && progress > 0;
+  const labelText = typeof label === 'string' ? label.trim() : '';
+  const hasUserLabel = Boolean(labelText);
+  const hasProgress = progress > 0;
+  const showAutoBadge = !hasUserLabel && Boolean(edgePath) && hasProgress;
   const resolvedMarkerEnd =
     showMarkerEnd && isComplete && !selected && !customStroke
       ? `url(#${arrowMarkerId})`
@@ -172,13 +223,72 @@ function SmartWorkflowEdgeComponent({
       ? markerEnd
       : undefined;
 
+  const rawDx = Math.abs(targetX - sourceX);
+  const rawDy = Math.abs(targetY - sourceY);
+  const availSpace = route?.labelSpace ?? (
+    sourcePosition === Position.Left || sourcePosition === Position.Right
+      ? { w: Math.max(0, Math.round(rawDx - 12)), h: Math.max(56, Math.round(rawDy + 44)) }
+      : { w: Math.max(120, Math.round(rawDx + 80)), h: Math.max(0, Math.round(rawDy - 12)) }
+  );
+
+  const onEdgeClear = route ? route.labelOnEdgeClear : true;
+  const calloutPos = route?.calloutPos ?? null;
+  const badgeTier = resolveEdgeBadgeLayout(
+    availSpace.w,
+    availSpace.h,
+    hasUserLabel,
+    hasProgress,
+    onEdgeClear,
+    Boolean(calloutPos)
+  );
+  const isCallout = badgeTier === 'callout' && Boolean(calloutPos);
+  const renderX = isCallout && calloutPos ? calloutPos.x : labelX;
+  const renderY = isCallout && calloutPos ? calloutPos.y : labelY;
+
+  let calloutLeader: {
+    linePath: string;
+    arrowPoints: string;
+  } | null = null;
+  if (isCallout && calloutPos && (hasUserLabel || showAutoBadge) && edgePath) {
+    const dx = labelX - calloutPos.x;
+    const dy = labelY - calloutPos.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist >= 8) {
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const px = -uy;
+      const py = ux;
+      const tipX = labelX - ux * 3.5;
+      const tipY = labelY - uy * 3.5;
+      const baseX = tipX - ux * 6.5;
+      const baseY = tipY - uy * 6.5;
+      const leftX = baseX + px * 3.2;
+      const leftY = baseY + py * 3.2;
+      const rightX = baseX - px * 3.2;
+      const rightY = baseY - py * 3.2;
+      const lineEndX = baseX + ux * 1.5;
+      const lineEndY = baseY + uy * 1.5;
+      calloutLeader = {
+        linePath: `M ${calloutPos.x.toFixed(1)} ${calloutPos.y.toFixed(1)} L ${lineEndX.toFixed(1)} ${lineEndY.toFixed(1)}`,
+        arrowPoints: `${tipX.toFixed(1)},${tipY.toFixed(1)} ${leftX.toFixed(1)},${leftY.toFixed(1)} ${rightX.toFixed(1)},${rightY.toFixed(1)}`,
+      };
+    }
+  }
+
+  const fullTooltip = [
+    hasUserLabel ? labelText : null,
+    hasProgress ? (isComplete ? 'Ready 100%' : `${progress}% Complete`) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <>
       {edgePath && (
-        <g style={{ opacity: style?.opacity, transition: style?.transition }}>
-          {(progress > 0 || (isComplete && !selected && !customStroke)) && (
+        <g style={{ opacity: style?.opacity, transition: animationsActive ? style?.transition : undefined }}>
+          {((hasProgress && shouldAnimateEdge) || (isComplete && !selected && !customStroke)) && (
             <defs>
-              {progress > 0 && (
+              {hasProgress && shouldAnimateEdge && (
                 <mask
                   id={maskId}
                   maskUnits="userSpaceOnUse"
@@ -194,8 +304,8 @@ function SmartWorkflowEdgeComponent({
                     stroke="#ffffff"
                     strokeWidth={14}
                     strokeLinecap="round"
-                    strokeDasharray={`${progress} 102`}
-                    style={{ transition: 'stroke-dasharray 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+                    className="mizwork-edge-static"
+                    style={progressDashStyle}
                   />
                 </mask>
               )}
@@ -220,11 +330,28 @@ function SmartWorkflowEdgeComponent({
             path={edgePath}
             markerEnd={resolvedMarkerEnd}
             style={trackStyle}
-            className="mizwork-edge-track"
+            className={
+              hasProgress
+                ? 'mizwork-edge-track mizwork-edge-track--solid'
+                : 'mizwork-edge-track mizwork-edge-track--idle-dash'
+            }
             interactionWidth={24}
           />
 
-          {progress > 0 && (
+          {/* 0% Pending flow: gentle mini guiding bubble on active rail only while idle */}
+          {!hasProgress && shouldAnimateEdge && !selected && (
+            <g pointerEvents="none">
+              <circle
+                r={2.2}
+                fill={activeColor}
+                fillOpacity={0.72}
+              >
+                <animateMotion dur="2.6s" repeatCount="indefinite" path={edgePath} />
+              </circle>
+            </g>
+          )}
+
+          {hasProgress && (
             <g pointerEvents="none">
               {/* Soft glow halo along completed section */}
               <path
@@ -235,8 +362,8 @@ function SmartWorkflowEdgeComponent({
                 strokeWidth={selected ? 7.5 : 6}
                 strokeOpacity={isComplete ? 0.22 : 0.18}
                 strokeLinecap="round"
-                strokeDasharray={`${progress} 102`}
-                style={{ transition: 'stroke-dasharray 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+                className="mizwork-edge-static"
+                style={progressDashStyle}
               />
 
               {/* Crisp progress fill */}
@@ -248,19 +375,19 @@ function SmartWorkflowEdgeComponent({
                 stroke={activeColor}
                 strokeWidth={selected ? 3.2 : 2.6}
                 strokeLinecap="round"
-                strokeDasharray={`${progress} 102`}
-                style={{ transition: 'stroke-dasharray 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+                className="mizwork-edge-static"
+                style={progressDashStyle}
               />
 
-              {/* Animated energy stream inside the completed segment */}
-              {isAnimatedFlow && (
+              {/* Animated sleek droplets inside the completed segment (idle-only) */}
+              {shouldAnimateEdge && (
                 <g mask={`url(#${maskId})`}>
                   <path
                     d={edgePath}
                     fill="none"
                     stroke="#ffffff"
-                    strokeOpacity={isComplete ? 0.78 : 0.72}
-                    strokeWidth={isComplete ? 2.2 : 1.9}
+                    strokeOpacity={isComplete ? 0.85 : 0.78}
+                    strokeWidth={isComplete ? 2.1 : 1.8}
                     strokeLinecap="round"
                     className="mizwork-edge-stream"
                   />
@@ -270,14 +397,16 @@ function SmartWorkflowEdgeComponent({
               {/* Partial readiness frontier beacon */}
               {isPartial && frontierPt && (
                 <g>
-                  <circle
-                    cx={frontierPt.x}
-                    cy={frontierPt.y}
-                    r={6.5}
-                    fill={activeColor}
-                    className={isAnimatedFlow ? 'mizwork-frontier-halo' : undefined}
-                    fillOpacity={0.28}
-                  />
+                  {shouldAnimateEdge && (
+                    <circle
+                      cx={frontierPt.x}
+                      cy={frontierPt.y}
+                      r={6.5}
+                      fill={activeColor}
+                      className="mizwork-frontier-halo"
+                      fillOpacity={0.28}
+                    />
+                  )}
                   <circle
                     cx={frontierPt.x}
                     cy={frontierPt.y}
@@ -289,8 +418,8 @@ function SmartWorkflowEdgeComponent({
                 </g>
               )}
 
-              {/* 100% Complete: smooth traveling pulse + target arrival ring */}
-              {isComplete && isAnimatedFlow && (
+              {/* 100% Complete: smooth staggered glowing bubbles & target arrival ring while idle */}
+              {isComplete && shouldAnimateEdge && (
                 <>
                   <circle
                     r={3.3}
@@ -298,7 +427,16 @@ function SmartWorkflowEdgeComponent({
                     stroke={activeColor}
                     strokeWidth={1.6}
                   >
-                    <animateMotion dur="1.75s" repeatCount="indefinite" path={edgePath} />
+                    <animateMotion dur="2.0s" repeatCount="indefinite" path={edgePath} />
+                  </circle>
+                  <circle
+                    r={2.1}
+                    fill="#ffffff"
+                    stroke={activeColor}
+                    strokeWidth={1.3}
+                    opacity={0.85}
+                  >
+                    <animateMotion dur="2.0s" begin="1.0s" repeatCount="indefinite" path={edgePath} />
                   </circle>
                   {!isEndTrimmed && (
                     <circle
@@ -313,6 +451,34 @@ function SmartWorkflowEdgeComponent({
                   )}
                 </>
               )}
+            </g>
+          )}
+
+          {/* External callout leader pointer pointing cleanly to constrained edge/junction */}
+          {calloutLeader && (
+            <g pointerEvents="none">
+              <path
+                d={calloutLeader.linePath}
+                fill="none"
+                stroke={activeColor}
+                strokeWidth={1.35}
+                strokeOpacity={0.78}
+                className="mizwork-edge-callout-leader"
+                style={{ strokeDasharray: '3 2.5' }}
+              />
+              <polygon
+                points={calloutLeader.arrowPoints}
+                fill={activeColor}
+                fillOpacity={0.92}
+              />
+              <circle
+                cx={labelX}
+                cy={labelY}
+                r={2.8}
+                fill={activeColor}
+                stroke="#ffffff"
+                strokeWidth={1.2}
+              />
             </g>
           )}
         </g>
@@ -334,21 +500,47 @@ function SmartWorkflowEdgeComponent({
       {(hasUserLabel || showAutoBadge) && (
         <EdgeLabelRenderer>
           <div
+            title={fullTooltip}
             onClick={
-              edgePath
-                ? undefined
-                : () => useWorkflowStore.getState().setSelectedEdgeId(id)
+              canInspectEdge
+                ? (e) => {
+                    e.stopPropagation();
+                    useWorkflowStore.getState().setSelectedEdgeId(id);
+                  }
+                : undefined
             }
             style={{
               position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-              pointerEvents: edgePath ? 'none' : 'all',
+              transform: `translate(-50%, -50%) translate(${renderX}px, ${renderY}px)`,
+              pointerEvents: canInspectEdge ? 'all' : 'none',
+              zIndex: selected ? 20 : isCallout ? 12 : 6,
+              maxWidth:
+                badgeTier === 'dot'
+                  ? 16
+                  : badgeTier === 'ready_dot'
+                  ? Math.max(26, Math.min(42, availSpace.w))
+                  : badgeTier === 'percent'
+                  ? Math.max(34, Math.min(48, availSpace.w))
+                  : badgeTier === 'square'
+                  ? Math.max(42, Math.min(68, availSpace.w))
+                  : isCallout
+                  ? 180
+                  : Math.min(184, Math.max(88, availSpace.w)),
               opacity: style?.opacity,
-              transition: style?.transition,
             }}
-            className={`nodrag nopan inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold shadow-sm transition-colors ${
-              edgePath ? '' : 'cursor-pointer '
-            }${
+            className={`nodrag nopan inline-flex items-center justify-center border font-semibold ${
+              isCallout ? 'shadow-md ring-1 ring-slate-900/5 dark:ring-white/10 ' : 'shadow-sm '
+            }${canInspectEdge ? 'cursor-pointer ' : ''}${
+              badgeTier === 'dot'
+                ? 'h-3.5 w-3.5 rounded-full p-0'
+                : badgeTier === 'ready_dot'
+                ? 'flex-col gap-0.5 rounded-md px-1 py-0.5 text-[7.5px] leading-none'
+                : badgeTier === 'percent'
+                ? 'rounded-md px-1.5 py-0.5 text-[9px] leading-none'
+                : badgeTier === 'square'
+                ? 'min-w-[42px] flex-col gap-0.5 rounded-lg px-1.5 py-1 text-center text-[9.5px] leading-tight'
+                : 'gap-1.5 rounded-md px-2 py-0.5 text-[11px]'
+            } ${
               selected
                 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/90 dark:text-indigo-200'
                 : isComplete
@@ -356,26 +548,100 @@ function SmartWorkflowEdgeComponent({
                 : 'border-slate-300/90 bg-white/95 text-slate-800 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-100'
             }`}
           >
-            {hasUserLabel && <span>{label}</span>}
-            {progress > 0 && (
-              <span
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold leading-none ${
-                  isComplete
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
-                    : 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300'
-                }`}
-              >
+            {badgeTier === 'dot' ? (
+              isComplete ? (
+                <Check className="h-2.5 w-2.5 text-emerald-600 dark:text-emerald-300" />
+              ) : (
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    isComplete
-                      ? 'bg-emerald-500'
-                      : isAnimatedFlow
-                      ? 'animate-pulse bg-indigo-500'
-                      : 'bg-indigo-500'
+                  className={`h-2 w-2 rounded-full ${
+                    hasProgress ? 'bg-indigo-500' : 'bg-slate-400'
                   }`}
                 />
-                {isComplete ? (hasUserLabel ? '100%' : 'Ready 100%') : `${progress}%`}
+              )
+            ) : badgeTier === 'ready_dot' ? (
+              hasProgress ? (
+                <>
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isComplete ? 'bg-emerald-500' : 'bg-indigo-500'
+                    }`}
+                  />
+                  <span className="max-w-full truncate font-bold">
+                    {hasUserLabel ? labelText : isComplete ? 'Ready' : 'Step'}
+                  </span>
+                </>
+              ) : (
+                <span className="max-w-full truncate">{labelText}</span>
+              )
+            ) : badgeTier === 'percent' ? (
+              <span
+                className={`font-extrabold tabular-nums ${
+                  isComplete
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : 'text-indigo-600 dark:text-indigo-300'
+                }`}
+              >
+                {progress}%
               </span>
+            ) : badgeTier === 'square' ? (
+              <>
+                {hasProgress && (
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      isComplete
+                        ? 'bg-emerald-500'
+                        : shouldAnimateEdge
+                        ? 'animate-pulse bg-indigo-500'
+                        : 'bg-indigo-500'
+                    }`}
+                  />
+                )}
+                {hasUserLabel && (
+                  <span className="line-clamp-2 max-w-full break-words text-[9.5px] font-bold leading-tight">
+                    {labelText}
+                  </span>
+                )}
+                {hasProgress && !hasUserLabel && (
+                  <span className="text-[9.5px] font-bold leading-none">
+                    {isComplete ? 'Ready' : 'Step'}
+                  </span>
+                )}
+                {hasProgress && (
+                  <span
+                    className={`rounded px-1 py-0.5 text-[9px] font-extrabold leading-none tabular-nums ${
+                      isComplete
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                        : 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300'
+                    }`}
+                  >
+                    {progress}%
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                {hasUserLabel && <span className="truncate">{labelText}</span>}
+                {hasProgress && (
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold leading-none ${
+                      isComplete
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                        : 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        isComplete
+                          ? 'bg-emerald-500'
+                          : shouldAnimateEdge
+                          ? 'animate-pulse bg-indigo-500'
+                          : 'bg-indigo-500'
+                      }`}
+                    />
+                    {isComplete ? (hasUserLabel ? '100%' : 'Ready 100%') : `${progress}%`}
+                  </span>
+                )}
+              </>
             )}
           </div>
         </EdgeLabelRenderer>

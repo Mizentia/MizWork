@@ -22,6 +22,7 @@ import {
   Target,
 } from 'lucide-react';
 import { getCardTemplate, NOTE_TONE_META } from '../config/cardTemplates';
+import { releaseAnimationLock, setAnimationLock } from '../store/useAnimationStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { getEffectivePermissions } from '../utils/shareLink';
 import { ContextMenu } from './ContextMenu';
@@ -145,9 +146,24 @@ export function BoardView() {
   }, []);
 
   useEffect(() => {
+    setAnimationLock('board-drag', Boolean(activeDrag));
+  }, [activeDrag]);
+
+  useEffect(() => {
+    setAnimationLock('board-pan', isPanning);
+  }, [isPanning]);
+
+  useEffect(() => {
+    setAnimationLock('board-menu', Boolean(contextMenu));
+  }, [contextMenu]);
+
+  useEffect(() => {
     window.addEventListener('beforeunload', flushScroll);
     window.addEventListener('pagehide', flushScroll);
     return () => {
+      releaseAnimationLock('board-drag');
+      releaseAnimationLock('board-pan');
+      releaseAnimationLock('board-menu');
       activePointerCleanupRef.current?.();
       if (touchPressTimerRef.current !== null) {
         window.clearTimeout(touchPressTimerRef.current);
@@ -717,7 +733,10 @@ export function BoardView() {
     activeDrag?.kind === 'column' ? COLUMN_META.get(activeDrag.status) ?? null : null;
 
   return (
-    <div className="flex h-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <div
+      data-board-interacting={activeDrag || isPanning ? 'true' : undefined}
+      className="flex h-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950"
+    >
       {hasActiveFilter && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-indigo-50/70 px-3 py-2 text-xs text-slate-700 sm:px-6 dark:border-slate-800 dark:bg-indigo-950/30 dark:text-slate-200">
           <span>
@@ -1185,7 +1204,7 @@ export function BoardView() {
             top: activeDrag.y - activeDrag.offsetY,
             width: activeDrag.width,
           }}
-          className="animate-card-lift pointer-events-none fixed z-50 overflow-hidden rounded-xl border-2 border-indigo-500 bg-white/95 shadow-2xl shadow-indigo-500/25 backdrop-blur-md dark:border-indigo-400 dark:bg-slate-900/95 dark:shadow-indigo-950/70"
+          className="animate-card-lift pointer-events-none fixed z-50 overflow-hidden rounded-xl border-2 border-indigo-500 bg-white shadow-2xl shadow-indigo-500/25 sm:bg-white/95 sm:backdrop-blur-md dark:border-indigo-400 dark:bg-slate-900 sm:dark:bg-slate-900/95 dark:shadow-indigo-950/70"
         >
           <div
             className="h-1 w-full"
@@ -1220,7 +1239,7 @@ export function BoardView() {
       {activeDrag?.kind === 'column' && draggedColMeta && (
         <div
           style={{ left: activeDrag.x - 90, top: activeDrag.y - 20 }}
-          className="animate-card-lift pointer-events-none fixed z-50 flex items-center gap-2 rounded-xl border-2 border-indigo-500 bg-white/95 px-4 py-2 text-xs font-bold text-slate-800 shadow-2xl shadow-indigo-500/25 backdrop-blur-md dark:border-indigo-400 dark:bg-slate-900/95 dark:text-white dark:shadow-indigo-950/70"
+          className="animate-card-lift pointer-events-none fixed z-50 flex items-center gap-2 rounded-xl border-2 border-indigo-500 bg-white px-4 py-2 text-xs font-bold text-slate-800 shadow-2xl shadow-indigo-500/25 sm:bg-white/95 sm:backdrop-blur-md dark:border-indigo-400 dark:bg-slate-900 sm:dark:bg-slate-900/95 dark:text-white dark:shadow-indigo-950/70"
         >
           <span className={`h-2.5 w-2.5 rounded-full ${draggedColMeta.dot}`} />
           <span>{draggedColMeta.title}</span>
