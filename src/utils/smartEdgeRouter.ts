@@ -289,14 +289,7 @@ export function buildCubicSvgPath(curve: CubicSegment): string {
   return `M ${curve.p0.x.toFixed(1)} ${curve.p0.y.toFixed(1)} C ${curve.c1.x.toFixed(1)} ${curve.c1.y.toFixed(1)}, ${curve.c2.x.toFixed(1)} ${curve.c2.y.toFixed(1)}, ${curve.p1.x.toFixed(1)} ${curve.p1.y.toFixed(1)}`;
 }
 
-export function buildPathFromPieces(
-  rawPieces: RoutePiece[],
-  edgeType: string = 'smoothstep',
-  snapStart?: Point,
-  snapEnd?: Point
-): string {
-  if (rawPieces.length === 0) return '';
-
+function mergeConsecutivePolyPieces(rawPieces: RoutePiece[]): RoutePiece[] {
   const mergedPieces: RoutePiece[] = [];
   for (const piece of rawPieces) {
     if (piece.kind === 'cubic') {
@@ -326,8 +319,18 @@ export function buildPathFromPieces(
       }
     }
   }
+  return mergedPieces;
+}
 
-  const pieces = mergedPieces;
+export function buildPathFromPieces(
+  rawPieces: RoutePiece[],
+  edgeType: string = 'smoothstep',
+  snapStart?: Point,
+  snapEnd?: Point
+): string {
+  if (rawPieces.length === 0) return '';
+
+  const pieces = mergeConsecutivePolyPieces(rawPieces);
 
   if (snapStart && pieces.length > 0) {
     const first = pieces[0];
@@ -2338,6 +2341,14 @@ export function computeSmartEdgeRoutes(
   }
 
   const pendingRoutes: PendingRouteRecord[] = [];
+  interface RoundedHubRemap {
+    a: Point;
+    b: Point;
+    pt: Point;
+    dir: Point;
+  }
+  const roundedHubRemapOut = new Map<string, RoundedHubRemap[]>();
+  const roundedHubRemapIn = new Map<string, RoundedHubRemap[]>();
 
   for (const entry of staged) {
     const {
@@ -2453,6 +2464,35 @@ export function computeSmartEdgeRoutes(
     ]);
 
     let trimmedWaypoints = injectHubsAlongPolyline(baseTrimmed, relevantHubs);
+    let effStartTrunkDir = startTrunkDir;
+    let effEndTrunkDir = endTrunkDir;
+    let startRemapHub: Point | null = null;
+    let endRemapHub: Point | null = null;
+
+    if (trimmedAtStart && trimmedWaypoints.length >= 2) {
+      const startPt = trimmedWaypoints[0];
+      const remapOut = (roundedHubRemapOut.get(outStyleId) ?? []).find(
+        (m) => pointToSegmentDist(startPt, m.a, m.b) < 2
+      );
+      if (remapOut && Math.hypot(remapOut.pt.x - startPt.x, remapOut.pt.y - startPt.y) > 0.5) {
+        startRemapHub = startPt;
+        trimmedWaypoints = [remapOut.pt, ...trimmedWaypoints];
+        effStartTrunkDir = remapOut.dir;
+      }
+    }
+
+    if (trimmedAtEnd && trimmedWaypoints.length >= 2) {
+      const lastPt = trimmedWaypoints[trimmedWaypoints.length - 1];
+      const remapIn = (roundedHubRemapIn.get(inStyleId) ?? []).find(
+        (m) => pointToSegmentDist(lastPt, m.a, m.b) < 2
+      );
+      if (remapIn && Math.hypot(remapIn.pt.x - lastPt.x, remapIn.pt.y - lastPt.y) > 0.5) {
+        endRemapHub = lastPt;
+        trimmedWaypoints = [...trimmedWaypoints, remapIn.pt];
+        effEndTrunkDir = remapIn.dir;
+      }
+    }
+
     if (trimmedAtStart && trimmedWaypoints.length > 0) {
       trimJunctionPoints.push(trimmedWaypoints[0]);
     }
@@ -2487,16 +2527,20 @@ export function computeSmartEdgeRoutes(
       }
     }
 
-    const finalPieces: RoutePiece[] = [];
-    const crossSamples: Point[] = [];
+    const rawFinalPieces: RoutePiece[] = [];
 
     if (!allowSmoothCurve || trimmedWaypoints.length < 3) {
-      finalPieces.push({ kind: 'poly', points: trimmedWaypoints });
-      crossSamples.push(...trimmedWaypoints);
+      rawFinalPieces.push({ kind: 'poly', points: trimmedWaypoints });
     } else {
       const pinnedIndices: number[] = [];
       for (let i = 1; i < trimmedWaypoints.length - 1; i += 1) {
         const pt = trimmedWaypoints[i];
+        if (
+          (startRemapHub && Math.hypot(startRemapHub.x - pt.x, startRemapHub.y - pt.y) < 2) ||
+          (endRemapHub && Math.hypot(endRemapHub.x - pt.x, endRemapHub.y - pt.y) < 2)
+        ) {
+          continue;
+        }
         if (
           relevantHubs.some((hp) => Math.abs(hp.x - pt.x) < 2 && Math.abs(hp.y - pt.y) < 2)
         ) {
@@ -2513,12 +2557,11 @@ export function computeSmartEdgeRoutes(
         const subPts = trimmedWaypoints.slice(b0, b1 + 1);
 
         let builtCurve: CubicSegment | null = null;
-        let builtSampled: Point[] | null = null;
 
         if (subPts.length >= 3) {
           let prefStartDir: Point | undefined;
           if (b0 === 0) {
-            prefStartDir = trimmedAtStart ? startTrunkDir : getSideVector(srcSide);
+            prefStartDir = trimmedAtStart ? effStartTrunkDir : getSideVector(srcSide);
           } else {
             prefStartDir = unitVec({
               x: trimmedWaypoints[b0].x - trimmedWaypoints[b0 - 1].x,
@@ -2529,7 +2572,7 @@ export function computeSmartEdgeRoutes(
           let prefEndDir: Point | undefined;
           if (b1 === lastIdx) {
             if (trimmedAtEnd) {
-              prefEndDir = endTrunkDir;
+              prefEndDir = effEndTrunkDir;
             } else {
               const tgtOut = getSideVector(tgtSide);
               prefEndDir = { x: -tgtOut.x, y: -tgtOut.y };
@@ -2557,7 +2600,6 @@ export function computeSmartEdgeRoutes(
 
           if (triedAligned) {
             builtCurve = triedAligned.curve;
-            builtSampled = triedAligned.sampled;
           } else {
             const fbStartDir = b0 === 0 && !trimmedAtStart ? getSideVector(srcSide) : undefined;
             let fbEndDir: Point | undefined;
@@ -2580,18 +2622,65 @@ export function computeSmartEdgeRoutes(
             );
             if (triedFallback) {
               builtCurve = triedFallback.curve;
-              builtSampled = triedFallback.sampled;
             }
           }
         }
 
-        if (builtCurve && builtSampled) {
-          finalPieces.push({ kind: 'cubic', curve: builtCurve });
-          crossSamples.push(...(crossSamples.length === 0 ? builtSampled : builtSampled.slice(1)));
+        if (builtCurve) {
+          rawFinalPieces.push({ kind: 'cubic', curve: builtCurve });
         } else {
-          finalPieces.push({ kind: 'poly', points: subPts });
-          crossSamples.push(...(crossSamples.length === 0 ? subPts : subPts.slice(1)));
+          rawFinalPieces.push({ kind: 'poly', points: subPts });
         }
+      }
+    }
+
+    const finalPieces = mergeConsecutivePolyPieces(rawFinalPieces);
+
+    // Record exact rounded corner fillet entry/exit points so subsequent branches snap directly to the visible curve
+    if (effectiveType !== 'step' && effectiveType !== 'straight') {
+      for (let pIdx = 0; pIdx < finalPieces.length; pIdx += 1) {
+        const piece = finalPieces[pIdx];
+        if (piece.kind !== 'poly') continue;
+        const pts = simplifyOrthogonal(piece.points);
+        if (pts.length < 3) continue;
+        const isFirstPiece = pIdx === 0;
+        const isLastPiece = pIdx === finalPieces.length - 1;
+        const maxRadius = effectiveType === 'default' ? 40 : 32;
+
+        for (let i = 1; i < pts.length - 1; i += 1) {
+          const prev = pts[i - 1];
+          const curr = pts[i];
+          const next = pts[i + 1];
+          const len1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+          const len2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+          if (len1 < 1 || len2 < 1) continue;
+          const effLen1 = isFirstPiece && i === 1 && !trimmedAtStart ? Math.max(2, len1 - 6) : len1;
+          const effLen2 =
+            isLastPiece && i === pts.length - 2 && !trimmedAtEnd ? Math.max(2, len2 - 6) : len2;
+          const r = Math.min(maxRadius, effLen1 * 0.48, effLen2 * 0.48);
+          const inDir = { x: (curr.x - prev.x) / len1, y: (curr.y - prev.y) / len1 };
+          const outDir = { x: (next.x - curr.x) / len2, y: (next.y - curr.y) / len2 };
+          const pStart = { x: curr.x - inDir.x * r, y: curr.y - inDir.y * r };
+          const pEnd = { x: curr.x + outDir.x * r, y: curr.y + outDir.y * r };
+
+          const outRemaps = roundedHubRemapOut.get(outStyleId) ?? [];
+          outRemaps.push({ a: pStart, b: curr, pt: pStart, dir: inDir });
+          roundedHubRemapOut.set(outStyleId, outRemaps);
+
+          const inRemaps = roundedHubRemapIn.get(inStyleId) ?? [];
+          inRemaps.push({ a: curr, b: pEnd, pt: pEnd, dir: outDir });
+          roundedHubRemapIn.set(inStyleId, inRemaps);
+        }
+      }
+    }
+
+    const crossSamples: Point[] = [];
+    for (const piece of finalPieces) {
+      if (piece.kind === 'cubic') {
+        const sampled = sampleCubic(piece.curve, 14);
+        crossSamples.push(...(crossSamples.length === 0 ? sampled : sampled.slice(1)));
+      } else {
+        crossSamples.push(...(crossSamples.length === 0 ? piece.points : piece.points.slice(1)));
       }
     }
 
