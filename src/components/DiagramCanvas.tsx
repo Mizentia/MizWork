@@ -1478,7 +1478,7 @@ export function DiagramCanvas() {
               <button
                 type="button"
                 onClick={clearFilters}
-                className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300"
+                className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/75"
               >
                 Clear
               </button>
@@ -1660,7 +1660,7 @@ export function DiagramCanvas() {
                     key={type}
                     type="button"
                     onClick={() => handleQuickAdd(type)}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/60"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: defaultColor }} />
                     <span>{shortLabel}</span>
@@ -1686,7 +1686,7 @@ export function DiagramCanvas() {
           type="button"
           onClick={() => handleQuickAdd('task')}
           aria-label="Add new card"
-          className="fixed right-4 bottom-4 z-20 flex h-13 w-13 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xl shadow-indigo-600/30 transition hover:bg-indigo-700 active:scale-95 sm:hidden"
+          className="fixed right-4 bottom-4 z-20 flex h-13 w-13 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xl shadow-indigo-600/30 transition hover:bg-indigo-700 active:scale-95 sm:hidden dark:hover:bg-indigo-500"
         >
           <Plus className="h-6 w-6" />
         </button>

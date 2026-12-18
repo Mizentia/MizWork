@@ -162,7 +162,7 @@ export function EdgeInspector() {
               <button
                 type="button"
                 onClick={() => sourceNode && setSelectedNodeId(sourceNode.id)}
-                className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-indigo-400 dark:hover:bg-slate-800"
                 title={sourceNode?.data.title}
               >
                 {sourceNode?.data.title ?? 'Source Card'}
@@ -171,7 +171,7 @@ export function EdgeInspector() {
               <button
                 type="button"
                 onClick={() => targetNode && setSelectedNodeId(targetNode.id)}
-                className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-indigo-400 dark:hover:bg-slate-800"
                 title={targetNode?.data.title}
               >
                 {targetNode?.data.title ?? 'Target Card'}
@@ -223,7 +223,7 @@ export function EdgeInspector() {
               onChange={(e) =>
                 updateEdge(selectedEdge.id, { type: e.target.value as EdgeStyleType })
               }
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400"
             >
               <option value="smoothstep">Smooth Orthogonal</option>
               <option value="default">Curved Bezier</option>

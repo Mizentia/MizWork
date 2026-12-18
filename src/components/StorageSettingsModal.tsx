@@ -123,7 +123,7 @@ function SecretField({
           <button
             type="button"
             onClick={onGenerate}
-            className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300"
+            className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/75 dark:hover:text-indigo-200"
           >
             <Sparkles className="h-2.5 w-2.5" />
             Generate
@@ -138,7 +138,7 @@ function SecretField({
           placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
-          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
+          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 font-mono text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
         />
         <button
           type="button"
@@ -446,11 +446,11 @@ export function StorageSettingsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="storage-settings-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs sm:p-4 dark:bg-slate-950/75"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700/80 dark:bg-slate-900 dark:ring-1 dark:ring-white/5"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
@@ -554,8 +554,8 @@ export function StorageSettingsModal({
                     }}
                     className={`flex flex-col justify-between rounded-xl border p-2.5 text-left transition ${
                       isSelected
-                        ? 'border-indigo-500 bg-indigo-50/75 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-950/45'
-                        : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700'
+                        ? 'border-indigo-500 bg-indigo-50/75 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-950/45 dark:ring-indigo-400/25'
+                        : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700 dark:hover:bg-slate-800/85'
                     }`}
                   >
                     <div className="mb-1.5 flex items-center justify-between gap-1">
@@ -594,7 +594,7 @@ export function StorageSettingsModal({
 
           {/* Selected Provider Panel */}
           {selectedTab === 'local' && (
-            <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+            <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-700/70 dark:bg-slate-800/40">
               <div className="flex items-start gap-2.5">
                 <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
@@ -624,7 +624,7 @@ export function StorageSettingsModal({
           )}
 
           {selectedTab === 'supabase' && (
-            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-700/70 dark:bg-slate-800/40">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -635,7 +635,7 @@ export function StorageSettingsModal({
                     value={supabaseCfg.projectUrl}
                     onChange={(e) => updateSupabaseConfig({ projectUrl: e.target.value })}
                     placeholder="https://your-project-ref.supabase.co"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   />
                 </div>
                 <SecretField
@@ -684,7 +684,7 @@ export function StorageSettingsModal({
                         <button
                           type="button"
                           onClick={downloadSqlFile}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
                         >
                           <DownloadCloud className="h-3 w-3" />
                           Download .sql
@@ -692,7 +692,7 @@ export function StorageSettingsModal({
                         <button
                           type="button"
                           onClick={() => copySnippet(SUPABASE_SETUP_SQL, 'sql', 'Supabase SQL')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                         >
                           {copiedKey === 'sql' ? (
                             <Check className="h-3 w-3" />
@@ -713,7 +713,7 @@ export function StorageSettingsModal({
           )}
 
           {selectedTab === 'firebase' && (
-            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-700/70 dark:bg-slate-800/40">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -724,7 +724,7 @@ export function StorageSettingsModal({
                     value={firebaseCfg.databaseUrl}
                     onChange={(e) => updateFirebaseConfig({ databaseUrl: e.target.value })}
                     placeholder="https://your-app-default-rtdb.firebaseio.com"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   />
                 </div>
                 <SecretField
@@ -772,7 +772,7 @@ export function StorageSettingsModal({
                         onClick={() =>
                           copySnippet(FIREBASE_RTDB_RULES_JSON, 'fb-rules', 'Firebase Rules JSON')
                         }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                       >
                         {copiedKey === 'fb-rules' ? (
                           <Check className="h-3 w-3" />
@@ -792,7 +792,7 @@ export function StorageSettingsModal({
           )}
 
           {selectedTab === 'gdrive' && (
-            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-700/70 dark:bg-slate-800/40">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -803,7 +803,7 @@ export function StorageSettingsModal({
                     value={gdriveCfg.clientId}
                     onChange={(e) => updateGoogleDriveConfig({ clientId: e.target.value })}
                     placeholder="123456789-abc.apps.googleusercontent.com"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   />
                 </div>
                 <SecretField
@@ -857,7 +857,7 @@ export function StorageSettingsModal({
                           userEmail: '',
                         })
                       }
-                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
                       Sign Out
                     </button>
@@ -866,7 +866,7 @@ export function StorageSettingsModal({
                     type="button"
                     disabled={syncingAction !== null}
                     onClick={handleGoogleSignIn}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
                   >
                     {syncingAction === 'oauth' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -936,7 +936,7 @@ export function StorageSettingsModal({
                               'MizWork Origin URL'
                             )
                           }
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                         >
                           {copiedKey === 'gdrive-origin' ? (
                             <Check className="h-3 w-3" />
@@ -993,7 +993,7 @@ export function StorageSettingsModal({
           )}
 
           {selectedTab === 'custom_api' && (
-            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+            <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4 dark:border-slate-700/70 dark:bg-slate-800/40">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -1004,7 +1004,7 @@ export function StorageSettingsModal({
                     value={customApiCfg.baseUrl}
                     onChange={(e) => updateCustomApiConfig({ baseUrl: e.target.value })}
                     placeholder="https://api.your-domain.com"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   />
                 </div>
                 <SecretField
@@ -1050,7 +1050,7 @@ export function StorageSettingsModal({
                             'Express Starter Server'
                           )
                         }
-                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                       >
                         {copiedKey === 'custom-api' ? (
                           <Check className="h-3 w-3" />
@@ -1077,7 +1077,7 @@ export function StorageSettingsModal({
                 role="switch"
                 aria-checked={autoSync}
                 onClick={() => setAutoSync(!autoSync)}
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-800/40"
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700 dark:hover:bg-slate-800/80"
               >
                 <div>
                   <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -1105,7 +1105,7 @@ export function StorageSettingsModal({
                 role="switch"
                 aria-checked={rememberCredentials}
                 onClick={() => setRememberCredentials(!rememberCredentials)}
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-800/40"
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700 dark:hover:bg-slate-800/80"
               >
                 <div>
                   <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -1200,7 +1200,7 @@ export function StorageSettingsModal({
                 type="button"
                 disabled={testing || syncingAction !== null}
                 onClick={handlePushAll}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-300"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:border-indigo-700 dark:hover:bg-indigo-900/75"
               >
                 {syncingAction === 'push' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1214,7 +1214,7 @@ export function StorageSettingsModal({
                 type="button"
                 disabled={testing || syncingAction !== null}
                 onClick={handleActivateProvider}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
               >
                 {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
                 Save & Activate

@@ -239,7 +239,7 @@ export function CardInspector() {
                   onChange={(e) =>
                     updateCardData(selectedNode.id, { status: e.target.value as TaskStatus })
                   }
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400"
                 >
                   {STATUS_KEYS.map((statusKey) => (
                     <option key={statusKey} value={statusKey}>
@@ -393,7 +393,7 @@ export function CardInspector() {
                           selected
                             ? 'border-amber-500 bg-amber-500 text-white'
                             : canInteractive
-                            ? 'border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            ? 'border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400 hover:bg-amber-50/70 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500 dark:hover:bg-amber-950/50'
                             : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
                         }`}
                       >
@@ -462,7 +462,7 @@ export function CardInspector() {
                       href={lk.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 dark:border-slate-800 dark:bg-slate-800/60 dark:text-indigo-400"
+                      className="flex items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 dark:border-slate-800 dark:bg-slate-800/60 dark:text-indigo-400 dark:hover:border-indigo-800/70 dark:hover:bg-indigo-950/60"
                     >
                       <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{lk.label}</span>
@@ -506,7 +506,7 @@ export function CardInspector() {
                         key={edge.id}
                         type="button"
                         onClick={() => peer && setSelectedNodeId(peer.id)}
-                        className="flex w-full items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-800/60"
+                        className="flex w-full items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-indigo-500/70 dark:hover:bg-slate-800"
                       >
                         <span className="shrink-0 text-[10px] font-semibold uppercase text-slate-400">
                           From
@@ -525,7 +525,7 @@ export function CardInspector() {
                         key={edge.id}
                         type="button"
                         onClick={() => peer && setSelectedNodeId(peer.id)}
-                        className="flex w-full items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-800/60"
+                        className="flex w-full items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-indigo-500/70 dark:hover:bg-slate-800"
                       >
                         <ArrowRight className="h-3 w-3 shrink-0 text-indigo-500" />
                         <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-slate-200">
@@ -628,7 +628,7 @@ export function CardInspector() {
                     className={`flex flex-col items-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-semibold transition ${
                       active
                         ? 'border-indigo-500 bg-indigo-50/70 text-indigo-700 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200'
-                        : 'border-slate-200/80 bg-slate-50/70 text-slate-600 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300'
+                        : 'border-slate-200/80 bg-slate-50/70 text-slate-600 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:bg-slate-800'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" style={{ color: tpl.defaultColor }} />
@@ -690,7 +690,7 @@ export function CardInspector() {
                         type="button"
                         onClick={() => deleteEdge(edge.id)}
                         aria-label="Remove incoming connection"
-                        className="text-slate-400 hover:text-rose-500"
+                        className="text-slate-400 transition hover:text-rose-500 dark:hover:text-rose-400"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -719,7 +719,7 @@ export function CardInspector() {
                         type="button"
                         onClick={() => deleteEdge(edge.id)}
                         aria-label="Remove outgoing connection"
-                        className="text-slate-400 hover:text-rose-500"
+                        className="text-slate-400 transition hover:text-rose-500 dark:hover:text-rose-400"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -735,7 +735,7 @@ export function CardInspector() {
                   value={connectTargetId}
                   aria-label="Select card to connect to"
                   onChange={(e) => setConnectTargetId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
                 >
                   <option value="">Connect to another card...</option>
                   {otherCards.map((card) => (
@@ -752,12 +752,12 @@ export function CardInspector() {
                       onChange={(e) => setConnectLabel(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleConnect()}
                       placeholder="Optional label (e.g., Next)"
-                      className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400"
                     />
                     <button
                       type="button"
                       onClick={handleConnect}
-                      className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
+                      className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                     >
                       Link
                     </button>

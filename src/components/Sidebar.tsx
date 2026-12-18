@@ -100,7 +100,7 @@ export function Sidebar({
               type="button"
               onClick={onClose}
               aria-label="Close sidebar"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden dark:hover:bg-slate-800"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <X className="h-4 w-4" />
             </button>
@@ -201,7 +201,7 @@ export function Sidebar({
                             })
                           }
                           title="Delete workspace"
-                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50"
+                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -341,7 +341,7 @@ export function Sidebar({
                           className={`rounded p-1 transition ${
                             isActive
                               ? 'text-indigo-600/75 hover:bg-rose-100 hover:text-rose-600 dark:text-white/80 dark:hover:bg-rose-500/30 dark:hover:text-white'
-                              : 'text-slate-400 hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50'
+                              : 'text-slate-400 hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400'
                           }`}
                         >
                           <Trash2 className="h-3 w-3" />
@@ -397,8 +397,8 @@ export function Sidebar({
             }}
             className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
               storageProvider === 'local'
-                ? 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200'
-                : 'border-indigo-200 bg-indigo-50/80 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300'
+                ? 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-indigo-300 hover:bg-slate-100/80 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200 dark:hover:border-indigo-500/70 dark:hover:bg-slate-800 dark:hover:text-indigo-300'
+                : 'border-indigo-200 bg-indigo-50/80 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:border-indigo-700 dark:hover:bg-indigo-900/75'
             }`}
           >
             <span className="flex items-center gap-1.5 truncate">

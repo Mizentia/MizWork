@@ -90,7 +90,7 @@ function ToggleRow({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-left transition hover:border-slate-300 hover:bg-slate-100/70 disabled:cursor-not-allowed disabled:opacity-55 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700"
+      className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-left transition hover:border-slate-300 hover:bg-slate-100/70 disabled:cursor-not-allowed disabled:opacity-55 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700 dark:hover:bg-slate-800/80"
     >
       <div className="min-w-0 flex-1">
         <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -216,8 +216,8 @@ function SharePermissionsEditor({
                 onClick={() => applyPreset(id)}
                 className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
                   active
-                    ? 'border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-950/50'
-                    : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700'
+                    ? 'border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-950/50 dark:ring-indigo-400/25'
+                    : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700 dark:hover:bg-slate-800/85'
                 }`}
               >
                 <span
@@ -455,7 +455,7 @@ function SharePermissionsEditor({
             value={shareLabel}
             onChange={(e) => onShareLabelChange(e.target.value)}
             placeholder="e.g., Client Review · Q1 Launch"
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
           />
         </div>
 
@@ -493,7 +493,7 @@ function SharePermissionsEditor({
               type="date"
               value={customExpiryDate}
               onChange={(e) => onCustomExpiryDateChange(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400"
             />
           )}
         </div>
@@ -788,11 +788,11 @@ export function ShareProjectModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="share-project-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-xs sm:p-4 dark:bg-slate-950/75"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700/80 dark:bg-slate-900 dark:ring-1 dark:ring-white/5"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
@@ -859,7 +859,7 @@ export function ShareProjectModal({
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                   liveSubTab === 'create'
                     ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100'
                 }`}
               >
                 Create Link
@@ -870,7 +870,7 @@ export function ShareProjectModal({
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                   liveSubTab === 'manage'
                     ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100'
                 }`}
               >
                 Manage Links ({managedShares.length})
@@ -903,7 +903,7 @@ export function ShareProjectModal({
                     onClose();
                     onOpenStorageSettings();
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                 >
                   <Cloud className="h-3.5 w-3.5" />
                   Connect Your Storage (BYOD)
@@ -911,7 +911,7 @@ export function ShareProjectModal({
                 <button
                   type="button"
                   onClick={() => setModeTab('snapshot')}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
                 >
                   Use Static Snapshot Instead
                 </button>
@@ -969,7 +969,7 @@ export function ShareProjectModal({
                   }}
                   placeholder="Leave empty for direct link access, or enter a secret passcode"
                   autoComplete="new-password"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400"
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                   Hashed locally before storing in your database; visitors must enter the passcode
@@ -989,7 +989,7 @@ export function ShareProjectModal({
                   type="button"
                   disabled={publishingLive}
                   onClick={handlePublishLiveLink}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
                 >
                   {publishingLive ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1016,7 +1016,7 @@ export function ShareProjectModal({
                   type="button"
                   disabled={loadingShares}
                   onClick={() => void loadManagedShares()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700"
                 >
                   <RefreshCw className={`h-3 w-3 ${loadingShares ? 'animate-spin' : ''}`} />
                   Refresh
@@ -1031,12 +1031,12 @@ export function ShareProjectModal({
               )}
 
               {loadingShares && managedShares.length === 0 ? (
-                <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-500">
+                <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-500 dark:text-slate-400">
                   <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
                   Loading live links from {PROVIDER_LABELS[storageProvider]}...
                 </div>
               ) : managedShares.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                <div className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                   No live links created for this project yet. Switch to{' '}
                   <button
                     type="button"
@@ -1104,7 +1104,7 @@ export function ShareProjectModal({
                             <button
                               type="button"
                               onClick={() => copyText(liveUrl, rec.token)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
                             >
                               {copiedId === rec.token ? (
                                 <Check className="h-3 w-3 text-emerald-500" />
@@ -1120,7 +1120,7 @@ export function ShareProjectModal({
                               onClick={() =>
                                 isEditing ? setEditingToken(null) : startEditingShare(rec)
                               }
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
                             >
                               <SlidersHorizontal className="h-3 w-3" />
                               {isEditing ? 'Close' : 'Permissions'}
@@ -1132,8 +1132,8 @@ export function ShareProjectModal({
                               onClick={() => void handleToggleRevoke(rec)}
                               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
                                 rec.revoked
-                                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                  : 'bg-rose-600 text-white hover:bg-rose-700'
+                                  ? 'bg-emerald-600 text-white hover:bg-emerald-700 dark:hover:bg-emerald-500'
+                                  : 'bg-rose-600 text-white hover:bg-rose-700 dark:hover:bg-rose-500'
                               }`}
                             >
                               {rec.revoked ? (
@@ -1155,7 +1155,7 @@ export function ShareProjectModal({
                               onClick={() => void handleDeleteShare(rec)}
                               title="Delete link permanently"
                               aria-label="Delete share link"
-                              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-950/50"
+                              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1192,7 +1192,7 @@ export function ShareProjectModal({
                                     : 'Set optional passcode'
                                 }
                                 autoComplete="new-password"
-                                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400"
                               />
                               {rec.hasPasscode && (
                                 <button
@@ -1204,7 +1204,7 @@ export function ShareProjectModal({
                                   className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                                     editClearPasscode
                                       ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200'
-                                      : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                                   }`}
                                 >
                                   <Unlock className="h-3.5 w-3.5" />
@@ -1219,7 +1219,7 @@ export function ShareProjectModal({
                               <button
                                 type="button"
                                 onClick={() => setEditingToken(null)}
-                                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800"
                               >
                                 Cancel
                               </button>
@@ -1227,7 +1227,7 @@ export function ShareProjectModal({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleSaveEditedShare(rec)}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
                               >
                                 {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                                 Save Live Changes
@@ -1285,14 +1285,14 @@ export function ShareProjectModal({
                 }
                 onFocus={(e) => e.currentTarget.select()}
                 aria-label="Generated shareable link"
-                className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
               />
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void copyText(activeUrl, 'footer-url')}
                   disabled={!activeUrl || (modeTab === 'snapshot' && generatingSnapshot)}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 sm:flex-initial"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 sm:flex-initial dark:hover:bg-indigo-500"
                 >
                   {copiedId === 'footer-url' ? (
                     <Check className="h-3.5 w-3.5" />

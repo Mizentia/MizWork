@@ -477,7 +477,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                       chosen
                         ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
                         : canInteractive
-                        ? 'border-slate-200 bg-slate-50 text-slate-600 hover:border-amber-300 hover:bg-amber-50/70 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        ? 'border-slate-200 bg-slate-50 text-slate-600 hover:border-amber-300 hover:bg-amber-50/70 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-amber-500/80 dark:hover:bg-amber-950/60 dark:hover:text-amber-200'
                         : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
@@ -509,14 +509,14 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="nodrag nopan inline-flex max-w-[118px] items-center gap-1 rounded-lg bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 shadow-2xs ring-1 ring-slate-200/80 transition hover:bg-indigo-50 dark:bg-slate-900/80 dark:text-indigo-300 dark:ring-slate-700"
+                className="nodrag nopan inline-flex max-w-[118px] items-center gap-1 rounded-lg bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 shadow-2xs ring-1 ring-slate-200/80 transition hover:bg-indigo-50 dark:bg-slate-900/80 dark:text-indigo-300 dark:ring-slate-700 dark:hover:bg-indigo-950/80 dark:hover:ring-indigo-700"
               >
                 <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                 <span className="truncate">{lk.label}</span>
               </a>
             ))}
             {links.length > 2 && (
-              <span className="rounded-lg bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-900/70">
+              <span className="rounded-lg bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-900/70 dark:text-slate-300">
                 +{links.length - 2}
               </span>
             )}

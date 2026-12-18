@@ -350,12 +350,12 @@ export function TopBar({
                 !sidebarCollapsed && storageProvider === 'local' ? 'xl:inline-flex' : 'lg:inline-flex'
               } ${
                 storageProvider === 'local'
-                  ? 'border-slate-200 bg-slate-50 text-emerald-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400'
+                  ? 'border-slate-200 bg-slate-50 text-emerald-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:hover:border-indigo-500/70 dark:hover:bg-slate-700/80 dark:hover:text-indigo-300'
                   : syncStatus === 'error'
-                  ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300'
+                  ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/75'
                   : syncStatus === 'syncing'
                   ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300'
-                  : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/75'
               }`}
             >
               {storageProvider === 'local' ? (
@@ -413,7 +413,7 @@ export function TopBar({
             value={statusFilter}
             aria-label="Filter by status"
             onChange={(e) => setStatusFilter(e.target.value as TaskStatus | 'all')}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
             <option value="all">All Status</option>
             <option value="todo">To Do</option>
@@ -426,7 +426,7 @@ export function TopBar({
             value={priorityFilter}
             aria-label="Filter by priority"
             onChange={(e) => setPriorityFilter(e.target.value as PriorityFilter)}
-            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
             <option value="all">All Priority</option>
             <option value="urgent">Urgent</option>
@@ -439,7 +439,7 @@ export function TopBar({
             value={cardTypeFilter}
             aria-label="Filter by card type"
             onChange={(e) => setCardTypeFilter(e.target.value as CardTypeFilter)}
-            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
             <option value="all">All Types</option>
             {CARD_TEMPLATE_LIST.map((tpl) => (
@@ -554,7 +554,7 @@ export function TopBar({
               onClick={onOpenShare}
               title="Share Project Link & Permissions"
               aria-label="Share project link"
-              className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+              className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
             >
               <Share2 className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Share</span>
@@ -581,7 +581,7 @@ export function TopBar({
             onClick={onOpenCommandPalette}
             title="Command Palette (Ctrl+K)"
             aria-label="Open command palette"
-            className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-500 transition hover:border-indigo-300 hover:text-indigo-600 lg:flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+            className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-500 transition hover:border-indigo-300 hover:text-indigo-600 lg:flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:bg-slate-700/80 dark:hover:text-indigo-300"
           >
             <Command className="h-3 w-3" />
             <span>K</span>
@@ -771,7 +771,7 @@ export function TopBar({
               <button
                 type="button"
                 onClick={onSaveSharedCopy}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700 dark:hover:bg-emerald-500"
               >
                 <BookmarkPlus className="h-3.5 w-3.5" />
                 <span>Save Copy to My MizWork</span>

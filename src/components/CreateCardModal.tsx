@@ -119,11 +119,11 @@ export function CreateCardModal() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-card-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-xs sm:p-4 dark:bg-slate-950/75"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700/80 dark:bg-slate-900 dark:ring-1 dark:ring-white/5"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
@@ -180,8 +180,8 @@ export function CreateCardModal() {
                       onClick={() => handleSelectType(tpl.type)}
                       className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition ${
                         active
-                          ? 'border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-950/50'
-                          : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/50 dark:hover:border-slate-700'
+                          ? 'border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-950/50 dark:ring-indigo-400/25'
+                          : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/50 dark:hover:border-slate-700 dark:hover:bg-slate-800/90'
                       }`}
                     >
                       <span
@@ -195,7 +195,7 @@ export function CreateCardModal() {
                           <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
                             {tpl.shortLabel}
                           </span>
-                          <kbd className="hidden rounded bg-white/80 px-1 text-[9px] font-semibold text-slate-400 sm:inline dark:bg-slate-900">
+                          <kbd className="hidden rounded bg-white/80 px-1 text-[9px] font-semibold text-slate-400 sm:inline dark:bg-slate-900 dark:text-slate-400">
                             {tpl.shortcut}
                           </kbd>
                         </div>
