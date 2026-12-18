@@ -21,24 +21,25 @@ export const EDGE_RECONNECT_RADIUS = 12;
 
 export const SmartEdgeRoutesContext = createContext<Map<string, RoutedEdgeResult>>(new Map());
 
-export type EdgeBadgeTier = 'wide' | 'square' | 'percent' | 'ready_dot' | 'dot' | 'callout';
+export type EdgeBadgeShape = 'wide' | 'square' | 'percent' | 'ready_dot' | 'dot';
+export type EdgeBadgeTier = EdgeBadgeShape | 'callout';
 
-export function resolveEdgeBadgeLayout(
+export function resolveBadgeContentShape(
   availW: number,
   availH: number,
   hasUserLabel: boolean,
   hasProgress: boolean,
-  onEdgeClear = true,
-  hasCalloutPos = false
-): EdgeBadgeTier {
-  if (!onEdgeClear && hasCalloutPos) {
-    return 'callout';
-  }
-  const wideMinW = hasUserLabel && hasProgress ? 116 : hasProgress ? 94 : 72;
+  labelLength = 0
+): EdgeBadgeShape {
+  const baseWideW = hasUserLabel && hasProgress ? 116 : hasProgress ? 94 : 72;
+  const wideMinW =
+    hasUserLabel && labelLength > 0
+      ? Math.min(184, Math.max(baseWideW, Math.round(labelLength * 6.5 + (hasProgress ? 62 : 24))))
+      : baseWideW;
   if (availW >= wideMinW && availH >= 24) {
     return 'wide';
   }
-  if (availW >= 44 && availH >= 44) {
+  if (availW >= 44 && availH >= 42) {
     return 'square';
   }
   if (hasProgress && availW >= 36 && availH >= 20) {
@@ -47,8 +48,24 @@ export function resolveEdgeBadgeLayout(
   if (availW >= 26 && availH >= 20) {
     return 'ready_dot';
   }
+  return 'dot';
+}
+
+export function resolveEdgeBadgeLayout(
+  availW: number,
+  availH: number,
+  hasUserLabel: boolean,
+  hasProgress: boolean,
+  onEdgeClear = true,
+  hasCalloutPos = false,
+  labelLength = 0
+): EdgeBadgeTier {
+  if (!onEdgeClear && hasCalloutPos) {
+    return 'callout';
+  }
+  const shape = resolveBadgeContentShape(availW, availH, hasUserLabel, hasProgress, labelLength);
   if (availW >= 16 && availH >= 16) {
-    return 'dot';
+    return shape;
   }
   if (hasCalloutPos) {
     return 'callout';
@@ -233,15 +250,29 @@ function SmartWorkflowEdgeComponent({
 
   const onEdgeClear = route ? route.labelOnEdgeClear : true;
   const calloutPos = route?.calloutPos ?? null;
+  const calloutSpace = route?.calloutSpace ?? null;
   const badgeTier = resolveEdgeBadgeLayout(
     availSpace.w,
     availSpace.h,
     hasUserLabel,
     hasProgress,
     onEdgeClear,
-    Boolean(calloutPos)
+    Boolean(calloutPos),
+    labelText.length
   );
   const isCallout = badgeTier === 'callout' && Boolean(calloutPos);
+  const effectiveSpace = isCallout ? (calloutSpace ?? { w: 120, h: 52 }) : availSpace;
+  const renderShape: EdgeBadgeShape = isCallout
+    ? resolveBadgeContentShape(
+        effectiveSpace.w,
+        effectiveSpace.h,
+        hasUserLabel,
+        hasProgress,
+        labelText.length
+      )
+    : badgeTier === 'callout'
+    ? 'dot'
+    : badgeTier;
   const renderX = isCallout && calloutPos ? calloutPos.x : labelX;
   const renderY = isCallout && calloutPos ? calloutPos.y : labelY;
 
@@ -515,29 +546,27 @@ function SmartWorkflowEdgeComponent({
               pointerEvents: canInspectEdge ? 'all' : 'none',
               zIndex: selected ? 20 : isCallout ? 12 : 6,
               maxWidth:
-                badgeTier === 'dot'
+                renderShape === 'dot'
                   ? 16
-                  : badgeTier === 'ready_dot'
-                  ? Math.max(26, Math.min(42, availSpace.w))
-                  : badgeTier === 'percent'
-                  ? Math.max(34, Math.min(48, availSpace.w))
-                  : badgeTier === 'square'
-                  ? Math.max(42, Math.min(68, availSpace.w))
-                  : isCallout
-                  ? 180
-                  : Math.min(184, Math.max(88, availSpace.w)),
+                  : renderShape === 'ready_dot'
+                  ? Math.max(26, Math.min(42, effectiveSpace.w))
+                  : renderShape === 'percent'
+                  ? Math.max(34, Math.min(48, effectiveSpace.w))
+                  : renderShape === 'square'
+                  ? Math.max(42, Math.min(72, effectiveSpace.w))
+                  : Math.min(184, Math.max(72, effectiveSpace.w)),
               opacity: style?.opacity,
             }}
             className={`nodrag nopan inline-flex items-center justify-center border font-semibold ${
               isCallout ? 'shadow-md ring-1 ring-slate-900/5 dark:ring-white/10 ' : 'shadow-sm '
             }${canInspectEdge ? 'cursor-pointer ' : ''}${
-              badgeTier === 'dot'
+              renderShape === 'dot'
                 ? 'h-3.5 w-3.5 rounded-full p-0'
-                : badgeTier === 'ready_dot'
+                : renderShape === 'ready_dot'
                 ? 'flex-col gap-0.5 rounded-md px-1 py-0.5 text-[7.5px] leading-none'
-                : badgeTier === 'percent'
+                : renderShape === 'percent'
                 ? 'rounded-md px-1.5 py-0.5 text-[9px] leading-none'
-                : badgeTier === 'square'
+                : renderShape === 'square'
                 ? 'min-w-[42px] flex-col gap-0.5 rounded-lg px-1.5 py-1 text-center text-[9.5px] leading-tight'
                 : 'gap-1.5 rounded-md px-2 py-0.5 text-[11px]'
             } ${
@@ -548,7 +577,7 @@ function SmartWorkflowEdgeComponent({
                 : 'border-slate-300/90 bg-white/95 text-slate-800 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-100'
             }`}
           >
-            {badgeTier === 'dot' ? (
+            {renderShape === 'dot' ? (
               isComplete ? (
                 <Check className="h-2.5 w-2.5 text-emerald-600 dark:text-emerald-300" />
               ) : (
@@ -558,7 +587,7 @@ function SmartWorkflowEdgeComponent({
                   }`}
                 />
               )
-            ) : badgeTier === 'ready_dot' ? (
+            ) : renderShape === 'ready_dot' ? (
               hasProgress ? (
                 <>
                   <span
@@ -573,7 +602,7 @@ function SmartWorkflowEdgeComponent({
               ) : (
                 <span className="max-w-full truncate">{labelText}</span>
               )
-            ) : badgeTier === 'percent' ? (
+            ) : renderShape === 'percent' ? (
               <span
                 className={`font-extrabold tabular-nums ${
                   isComplete
@@ -583,7 +612,7 @@ function SmartWorkflowEdgeComponent({
               >
                 {progress}%
               </span>
-            ) : badgeTier === 'square' ? (
+            ) : renderShape === 'square' ? (
               <>
                 {hasProgress && (
                   <span

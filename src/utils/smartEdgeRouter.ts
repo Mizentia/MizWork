@@ -39,6 +39,7 @@ export interface RoutedEdgeResult {
   labelSpace: LabelSpace;
   labelOnEdgeClear: boolean;
   calloutPos: Point | null;
+  calloutSpace: LabelSpace | null;
   crossings: number;
 }
 
@@ -939,16 +940,87 @@ function computeEffectiveSpaceAtPoint(
   };
 }
 
-function findExternalCalloutPosition(
-  anchor: Point,
-  tangent: Point,
+function computeExternalCalloutSpace(
+  pt: Point,
   edgeId: string,
   boxes: CardBox[],
   allSegments: EdgeSegmentInfo[],
   junctions: Point[],
   handleAnchors: Point[],
   usedLabelRects: LabelRect[]
-): Point | null {
+): LabelSpace {
+  const cardSpace = computeFreeRectAtPoint(pt, boxes, 6);
+  let halfW = cardSpace.w * 0.5;
+  let halfH = cardSpace.h * 0.5;
+
+  for (const jp of junctions) {
+    const dx = Math.max(0, Math.abs(pt.x - jp.x) - 14);
+    const dy = Math.max(0, Math.abs(pt.y - jp.y) - 14);
+    if (Math.abs(pt.y - jp.y) < 18) halfW = Math.min(halfW, dx);
+    if (Math.abs(pt.x - jp.x) < 20) halfH = Math.min(halfH, dy);
+  }
+
+  for (const ha of handleAnchors) {
+    const dx = Math.max(0, Math.abs(pt.x - ha.x) - 6);
+    const dy = Math.max(0, Math.abs(pt.y - ha.y) - 6);
+    if (Math.abs(pt.y - ha.y) < 14) halfW = Math.min(halfW, dx);
+    if (Math.abs(pt.x - ha.x) < 14) halfH = Math.min(halfH, dy);
+  }
+
+  for (const seg of allSegments) {
+    const segPad = seg.edgeId === edgeId ? 5 : 7;
+    const isH = Math.abs(seg.a.y - seg.b.y) < 3;
+    const isV = Math.abs(seg.a.x - seg.b.x) < 3;
+    if (isH || isV) {
+      const minSX = Math.min(seg.a.x, seg.b.x) - segPad;
+      const maxSX = Math.max(seg.a.x, seg.b.x) + segPad;
+      const minSY = Math.min(seg.a.y, seg.b.y) - segPad;
+      const maxSY = Math.max(seg.a.y, seg.b.y) + segPad;
+      if (maxSY > pt.y - 14 && minSY < pt.y + 14) {
+        if (maxSX <= pt.x) halfW = Math.min(halfW, pt.x - maxSX);
+        else if (minSX >= pt.x) halfW = Math.min(halfW, minSX - pt.x);
+        else if (maxSY > pt.y - 10 && minSY < pt.y + 10) halfW = 0;
+      }
+      if (maxSX > pt.x - 18 && minSX < pt.x + 18) {
+        if (maxSY <= pt.y) halfH = Math.min(halfH, pt.y - maxSY);
+        else if (minSY >= pt.y) halfH = Math.min(halfH, minSY - pt.y);
+        else if (maxSX > pt.x - 10 && minSX < pt.x + 10) halfH = 0;
+      }
+    } else {
+      const dist = pointToSegmentDist(pt, seg.a, seg.b);
+      if (dist < 60) {
+        const clearance = Math.max(0, dist - segPad);
+        halfW = Math.min(halfW, clearance);
+        halfH = Math.min(halfH, clearance);
+      }
+    }
+  }
+
+  for (const lr of usedLabelRects) {
+    const pad = 5;
+    const gapX = Math.max(0, Math.abs(pt.x - lr.x) - lr.w * 0.5 - pad);
+    const gapY = Math.max(0, Math.abs(pt.y - lr.y) - lr.h * 0.5 - pad);
+    if (gapY < 16) halfW = Math.min(halfW, gapX);
+    if (gapX < 20) halfH = Math.min(halfH, gapY);
+  }
+
+  return {
+    w: Math.max(0, Math.round(halfW * 2)),
+    h: Math.max(0, Math.round(halfH * 2)),
+  };
+}
+
+function findExternalCalloutPosition(
+  anchor: Point,
+  tangent: Point,
+  edgeId: string,
+  hasUserLabel: boolean,
+  boxes: CardBox[],
+  allSegments: EdgeSegmentInfo[],
+  junctions: Point[],
+  handleAnchors: Point[],
+  usedLabelRects: LabelRect[]
+): { pos: Point; space: LabelSpace } | null {
   const t = unitVec(tangent);
   const n = { x: -t.y, y: t.x };
   const dirs: Point[] = [
@@ -976,15 +1048,15 @@ function findExternalCalloutPosition(
     }
   }
 
-  const radii = [32, 46, 64, 84, 106, 130, 156];
-  const extSizes: readonly [number, number][] = [
-    [46, 14],
-    [28, 12],
-  ];
+  const closeRadii = [32, 46, 64, 84];
+  const wideRadii = [106, 132, 162, 196];
+  const allRadii = [...closeRadii, ...wideRadii];
+  const wideHalfW = hasUserLabel ? 58 : 48;
 
-  for (const [halfW, halfH] of extSizes) {
+  const evalBest = (radii: number[], halfW: number, halfH: number) => {
     let bestPt: Point | null = null;
     let bestScore = Infinity;
+    let bestHitsCard = true;
 
     for (const r of radii) {
       for (const dir of dirs) {
@@ -1006,7 +1078,7 @@ function findExternalCalloutPosition(
         );
 
         let penalty = r * 1.8;
-        if (hazards.hitsCard) penalty += 50000;
+        if (hazards.hitsCard) penalty += 80000;
         if (hazards.hitsJunction) penalty += 30000;
         if (hazards.hitsOtherEdge) penalty += 15000;
         if (hazards.hitsOtherLabel) penalty += 10000;
@@ -1021,55 +1093,60 @@ function findExternalCalloutPosition(
         if (penalty < bestScore) {
           bestScore = penalty;
           bestPt = cand;
+          bestHitsCard = hazards.hitsCard;
         }
       }
-      if (bestPt && bestScore < 400) {
-        return bestPt;
+      if (bestPt && !bestHitsCard && bestScore < 400) {
+        return { pt: bestPt, score: bestScore, hitsCard: bestHitsCard };
       }
     }
 
-    if (bestPt && bestScore < 12000) {
-      return bestPt;
+    return bestPt ? { pt: bestPt, score: bestScore, hitsCard: bestHitsCard } : null;
+  };
+
+  // Search priority:
+  // 1) Close horizontal pill -> 2) Close wrapped stacked square -> 3) Wider pill -> 4) Wider square -> 5) Condensed percent / ready_dot / dot
+  const stages: readonly { radii: number[]; halfW: number; halfH: number; maxScore: number }[] = [
+    { radii: closeRadii, halfW: wideHalfW, halfH: 14, maxScore: 400 },
+    { radii: closeRadii, halfW: 24, halfH: 22, maxScore: 400 },
+    { radii: wideRadii, halfW: wideHalfW, halfH: 14, maxScore: 600 },
+    { radii: wideRadii, halfW: 24, halfH: 22, maxScore: 600 },
+    { radii: allRadii, halfW: 19, halfH: 12, maxScore: 12000 },
+    { radii: allRadii, halfW: 15, halfH: 13, maxScore: 12000 },
+    { radii: allRadii, halfW: 9, halfH: 9, maxScore: 12000 },
+  ];
+
+  let chosen: Point | null = null;
+  for (const st of stages) {
+    const res = evalBest(st.radii, st.halfW, st.halfH);
+    if (res && !res.hitsCard && res.score < st.maxScore) {
+      chosen = res.pt;
+      break;
     }
   }
 
-  // Fallback to closest low-hazard spot outside boxes/junctions if canvas is extraordinarily packed
-  let fallback: Point | null = null;
-  let fallbackScore = Infinity;
-  for (const r of radii) {
-    for (const dir of dirs) {
-      const cand: Point = {
-        x: Math.round(anchor.x + dir.x * r),
-        y: Math.round(anchor.y + dir.y * r),
-      };
-      const hazards = evaluateRectHazards(
-        cand.x,
-        cand.y,
-        24,
-        11,
-        edgeId,
-        boxes,
-        allSegments,
-        junctions,
-        handleAnchors,
-        usedLabelRects
-      );
-      let penalty = r * 2;
-      if (hazards.hitsCard) penalty += 50000;
-      if (hazards.hitsJunction) penalty += 30000;
-      if (hazards.hitsOtherEdge) penalty += 15000;
-      if (hazards.hitsOtherLabel) penalty += 10000;
-      if (penalty < fallbackScore) {
-        fallbackScore = penalty;
-        fallback = cand;
-      }
-    }
+  if (!chosen) {
+    const fb = evalBest(allRadii, 22, 21) ?? evalBest(allRadii, 10, 10);
+    chosen = fb?.pt ?? null;
   }
-  return fallback;
+
+  if (!chosen) return null;
+
+  const space = computeExternalCalloutSpace(
+    chosen,
+    edgeId,
+    boxes,
+    allSegments,
+    junctions,
+    handleAnchors,
+    usedLabelRects
+  );
+  return { pos: chosen, space };
 }
 
 function pickLabelAndCalloutPosition(
   edgeId: string,
+  hasUserLabel: boolean,
   pieces: RoutePiece[],
   fallbackWaypoints: Point[],
   boxes: CardBox[],
@@ -1077,7 +1154,14 @@ function pickLabelAndCalloutPosition(
   junctions: Point[],
   handleAnchors: Point[],
   usedLabelRects: LabelRect[]
-): { x: number; y: number; space: LabelSpace; onEdgeClear: boolean; calloutPos: Point | null } {
+): {
+  x: number;
+  y: number;
+  space: LabelSpace;
+  onEdgeClear: boolean;
+  calloutPos: Point | null;
+  calloutSpace: LabelSpace | null;
+} {
   let bestPos: Point =
     fallbackWaypoints.length >= 2
       ? {
@@ -1188,11 +1272,12 @@ function pickLabelAndCalloutPosition(
 
   const roundedPos = { x: Math.round(bestPos.x), y: Math.round(bestPos.y) };
   const needsCallout = !bestOnEdgeClear || bestSpace.w < 16 || bestSpace.h < 16;
-  const calloutPos = needsCallout
+  const calloutResult = needsCallout
     ? findExternalCalloutPosition(
         roundedPos,
         bestTangent,
         edgeId,
+        hasUserLabel,
         boxes,
         allSegments,
         junctions,
@@ -1200,21 +1285,36 @@ function pickLabelAndCalloutPosition(
         usedLabelRects
       )
     : null;
+  const calloutPos = calloutResult?.pos ?? null;
+  const calloutSpace = calloutResult?.space ?? null;
 
-  if (needsCallout && calloutPos) {
-    usedLabelRects.push({ x: calloutPos.x, y: calloutPos.y, w: 92, h: 28 });
+  if (needsCallout && calloutPos && calloutSpace) {
+    const wideMinW = hasUserLabel ? 116 : 94;
+    const estW =
+      calloutSpace.w >= wideMinW && calloutSpace.h >= 24
+        ? wideMinW
+        : calloutSpace.w >= 44 && calloutSpace.h >= 42
+        ? 46
+        : calloutSpace.w >= 36 && calloutSpace.h >= 20
+        ? 36
+        : calloutSpace.w >= 26 && calloutSpace.h >= 20
+        ? 30
+        : 18;
+    const estH =
+      calloutSpace.w >= 44 && calloutSpace.h >= 42 && calloutSpace.w < wideMinW ? 44 : 26;
+    usedLabelRects.push({ x: calloutPos.x, y: calloutPos.y, w: estW, h: estH });
   } else {
     const estW =
       bestSpace.w >= 96 && bestSpace.h >= 24
         ? 94
-        : bestSpace.w >= 44 && bestSpace.h >= 44
+        : bestSpace.w >= 44 && bestSpace.h >= 42
         ? 44
         : bestSpace.w >= 36 && bestSpace.h >= 20
         ? 36
         : bestSpace.w >= 26 && bestSpace.h >= 20
         ? 30
         : 18;
-    const estH = bestSpace.w >= 44 && bestSpace.h >= 44 && bestSpace.w < 94 ? 44 : 24;
+    const estH = bestSpace.w >= 44 && bestSpace.h >= 42 && bestSpace.w < 94 ? 44 : 24;
     usedLabelRects.push({ x: roundedPos.x, y: roundedPos.y, w: estW, h: estH });
   }
 
@@ -1224,6 +1324,7 @@ function pickLabelAndCalloutPosition(
     space: bestSpace,
     onEdgeClear: bestOnEdgeClear,
     calloutPos,
+    calloutSpace,
   };
 }
 
@@ -2144,6 +2245,7 @@ export function computeSmartEdgeRoutes(
 
   interface PendingRouteRecord {
     edgeId: string;
+    hasUserLabel: boolean;
     path: string;
     fullPath: string;
     waypoints: Point[];
@@ -2203,6 +2305,7 @@ export function computeSmartEdgeRoutes(
       });
       pendingRoutes.push({
         edgeId: edge.id,
+        hasUserLabel: typeof edge.label === 'string' && edge.label.trim().length > 0,
         path: directPath,
         fullPath: directPath,
         waypoints: fullWaypoints,
@@ -2250,6 +2353,7 @@ export function computeSmartEdgeRoutes(
     if (isCollapsed || baseTrimmed.length < 2) {
       pendingRoutes.push({
         edgeId: edge.id,
+        hasUserLabel: typeof edge.label === 'string' && edge.label.trim().length > 0,
         path: '',
         fullPath,
         waypoints: fullWaypoints,
@@ -2444,6 +2548,7 @@ export function computeSmartEdgeRoutes(
 
     pendingRoutes.push({
       edgeId: edge.id,
+      hasUserLabel: typeof edge.label === 'string' && edge.label.trim().length > 0,
       path,
       fullPath,
       waypoints: fullWaypoints,
@@ -2474,6 +2579,7 @@ export function computeSmartEdgeRoutes(
   for (const rec of pendingRoutes) {
     const labelPos = pickLabelAndCalloutPosition(
       rec.edgeId,
+      rec.hasUserLabel,
       rec.labelPieces,
       rec.labelFallback,
       boxes,
@@ -2500,6 +2606,7 @@ export function computeSmartEdgeRoutes(
       labelSpace: labelPos.space,
       labelOnEdgeClear: labelPos.onEdgeClear,
       calloutPos: labelPos.calloutPos,
+      calloutSpace: labelPos.calloutSpace,
       crossings: rec.crossings,
     });
   }
