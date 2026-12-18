@@ -43,9 +43,11 @@ import {
 import { INITIAL_PROJECTS, INITIAL_WORKSPACES } from '../data/seedData';
 import { computeAutoLayout } from '../utils/autoLayout';
 import {
+  boxesOverlap,
   clampPositionToBounds,
   computeNodeMovementBounds,
   findNonOverlappingPosition,
+  getNodeBox,
   getNodeHeight,
   getNodeWidth,
   resolveAllOverlaps,
@@ -57,6 +59,7 @@ import {
   normalizeImportedProject,
 } from '../utils/projectValidation';
 import { clampDefaultView, getEffectivePermissions } from '../utils/shareLink';
+import { computeSmartEdgeRoutes } from '../utils/smartEdgeRouter';
 
 const uid = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -71,7 +74,15 @@ let lastTextEdit: {
   timestamp: number;
 } | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let hoverDeselectTimer: ReturnType<typeof setTimeout> | null = null;
 let persistPausedForShare = false;
+
+function clearHoverDeselectTimer() {
+  if (hoverDeselectTimer !== null) {
+    clearTimeout(hoverDeselectTimer);
+    hoverDeselectTimer = null;
+  }
+}
 
 type PersistedWorkflowState = Pick<
   WorkflowState,
@@ -235,6 +246,10 @@ interface WorkflowState {
   activeProjectId: string;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  selectionSource: 'hover' | 'explicit' | null;
+  inspectorOpen: boolean;
+  dragBoundedIds: string[];
+  dragBlockedIds: string[];
   viewMode: ViewMode;
   darkMode: boolean;
   searchQuery: string;
@@ -282,8 +297,14 @@ interface WorkflowState {
   deleteProject: (projectId: string) => void;
 
   // Selection & Diagram / Card actions
-  setSelectedNodeId: (nodeId: string | null) => void;
-  setSelectedEdgeId: (edgeId: string | null) => void;
+  setSelectedNodeId: (nodeId: string | null, openInspector?: boolean) => void;
+  setSelectedEdgeId: (edgeId: string | null, openInspector?: boolean) => void;
+  hoverSelectNode: (nodeId: string | null) => void;
+  hoverSelectEdge: (edgeId: string | null) => void;
+  scheduleHoverDeselect: (delayMs?: number) => void;
+  cancelHoverDeselect: () => void;
+  setInspectorOpen: (open: boolean) => void;
+  clearDragFeedback: () => void;
   requestTitleFocus: () => void;
   requestPanToSelected: () => void;
   navigateCard: (direction: 'left' | 'right' | 'up' | 'down' | 'prev' | 'next') => string | null;
@@ -313,6 +334,7 @@ interface WorkflowState {
   nudgeCard: (nodeId: string, dx: number, dy: number) => void;
   cycleCardStatus: (nodeId: string) => void;
   copyCard: (nodeId: string) => boolean;
+  cutCard: (nodeId: string) => boolean;
   pasteCard: (position?: { x: number; y: number }) => string | null;
   duplicateCard: (nodeId: string) => string | null;
   deleteCard: (nodeId: string) => void;
@@ -443,6 +465,10 @@ export const useWorkflowStore = create<WorkflowState>()(
         activeProjectId: INITIAL_PROJECTS[0].id,
         selectedNodeId: null,
         selectedEdgeId: null,
+        selectionSource: null,
+        inspectorOpen: false,
+        dragBoundedIds: [],
+        dragBlockedIds: [],
         viewMode: 'diagram',
         darkMode: false,
         searchQuery: '',
@@ -551,6 +577,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             viewMode: state.viewMode === 'board' ? 'board' : 'diagram',
             selectedNodeId: validSelectedNodeId,
             selectedEdgeId: validSelectedEdgeId,
+            inspectorOpen: false,
             projectViewports: cleanViewports,
             boardScrollLeftByProject: cleanBoardScrolls,
             layoutDirection: state.layoutDirection === 'TB' ? 'TB' : 'LR',
@@ -571,6 +598,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: wsProjects[0]?.id ?? '',
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
           });
         },
 
@@ -612,6 +640,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: starterProject.id,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
           }));
         },
 
@@ -663,6 +692,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: nextProjId,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
             history: nextHistory,
             projectViewports: nextViewports,
             boardScrollLeftByProject: nextBoardScrolls,
@@ -679,6 +709,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: projectId,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
           });
         },
 
@@ -718,6 +749,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: newProj.id,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
           }));
         },
 
@@ -778,6 +810,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: copyProj.id,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
             projectViewports: state.projectViewports[projectId]
               ? {
                   ...state.projectViewports,
@@ -816,16 +849,23 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: nextActive,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
             history: nextHistory,
             projectViewports: nextViewports,
             boardScrollLeftByProject: nextBoardScrolls,
           });
         },
 
-        setSelectedNodeId: (nodeId) => {
+        setSelectedNodeId: (nodeId, openInspector = true) => {
           const perms = getPerms();
           if (nodeId !== null && !perms.allowInspectDetails && !perms.allowEditCards) return;
-          set({ selectedNodeId: nodeId, selectedEdgeId: null });
+          clearHoverDeselectTimer();
+          set({
+            selectedNodeId: nodeId,
+            selectedEdgeId: null,
+            selectionSource: nodeId !== null ? 'explicit' : null,
+            inspectorOpen: nodeId !== null ? openInspector : false,
+          });
           updateActiveProject(
             (proj) => ({
               ...proj,
@@ -840,10 +880,16 @@ export const useWorkflowStore = create<WorkflowState>()(
           );
         },
 
-        setSelectedEdgeId: (edgeId) => {
+        setSelectedEdgeId: (edgeId, openInspector = true) => {
           const perms = getPerms();
           if (edgeId !== null && !perms.allowInspectDetails && !perms.allowEditCards) return;
-          set({ selectedEdgeId: edgeId, selectedNodeId: null });
+          clearHoverDeselectTimer();
+          set({
+            selectedEdgeId: edgeId,
+            selectedNodeId: null,
+            selectionSource: edgeId !== null ? 'explicit' : null,
+            inspectorOpen: edgeId !== null ? openInspector : false,
+          });
           updateActiveProject(
             (proj) => ({
               ...proj,
@@ -858,15 +904,89 @@ export const useWorkflowStore = create<WorkflowState>()(
           );
         },
 
+        hoverSelectNode: (nodeId) => {
+          const perms = getPerms();
+          if (nodeId !== null && !perms.allowInspectDetails && !perms.allowEditCards) return;
+          clearHoverDeselectTimer();
+          const state = get();
+          if (state.inspectorOpen) return;
+          if (state.selectedNodeId === nodeId && state.selectedEdgeId === null) {
+            if (nodeId !== null && state.selectionSource !== 'hover') {
+              set({ selectionSource: 'hover' });
+            }
+            return;
+          }
+          state.setSelectedNodeId(nodeId, false);
+          set({ selectionSource: nodeId !== null ? 'hover' : null });
+        },
+
+        hoverSelectEdge: (edgeId) => {
+          const perms = getPerms();
+          if (edgeId !== null && !perms.allowInspectDetails && !perms.allowEditCards) return;
+          clearHoverDeselectTimer();
+          const state = get();
+          if (state.inspectorOpen) return;
+          if (state.selectedEdgeId === edgeId && state.selectedNodeId === null) {
+            if (edgeId !== null && state.selectionSource !== 'hover') {
+              set({ selectionSource: 'hover' });
+            }
+            return;
+          }
+          state.setSelectedEdgeId(edgeId, false);
+          set({ selectionSource: edgeId !== null ? 'hover' : null });
+        },
+
+        scheduleHoverDeselect: (delayMs = 1800) => {
+          clearHoverDeselectTimer();
+          const cur = get();
+          if (
+            cur.inspectorOpen ||
+            cur.selectionSource !== 'hover' ||
+            (!cur.selectedNodeId && !cur.selectedEdgeId)
+          ) {
+            return;
+          }
+          hoverDeselectTimer = setTimeout(() => {
+            hoverDeselectTimer = null;
+            const latest = get();
+            if (
+              !latest.inspectorOpen &&
+              latest.selectionSource === 'hover' &&
+              (latest.selectedNodeId || latest.selectedEdgeId)
+            ) {
+              latest.setSelectedNodeId(null);
+            }
+          }, delayMs);
+        },
+
+        cancelHoverDeselect: () => {
+          clearHoverDeselectTimer();
+        },
+
+        setInspectorOpen: (open) => {
+          if (open) {
+            clearHoverDeselectTimer();
+            set({ inspectorOpen: true, selectionSource: 'explicit' });
+          } else {
+            set({ inspectorOpen: false });
+          }
+        },
+        clearDragFeedback: () => {
+          const s = get();
+          if (s.dragBoundedIds.length > 0 || s.dragBlockedIds.length > 0) {
+            set({ dragBoundedIds: [], dragBlockedIds: [] });
+          }
+        },
+
         requestTitleFocus: () => set((s) => ({ focusTitleTick: s.focusTitleTick + 1 })),
         requestPanToSelected: () => set((s) => ({ panToNodeTick: s.panToNodeTick + 1 })),
 
         navigateCard: (direction) => {
-          const { projects, activeProjectId, selectedNodeId, viewMode } = get();
+          clearHoverDeselectTimer();
+          const { projects, activeProjectId, selectedNodeId, selectedEdgeId, viewMode, inspectorOpen } =
+            get();
           const proj = projects.find((p) => p.id === activeProjectId);
           if (!proj || proj.nodes.length === 0) return null;
-
-          let nextNode: WorkflowNode | null = null;
 
           if (viewMode === 'board') {
             const defaultOrder: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
@@ -883,6 +1003,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             });
             const flat = columns.flatMap((c) => byCol.get(c) ?? []);
 
+            let nextNode: WorkflowNode | null = null;
             if (!selectedNodeId) {
               nextNode = flat[0] ?? null;
             } else if (direction === 'prev' || direction === 'next') {
@@ -916,58 +1037,153 @@ export const useWorkflowStore = create<WorkflowState>()(
                 }
               }
             }
-          } else {
-            const sorted = [...proj.nodes].sort(
-              (a, b) => a.position.x - b.position.x || a.position.y - b.position.y
-            );
-            if (!selectedNodeId) {
-              nextNode = sorted[0] ?? null;
-            } else if (direction === 'prev' || direction === 'next') {
-              const idx = sorted.findIndex((n) => n.id === selectedNodeId);
-              const safeIdx = idx === -1 ? 0 : idx;
-              nextNode =
-                direction === 'next'
-                  ? sorted[(safeIdx + 1) % sorted.length]
-                  : sorted[(safeIdx - 1 + sorted.length) % sorted.length];
-            } else {
-              const cur = proj.nodes.find((n) => n.id === selectedNodeId);
-              if (!cur) {
-                nextNode = sorted[0] ?? null;
+
+            if (!nextNode) return null;
+            get().setSelectedNodeId(nextNode.id, inspectorOpen);
+            get().requestPanToSelected();
+            return nextNode.id;
+          }
+
+          // Diagram View: spatial + interleaved workflow navigation across BOTH cards AND edges
+          const nodeMap = new Map(proj.nodes.map((n) => [n.id, n]));
+          const routeMap =
+            proj.edges.length > 0 ? computeSmartEdgeRoutes(proj.nodes, proj.edges) : new Map();
+
+          type NavCandidate =
+            | { kind: 'node'; id: string; cx: number; cy: number }
+            | {
+                kind: 'edge';
+                id: string;
+                cx: number;
+                cy: number;
+                source: string;
+                target: string;
+              };
+
+          const nodeItems: Extract<NavCandidate, { kind: 'node' }>[] = [...proj.nodes]
+            .sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y)
+            .map((n) => ({
+              kind: 'node',
+              id: n.id,
+              cx: n.position.x + getNodeWidth(n) / 2,
+              cy: n.position.y + getNodeHeight(n) / 2,
+            }));
+
+          const edgeItems: Extract<NavCandidate, { kind: 'edge' }>[] = [];
+          for (const e of proj.edges) {
+            const src = nodeMap.get(e.source);
+            const tgt = nodeMap.get(e.target);
+            if (!src || !tgt) continue;
+            const routed = routeMap.get(e.id);
+            const cx = routed
+              ? routed.labelX
+              : (src.position.x + getNodeWidth(src) / 2 + tgt.position.x + getNodeWidth(tgt) / 2) / 2;
+            const cy = routed
+              ? routed.labelY
+              : (src.position.y + getNodeHeight(src) / 2 + tgt.position.y + getNodeHeight(tgt) / 2) / 2;
+            edgeItems.push({
+              kind: 'edge',
+              id: e.id,
+              cx,
+              cy,
+              source: e.source,
+              target: e.target,
+            });
+          }
+
+          let nextChoice: NavCandidate | null = null;
+
+          if (direction === 'prev' || direction === 'next') {
+            const ordered: NavCandidate[] = [];
+            const visitedEdgeIds = new Set<string>();
+            for (const nItem of nodeItems) {
+              ordered.push(nItem);
+              const outgoing = edgeItems
+                .filter((ei) => ei.source === nItem.id && !visitedEdgeIds.has(ei.id))
+                .sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+              for (const ei of outgoing) {
+                visitedEdgeIds.add(ei.id);
+                ordered.push(ei);
+              }
+            }
+            for (const ei of edgeItems) {
+              if (!visitedEdgeIds.has(ei.id)) ordered.push(ei);
+            }
+
+            if (ordered.length > 0) {
+              const curIdx = selectedNodeId
+                ? ordered.findIndex((c) => c.kind === 'node' && c.id === selectedNodeId)
+                : selectedEdgeId
+                ? ordered.findIndex((c) => c.kind === 'edge' && c.id === selectedEdgeId)
+                : -1;
+              if (curIdx === -1) {
+                nextChoice = ordered[0];
               } else {
-                const curCx = cur.position.x + getNodeWidth(cur) / 2;
-                const curCy = cur.position.y + getNodeHeight(cur) / 2;
-                let bestScore = Infinity;
+                nextChoice =
+                  direction === 'next'
+                    ? ordered[(curIdx + 1) % ordered.length]
+                    : ordered[(curIdx - 1 + ordered.length) % ordered.length];
+              }
+            }
+          } else {
+            const curItem = selectedNodeId
+              ? nodeItems.find((n) => n.id === selectedNodeId) ?? null
+              : selectedEdgeId
+              ? edgeItems.find((e) => e.id === selectedEdgeId) ?? null
+              : null;
 
-                for (const cand of proj.nodes) {
-                  if (cand.id === cur.id) continue;
-                  const candCx = cand.position.x + getNodeWidth(cand) / 2;
-                  const candCy = cand.position.y + getNodeHeight(cand) / 2;
-                  const dx = candCx - curCx;
-                  const dy = candCy - curCy;
+            if (!curItem) {
+              nextChoice = nodeItems[0] ?? edgeItems[0] ?? null;
+            } else {
+              const candidates: NavCandidate[] = [...nodeItems, ...edgeItems];
+              let bestScore = Infinity;
 
-                  if (direction === 'left' && dx >= -12) continue;
-                  if (direction === 'right' && dx <= 12) continue;
-                  if (direction === 'up' && dy >= -12) continue;
-                  if (direction === 'down' && dy <= 12) continue;
+              for (const cand of candidates) {
+                if (cand.kind === curItem.kind && cand.id === curItem.id) continue;
+                const dx = cand.cx - curItem.cx;
+                const dy = cand.cy - curItem.cy;
 
-                  const score =
-                    direction === 'left' || direction === 'right'
-                      ? Math.abs(dx) + Math.abs(dy) * 2.2
-                      : Math.abs(dy) + Math.abs(dx) * 2.2;
+                if (direction === 'left' && dx >= -10) continue;
+                if (direction === 'right' && dx <= 10) continue;
+                if (direction === 'up' && dy >= -10) continue;
+                if (direction === 'down' && dy <= 10) continue;
 
-                  if (score < bestScore) {
-                    bestScore = score;
-                    nextNode = cand;
-                  }
+                let score =
+                  direction === 'left' || direction === 'right'
+                    ? Math.abs(dx) + Math.abs(dy) * 2.2
+                    : Math.abs(dy) + Math.abs(dx) * 2.2;
+
+                // Topological affinity: cleanly step Card -> incident Edge -> connected Card
+                if (
+                  curItem.kind === 'node' &&
+                  cand.kind === 'edge' &&
+                  (cand.source === curItem.id || cand.target === curItem.id)
+                ) {
+                  score *= 0.84;
+                } else if (
+                  curItem.kind === 'edge' &&
+                  cand.kind === 'node' &&
+                  (cand.id === curItem.source || cand.id === curItem.target)
+                ) {
+                  score *= 0.72;
+                }
+
+                if (score < bestScore) {
+                  bestScore = score;
+                  nextChoice = cand;
                 }
               }
             }
           }
 
-          if (!nextNode) return null;
-          get().setSelectedNodeId(nextNode.id);
+          if (!nextChoice) return null;
+          if (nextChoice.kind === 'node') {
+            get().setSelectedNodeId(nextChoice.id, inspectorOpen);
+          } else {
+            get().setSelectedEdgeId(nextChoice.id, inspectorOpen);
+          }
           get().requestPanToSelected();
-          return nextNode.id;
+          return nextChoice.id;
         },
 
         resolveNodeDragOverlaps: (movedIds) => {
@@ -1059,38 +1275,81 @@ export const useWorkflowStore = create<WorkflowState>()(
             (c) => c.type === 'remove' || (c.type === 'position' && !c.dragging)
           );
           const removedSet = new Set(removedIds);
-          const movingIds = new Set(
-            allowedChanges
-              .filter(
-                (c): c is Extract<NodeChange<WorkflowNode>, { type: 'position' }> =>
-                  c.type === 'position' && Boolean(c.position)
-              )
-              .map((c) => c.id)
+          const movingChanges = allowedChanges.filter(
+            (c): c is Extract<NodeChange<WorkflowNode>, { type: 'position' }> =>
+              c.type === 'position' && Boolean(c.position)
           );
+          const movingIds = new Set(movingChanges.map((c) => c.id));
+          const isActiveDragMove = movingChanges.some((c) => Boolean(c.dragging));
           const grid = get().snapToGrid ? 16 : undefined;
+          const preventOverlap = get().preventOverlap;
+          const nextBoundedIds: string[] = [];
+          const nextBlockedIds = new Set<string>();
 
           updateActiveProject(
             (proj) => {
               let constrainedChanges = allowedChanges;
-              if (movingIds.size > 0 && proj.edges.length > 0) {
+              if (movingIds.size > 0) {
                 const nodeMap = new Map(proj.nodes.map((n) => [n.id, n]));
+                const stationaryNodes = proj.nodes.filter((n) => !movingIds.has(n.id));
+                const stationaryBoxes = stationaryNodes.map((n) => getNodeBox(n));
+
                 constrainedChanges = allowedChanges.map((change) => {
                   if (change.type !== 'position' || !change.position) return change;
                   const node = nodeMap.get(change.id);
                   if (!node) return change;
-                  const bounds = computeNodeMovementBounds(
-                    node,
-                    proj.nodes,
-                    proj.edges,
-                    movingIds,
-                    24
-                  );
-                  const { position, clamped } = clampPositionToBounds(
-                    change.position,
-                    bounds,
-                    grid
-                  );
-                  return clamped ? { ...change, position } : change;
+
+                  const bounds =
+                    proj.edges.length > 0
+                      ? computeNodeMovementBounds(node, proj.nodes, proj.edges, movingIds, 24)
+                      : undefined;
+
+                  let targetPos = change.position;
+                  let positionChanged = false;
+
+                  if (bounds) {
+                    const { position, clamped } = clampPositionToBounds(
+                      targetPos,
+                      bounds,
+                      grid
+                    );
+                    if (clamped) {
+                      nextBoundedIds.push(change.id);
+                      targetPos = position;
+                      positionChanged = true;
+                    }
+                  }
+
+                  if (preventOverlap && change.dragging && stationaryBoxes.length > 0) {
+                    const w = getNodeWidth(node);
+                    const h = getNodeHeight(node);
+                    const candBox = { id: node.id, x: targetPos.x, y: targetPos.y, w, h };
+                    const hitting = stationaryBoxes.filter((obs) =>
+                      boxesOverlap(candBox, obs, 24)
+                    );
+                    if (hitting.length > 0) {
+                      nextBlockedIds.add(change.id);
+                      hitting.forEach((b) => nextBlockedIds.add(b.id));
+                      const safePos = findNonOverlappingPosition(
+                        targetPos,
+                        w,
+                        h,
+                        stationaryNodes,
+                        24,
+                        grid,
+                        bounds
+                      );
+                      if (
+                        Math.abs(safePos.x - targetPos.x) > 0.5 ||
+                        Math.abs(safePos.y - targetPos.y) > 0.5
+                      ) {
+                        targetPos = safePos;
+                        positionChanged = true;
+                      }
+                    }
+                  }
+
+                  return positionChanged ? { ...change, position: targetPos } : change;
                 });
               }
 
@@ -1108,12 +1367,36 @@ export const useWorkflowStore = create<WorkflowState>()(
             { touchTimestamp: hasMeaningfulChange }
           );
 
+          if (movingChanges.length > 0) {
+            if (!isActiveDragMove) {
+              if (get().dragBoundedIds.length > 0 || get().dragBlockedIds.length > 0) {
+                set({ dragBoundedIds: [], dragBlockedIds: [] });
+              }
+            } else {
+              const blockedArr = Array.from(nextBlockedIds);
+              const cur = get();
+              const boundedChanged =
+                cur.dragBoundedIds.length !== nextBoundedIds.length ||
+                cur.dragBoundedIds.some((id, idx) => nextBoundedIds[idx] !== id);
+              const blockedChanged =
+                cur.dragBlockedIds.length !== blockedArr.length ||
+                cur.dragBlockedIds.some((id, idx) => blockedArr[idx] !== id);
+              if (boundedChanged || blockedChanged) {
+                set({
+                  dragBoundedIds: nextBoundedIds,
+                  dragBlockedIds: blockedArr,
+                });
+              }
+            }
+          }
+
           if (removedSet.size > 0) {
             const { selectedNodeId, selectedEdgeId, activeProjectId, projects } = get();
             const currentProj = projects.find((p) => p.id === activeProjectId);
             const updates: Partial<WorkflowState> = {};
             if (selectedNodeId && removedSet.has(selectedNodeId)) {
               updates.selectedNodeId = null;
+              updates.inspectorOpen = false;
             }
             if (
               selectedEdgeId &&
@@ -1121,6 +1404,7 @@ export const useWorkflowStore = create<WorkflowState>()(
               !currentProj.edges.some((e) => e.id === selectedEdgeId)
             ) {
               updates.selectedEdgeId = null;
+              updates.inspectorOpen = false;
             }
             if (Object.keys(updates).length > 0) {
               set(updates);
@@ -1129,11 +1413,11 @@ export const useWorkflowStore = create<WorkflowState>()(
             const currentProj = get().projects.find((p) => p.id === get().activeProjectId);
             const selectedNodes = currentProj?.nodes.filter((n) => n.selected) ?? [];
             if (selectedNodes.length > 1) {
-              set({ selectedNodeId: null, selectedEdgeId: null });
+              set({ selectedNodeId: null, selectedEdgeId: null, inspectorOpen: false });
             } else if (selectedNodes.length === 1 && get().selectedNodeId !== selectedNodes[0].id) {
               set({ selectedNodeId: selectedNodes[0].id, selectedEdgeId: null });
             } else if (selectedNodes.length === 0 && get().selectedNodeId !== null) {
-              set({ selectedNodeId: null });
+              set({ selectedNodeId: null, inspectorOpen: false });
             }
           }
         },
@@ -1171,7 +1455,7 @@ export const useWorkflowStore = create<WorkflowState>()(
           if (removedSet.size > 0) {
             const { selectedEdgeId } = get();
             if (selectedEdgeId && removedSet.has(selectedEdgeId)) {
-              set({ selectedEdgeId: null });
+              set({ selectedEdgeId: null, inspectorOpen: false });
             }
           } else if (allowedChanges.some((c) => c.type === 'select')) {
             const currentProj = get().projects.find((p) => p.id === get().activeProjectId);
@@ -1185,7 +1469,10 @@ export const useWorkflowStore = create<WorkflowState>()(
               get().selectedEdgeId !== null &&
               (selectedEdges.length !== 1 || selectedNodes.length > 0)
             ) {
-              set({ selectedEdgeId: null });
+              set({
+                selectedEdgeId: null,
+                ...(selectedNodes.length !== 1 ? { inspectorOpen: false } : {}),
+              });
             }
           }
         },
@@ -1332,12 +1619,49 @@ export const useWorkflowStore = create<WorkflowState>()(
           const proj = projects.find((p) => p.id === activeProjectId);
           if (!proj) return false;
 
-          const sourceExists = proj.nodes.some((n) => n.id === sourceId);
-          const targetExists = proj.nodes.some((n) => n.id === targetId);
-          if (!sourceExists || !targetExists) return false;
+          const srcNode = proj.nodes.find((n) => n.id === sourceId);
+          const tgtNode = proj.nodes.find((n) => n.id === targetId);
+          if (!srcNode || !tgtNode) return false;
 
-          const sourceHandle = layoutDirection === 'LR' ? 'right' : 'bottom';
-          const targetHandle = layoutDirection === 'LR' ? 'left' : 'top';
+          const srcBox = getNodeBox(srcNode);
+          const tgtBox = getNodeBox(tgtNode);
+          const handleAnchor = (box: ReturnType<typeof getNodeBox>, side: 'left' | 'right' | 'top' | 'bottom') => {
+            if (side === 'right') return { x: box.x + box.w, y: box.y + box.h / 2 };
+            if (side === 'left') return { x: box.x, y: box.y + box.h / 2 };
+            if (side === 'bottom') return { x: box.x + box.w / 2, y: box.y + box.h };
+            return { x: box.x + box.w / 2, y: box.y };
+          };
+          const pairs: Array<{
+            src: 'left' | 'right' | 'top' | 'bottom';
+            tgt: 'left' | 'right' | 'top' | 'bottom';
+          }> =
+            layoutDirection === 'LR'
+              ? [
+                  { src: 'right', tgt: 'left' },
+                  { src: 'bottom', tgt: 'top' },
+                  { src: 'top', tgt: 'bottom' },
+                  { src: 'left', tgt: 'right' },
+                ]
+              : [
+                  { src: 'bottom', tgt: 'top' },
+                  { src: 'right', tgt: 'left' },
+                  { src: 'left', tgt: 'right' },
+                  { src: 'top', tgt: 'bottom' },
+                ];
+
+          let sourceHandle = pairs[0].src;
+          let targetHandle = pairs[0].tgt;
+          let bestDist = Infinity;
+          for (const pair of pairs) {
+            const pA = handleAnchor(srcBox, pair.src);
+            const pB = handleAnchor(tgtBox, pair.tgt);
+            const d = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+            if (d < bestDist - 1) {
+              bestDist = d;
+              sourceHandle = pair.src;
+              targetHandle = pair.tgt;
+            }
+          }
 
           const duplicate = proj.edges.some(
             (e) =>
@@ -1513,6 +1837,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         updateCardData: (nodeId, patch) => {
+          clearHoverDeselectTimer();
           const perms = getPerms();
           const keys = Object.keys(patch);
           if (keys.length === 0) return;
@@ -1586,6 +1911,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         nudgeCard: (nodeId, dx, dy) => {
+          clearHoverDeselectTimer();
           if (!getPerms().allowDragAndDrop) return;
           if (dx === 0 && dy === 0) return;
           const { projects, activeProjectId, snapToGrid, preventOverlap } = get();
@@ -1680,6 +2006,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
 
         cycleCardStatus: (nodeId) => {
+          clearHoverDeselectTimer();
           const perms = getPerms();
           if (!perms.allowEditCards && !perms.allowInteractiveCheck) return;
           const proj = get().projects.find((p) => p.id === get().activeProjectId);
@@ -1701,6 +2028,16 @@ export const useWorkflowStore = create<WorkflowState>()(
               data: cloneCardData(target.data),
             },
           });
+          return true;
+        },
+
+        cutCard: (nodeId) => {
+          if (!getPerms().allowEditCards) return false;
+          const proj = get().projects.find((p) => p.id === get().activeProjectId);
+          const target = proj?.nodes.find((n) => n.id === nodeId);
+          if (!target) return false;
+          get().copyCard(nodeId);
+          get().deleteCard(nodeId);
           return true;
         },
 
@@ -1764,6 +2101,7 @@ export const useWorkflowStore = create<WorkflowState>()(
           set({
             selectedNodeId: proj && proj.nodes.length === 1 ? proj.nodes[0].id : null,
             selectedEdgeId: null,
+            inspectorOpen: false,
           });
         },
 
@@ -1879,7 +2217,7 @@ export const useWorkflowStore = create<WorkflowState>()(
               (e) => !selectedSet.has(e.source) && !selectedSet.has(e.target)
             ),
           }));
-          set({ selectedNodeId: null, selectedEdgeId: null });
+          set({ selectedNodeId: null, selectedEdgeId: null, inspectorOpen: false });
         },
 
         reorderBoardColumns: (fromStatus, toStatus) => {
@@ -1962,6 +2300,7 @@ export const useWorkflowStore = create<WorkflowState>()(
           const updates: Partial<WorkflowState> = {};
           if (selectedNodeId === nodeId) {
             updates.selectedNodeId = null;
+            updates.inspectorOpen = false;
           }
           if (
             selectedEdgeId &&
@@ -1969,6 +2308,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             !currentProj.edges.some((e) => e.id === selectedEdgeId)
           ) {
             updates.selectedEdgeId = null;
+            updates.inspectorOpen = false;
           }
           if (Object.keys(updates).length > 0) {
             set(updates);
@@ -2104,7 +2444,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             edges: proj.edges.filter((e) => e.id !== edgeId),
           }));
           if (get().selectedEdgeId === edgeId) {
-            set({ selectedEdgeId: null });
+            set({ selectedEdgeId: null, inspectorOpen: false });
           }
         },
 
@@ -2184,6 +2524,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             },
             selectedNodeId: nextSelectedNodeId,
             selectedEdgeId: nextSelectedEdgeId,
+            ...(!nextSelectedNodeId && !nextSelectedEdgeId ? { inspectorOpen: false } : {}),
           });
           return true;
         },
@@ -2240,6 +2581,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             },
             selectedNodeId: nextSelectedNodeId,
             selectedEdgeId: nextSelectedEdgeId,
+            ...(!nextSelectedNodeId && !nextSelectedEdgeId ? { inspectorOpen: false } : {}),
           });
           return true;
         },
@@ -2436,6 +2778,7 @@ export const useWorkflowStore = create<WorkflowState>()(
               activeProjectId: res.project.id,
               selectedNodeId: null,
               selectedEdgeId: null,
+              inspectorOpen: false,
             }));
             return { ok: true, projectName: res.project.name };
           } catch {
@@ -2453,6 +2796,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: INITIAL_PROJECTS[0].id,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
             searchQuery: '',
             statusFilter: 'all',
             priorityFilter: 'all',
@@ -2516,6 +2860,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             showMiniMap: permissions.showMiniMap,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
             createCardModal: null,
             searchQuery: '',
             statusFilter: 'all',
@@ -2537,6 +2882,7 @@ export const useWorkflowStore = create<WorkflowState>()(
               sharedSession: null,
               savedLocalBackup: null,
               createCardModal: null,
+              inspectorOpen: false,
             });
             return;
           }
@@ -2551,6 +2897,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             showMiniMap: savedLocalBackup.showMiniMap,
             selectedNodeId: savedLocalBackup.selectedNodeId,
             selectedEdgeId: savedLocalBackup.selectedEdgeId,
+            inspectorOpen: false,
             history: savedLocalBackup.history,
             createCardModal: null,
             searchQuery: '',
@@ -2625,6 +2972,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             showMiniMap: savedLocalBackup.showMiniMap,
             selectedNodeId: null,
             selectedEdgeId: null,
+            inspectorOpen: false,
             history: savedLocalBackup.history,
             createCardModal: null,
             searchQuery: '',

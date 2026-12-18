@@ -95,6 +95,8 @@ export function BoardView() {
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
+  const hoverSelectNode = useWorkflowStore((s) => s.hoverSelectNode);
+  const scheduleHoverDeselect = useWorkflowStore((s) => s.scheduleHoverDeselect);
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
   const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const reorderBoardColumns = useWorkflowStore((s) => s.reorderBoardColumns);
@@ -919,10 +921,34 @@ export function BoardView() {
                         <div
                           data-board-card={node.id}
                           onPointerDown={(e) => startCardPointerDown(e, node.id, false)}
+                          onMouseEnter={() => {
+                            if (
+                              !canInspect ||
+                              activeDrag ||
+                              touchCardPressRef.current ||
+                              (typeof window !== 'undefined' &&
+                                window.matchMedia?.('(hover: none)').matches)
+                            ) {
+                              return;
+                            }
+                            hoverSelectNode(node.id);
+                          }}
+                          onMouseLeave={() => {
+                            if (
+                              !canInspect ||
+                              activeDrag ||
+                              touchCardPressRef.current ||
+                              (typeof window !== 'undefined' &&
+                                window.matchMedia?.('(hover: none)').matches)
+                            ) {
+                              return;
+                            }
+                            scheduleHoverDeselect();
+                          }}
                           onClick={() => {
                             if (justDraggedRef.current || !canInspect) return;
                             setContextMenu(null);
-                            setSelectedNodeId(node.id);
+                            setSelectedNodeId(node.id, true);
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();

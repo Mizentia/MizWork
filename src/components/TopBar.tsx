@@ -290,14 +290,17 @@ export function TopBar({
             onClick={() => window.dispatchEvent(new CustomEvent('flowgrid:fit-view'))}
             title="MizWork — Fit Diagram View"
             aria-label="MizWork logo — fit diagram view"
-            className="flex shrink-0 items-center rounded-xl py-0.5 pr-1 whitespace-nowrap transition hover:opacity-95"
+            className={`${!isShared && !sidebarCollapsed ? 'lg:hidden ' : ''}flex shrink-0 items-center rounded-xl py-0.5 pr-1 whitespace-nowrap transition hover:opacity-95`}
           >
             <MizWorkLogo size="sm" showWordmark wordmarkClassName="hidden sm:inline-block" />
           </button>
 
-          <span className="h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-800" aria-hidden="true" />
+          <span
+            className={`${!isShared && !sidebarCollapsed ? 'lg:hidden ' : ''}h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-800`}
+            aria-hidden="true"
+          />
 
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 overflow-hidden">
             <div className="flex items-center gap-1 text-[11px] font-medium text-slate-400">
               <span className="font-display shrink-0 font-bold text-indigo-600 sm:hidden dark:text-indigo-400">
                 MizWork
@@ -307,8 +310,8 @@ export function TopBar({
               </span>
               <span className="truncate">{activeWorkspace?.name ?? 'Workspace'}</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <h1 className="font-display truncate text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h1 className="font-display min-w-0 truncate text-sm font-bold text-slate-900 sm:text-base dark:text-white">
                 {activeProject?.name ?? 'Select a Project'}
               </h1>
               {activeProject && !isShared && (
@@ -343,7 +346,9 @@ export function TopBar({
               type="button"
               onClick={onOpenStorageSettings}
               title={`Storage: ${PROVIDER_LABELS[storageProvider]} — click to configure BYOD cloud sync`}
-              className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition lg:inline-flex ${
+              className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition ${
+                !sidebarCollapsed && storageProvider === 'local' ? 'xl:inline-flex' : 'lg:inline-flex'
+              } ${
                 storageProvider === 'local'
                   ? 'border-slate-200 bg-slate-50 text-emerald-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400'
                   : syncStatus === 'error'
@@ -390,7 +395,7 @@ export function TopBar({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search cards ( / )..."
-              className="w-32 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:w-44 focus:border-indigo-500 focus:bg-white lg:w-36 2xl:w-44 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-32 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:w-44 focus:border-indigo-500 focus:bg-white lg:w-36 2xl:w-44 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
             {searchQuery && (
               <button
@@ -513,7 +518,7 @@ export function TopBar({
                 className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
                   viewMode === 'diagram'
                     ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 <Network className="h-3.5 w-3.5" />
@@ -525,7 +530,7 @@ export function TopBar({
                 className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
                   viewMode === 'board'
                     ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 <Kanban className="h-3.5 w-3.5" />
@@ -794,7 +799,7 @@ export function TopBar({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search cards, subtasks, tags..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-8 text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-8 text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
             {searchQuery && (
               <button

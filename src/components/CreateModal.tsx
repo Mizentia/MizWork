@@ -138,7 +138,7 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
               placeholder={
                 isWorkspace ? 'e.g., Design Studio, Sales Ops...' : 'e.g., Mobile App v2 Workflow...'
               }
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
 
@@ -151,7 +151,7 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Short summary of goals or scope..."
-              className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
 

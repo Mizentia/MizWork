@@ -411,7 +411,7 @@ function SharePermissionsEditor({
                   onClick={() => updatePerm({ defaultView: view })}
                   className={`rounded-lg px-3 py-1 text-[11px] font-semibold capitalize transition ${
                     permissions.defaultView === view
-                      ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                      ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -455,7 +455,7 @@ function SharePermissionsEditor({
             value={shareLabel}
             onChange={(e) => onShareLabelChange(e.target.value)}
             placeholder="e.g., Client Review · Q1 Launch"
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
           />
         </div>
 
@@ -842,7 +842,7 @@ export function ShareProjectModal({
               onClick={() => setModeTab('snapshot')}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 modeTab === 'snapshot'
-                  ? 'bg-slate-900 text-white shadow-xs dark:bg-indigo-600'
+                  ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
                   : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
               }`}
             >

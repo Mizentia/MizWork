@@ -3,7 +3,9 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   Position,
+  getBezierPath,
   getSmoothStepPath,
+  getStraightPath,
   type EdgeProps,
 } from '@xyflow/react';
 import { Check } from 'lucide-react';
@@ -86,6 +88,28 @@ function shiftAnchor(
   return { x, y };
 }
 
+export function shouldHideEdgeArrowhead(
+  sourceX: number,
+  sourceY: number,
+  targetX: number,
+  targetY: number,
+  sourcePosition: Position,
+  targetPosition: Position
+): boolean {
+  const endpointDist = Math.hypot(targetX - sourceX, targetY - sourceY);
+  const isHorizontalFacing =
+    (sourcePosition === Position.Left || sourcePosition === Position.Right) &&
+    (targetPosition === Position.Left || targetPosition === Position.Right);
+  const isVerticalFacing =
+    (sourcePosition === Position.Top || sourcePosition === Position.Bottom) &&
+    (targetPosition === Position.Top || targetPosition === Position.Bottom);
+  return (
+    endpointDist < 36 ||
+    (isHorizontalFacing && Math.abs(targetX - sourceX) < 34) ||
+    (isVerticalFacing && Math.abs(targetY - sourceY) < 34)
+  );
+}
+
 function SmartWorkflowEdgeComponent({
   id,
   source,
@@ -114,47 +138,49 @@ function SmartWorkflowEdgeComponent({
   const [frontierPt, setFrontierPt] = useState<{ x: number; y: number } | null>(null);
   const perms = getEffectivePermissions(sharedSession);
   const canInspectEdge = perms.allowInspectDetails || perms.allowEditCards;
+  const hideTightArrow = shouldHideEdgeArrowhead(
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition
+  );
 
   let edgePath = '';
   let labelX = (sourceX + targetX) / 2;
   let labelY = (sourceY + targetY) / 2;
-  let showMarkerEnd = Boolean(markerEnd);
+  let showMarkerEnd = Boolean(markerEnd) && !hideTightArrow;
 
   if (route && route.waypoints.length >= 2) {
     const startPt = { x: sourceX, y: sourceY };
     const endPt = { x: targetX, y: targetY };
 
-    if (selected) {
-      const effectiveType =
-        type === 'straight' && route.waypoints.length === 2
-          ? 'straight'
-          : type === 'straight'
-          ? 'smoothstep'
-          : type ?? 'smoothstep';
-      edgePath = buildPathFromPieces(route.fullPieces, effectiveType, startPt, endPt);
-      showMarkerEnd = Boolean(markerEnd);
-    } else {
-      const effectiveType =
-        type === 'straight' && route.trimmedWaypoints.length === 2
-          ? 'straight'
-          : type === 'straight'
-          ? 'smoothstep'
-          : type ?? 'smoothstep';
-      edgePath =
-        route.pieces.length === 0
-          ? ''
-          : buildPathFromPieces(
-              route.pieces,
-              effectiveType,
-              route.trimmedAtStart ? undefined : startPt,
-              route.trimmedAtEnd ? undefined : endPt
-            );
-      showMarkerEnd = Boolean(markerEnd) && !route.trimmedAtEnd;
-    }
+    const activePieces = route.pieces.length > 0 ? route.pieces : route.fullPieces;
+    const useTrimStart = route.pieces.length > 0 && route.trimmedAtStart;
+    const useTrimEnd = route.pieces.length > 0 && route.trimmedAtEnd;
+    const activeWaypoints = route.pieces.length > 0 ? route.trimmedWaypoints : route.waypoints;
+
+    const effectiveType =
+      type === 'straight' && activeWaypoints.length === 2
+        ? 'straight'
+        : type === 'straight'
+        ? 'smoothstep'
+        : type ?? 'smoothstep';
+    edgePath =
+      activePieces.length === 0
+        ? ''
+        : buildPathFromPieces(
+            activePieces,
+            effectiveType,
+            useTrimStart ? undefined : startPt,
+            useTrimEnd ? undefined : endPt
+          );
+    showMarkerEnd = Boolean(markerEnd) && !useTrimEnd && !hideTightArrow;
 
     labelX = route.labelX;
     labelY = route.labelY;
-  } else {
+  } else if (type === 'step') {
     [edgePath, labelX, labelY] = getSmoothStepPath({
       sourceX,
       sourceY,
@@ -162,8 +188,25 @@ function SmartWorkflowEdgeComponent({
       targetX,
       targetY,
       targetPosition,
-      borderRadius: 18,
+      borderRadius: 0,
       offset: 28,
+    });
+  } else if (type === 'straight') {
+    [edgePath, labelX, labelY] = getStraightPath({
+      sourceX,
+      sourceY,
+      targetX,
+      targetY,
+    });
+  } else {
+    [edgePath, labelX, labelY] = getBezierPath({
+      sourceX,
+      sourceY,
+      sourcePosition,
+      targetX,
+      targetY,
+      targetPosition,
+      curvature: 0.38,
     });
   }
 
@@ -228,8 +271,8 @@ function SmartWorkflowEdgeComponent({
   const srcKnob = shiftAnchor(sourceX, sourceY, sourcePosition, EDGE_RECONNECT_RADIUS);
   const tgtKnob = shiftAnchor(targetX, targetY, targetPosition, EDGE_RECONNECT_RADIUS);
   const arrivalAnchor = shiftAnchor(targetX, targetY, targetPosition, 4);
-  const isStartTrimmed = Boolean(route?.trimmedAtStart && !selected);
-  const isEndTrimmed = Boolean(route?.trimmedAtEnd && !selected);
+  const isStartTrimmed = Boolean(route && route.pieces.length > 0 && route.trimmedAtStart);
+  const isEndTrimmed = Boolean(route && route.pieces.length > 0 && route.trimmedAtEnd);
 
   const labelText = typeof label === 'string' ? label.trim() : '';
   const hasUserLabel = Boolean(labelText);
@@ -534,11 +577,31 @@ function SmartWorkflowEdgeComponent({
         <EdgeLabelRenderer>
           <div
             title={fullTooltip}
+            onMouseEnter={
+              canInspectEdge
+                ? () => {
+                    if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
+                      return;
+                    }
+                    useWorkflowStore.getState().hoverSelectEdge(id);
+                  }
+                : undefined
+            }
+            onMouseLeave={
+              canInspectEdge
+                ? () => {
+                    if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
+                      return;
+                    }
+                    useWorkflowStore.getState().scheduleHoverDeselect();
+                  }
+                : undefined
+            }
             onClick={
               canInspectEdge
                 ? (e) => {
                     e.stopPropagation();
-                    useWorkflowStore.getState().setSelectedEdgeId(id);
+                    useWorkflowStore.getState().setSelectedEdgeId(id, true);
                   }
                 : undefined
             }

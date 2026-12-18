@@ -260,7 +260,7 @@ path.mizwork-edge-stream {
 }
 
 .react-flow__edge:hover .flowgrid-edge-endpoint:not(.flowgrid-edge-endpoint--trimmed),
-.react-flow__edge.selected .flowgrid-edge-endpoint,
+.react-flow__edge.selected .flowgrid-edge-endpoint:not(.flowgrid-edge-endpoint--trimmed),
 .react-flow__edge.updating .flowgrid-edge-endpoint {
   opacity: 1;
 }

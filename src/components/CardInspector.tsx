@@ -38,6 +38,7 @@ export function CardInspector() {
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
+  const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const focusTitleTick = useWorkflowStore((s) => s.focusTitleTick);
   const lastFocusTickRef = useRef(focusTitleTick);
@@ -76,15 +77,16 @@ export function CardInspector() {
   }, [selectedNodeId]);
 
   useEffect(() => {
+    if (!inspectorOpen) return;
     if (focusTitleTick <= lastFocusTickRef.current) return;
     lastFocusTickRef.current = focusTitleTick;
     if (selectedNode && perms.allowEditCards) {
       titleInputRef.current?.focus();
       titleInputRef.current?.select();
     }
-  }, [focusTitleTick, selectedNode, perms.allowEditCards]);
+  }, [focusTitleTick, inspectorOpen, selectedNode, perms.allowEditCards]);
 
-  if (!perms.allowInspectDetails && !perms.allowEditCards) {
+  if ((!perms.allowInspectDetails && !perms.allowEditCards) || !inspectorOpen) {
     return null;
   }
 

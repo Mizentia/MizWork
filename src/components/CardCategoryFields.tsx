@@ -311,7 +311,7 @@ export function CardCategoryFields({
         value={data.description}
         onChange={(e) => onPatch({ description: e.target.value })}
         placeholder={tpl.descriptionPlaceholder}
-        className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+        className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
       />
     </div>
   );
@@ -338,7 +338,7 @@ export function CardCategoryFields({
           value={data.title}
           onChange={(e) => onPatch({ title: e.target.value })}
           placeholder={mode === 'create' ? tpl.defaultTitle : tpl.titlePlaceholder}
-          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400"
+          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
         />
       </div>
 
@@ -354,7 +354,7 @@ export function CardCategoryFields({
               value={data.researchQuestion ?? ''}
               onChange={(e) => onPatch({ researchQuestion: e.target.value })}
               placeholder="What do we need to understand or validate?"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-violet-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-violet-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-violet-400 dark:focus:bg-slate-900"
             />
           </div>
           {descriptionField(3)}
@@ -379,7 +379,7 @@ export function CardCategoryFields({
               value={data.hubCategory ?? ''}
               onChange={(e) => onPatch({ hubCategory: e.target.value })}
               placeholder="e.g., Assets, Tools & Stack, Team & Roles..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-teal-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-teal-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-teal-400 dark:focus:bg-slate-900"
             />
             <div className="mt-1.5 flex flex-wrap gap-1">
               {HUB_CATEGORY_PRESETS.map((preset) => {
@@ -421,7 +421,7 @@ export function CardCategoryFields({
                 value={data.phaseLabel ?? ''}
                 onChange={(e) => onPatch({ phaseLabel: e.target.value })}
                 placeholder="e.g., Phase 1, v1.0..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-400 dark:focus:bg-slate-900"
               />
             </div>
             {dueDateInput}
@@ -436,7 +436,7 @@ export function CardCategoryFields({
               value={data.milestoneMetric ?? ''}
               onChange={(e) => onPatch({ milestoneMetric: e.target.value })}
               placeholder="e.g., 99.9% uptime, 500 beta signups..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-400 dark:focus:bg-slate-900"
             />
           </div>
           {descriptionField(2)}

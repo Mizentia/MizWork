@@ -92,6 +92,7 @@ export default function App() {
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
+  const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
   const createCardModal = useWorkflowStore((s) => s.createCardModal);
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
   const addWorkspace = useWorkflowStore((s) => s.addWorkspace);
@@ -103,15 +104,18 @@ export default function App() {
   const nudgeCard = useWorkflowStore((s) => s.nudgeCard);
   const cycleCardStatus = useWorkflowStore((s) => s.cycleCardStatus);
   const copyCard = useWorkflowStore((s) => s.copyCard);
+  const cutCard = useWorkflowStore((s) => s.cutCard);
   const pasteCard = useWorkflowStore((s) => s.pasteCard);
   const duplicateCard = useWorkflowStore((s) => s.duplicateCard);
   const deleteCard = useWorkflowStore((s) => s.deleteCard);
+  const deleteSelectedNodes = useWorkflowStore((s) => s.deleteSelectedNodes);
   const deleteEdge = useWorkflowStore((s) => s.deleteEdge);
   const selectAllNodes = useWorkflowStore((s) => s.selectAllNodes);
   const navigateCard = useWorkflowStore((s) => s.navigateCard);
   const requestTitleFocus = useWorkflowStore((s) => s.requestTitleFocus);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
+  const setInspectorOpen = useWorkflowStore((s) => s.setInspectorOpen);
   const setViewMode = useWorkflowStore((s) => s.setViewMode);
   const toggleDarkMode = useWorkflowStore((s) => s.toggleDarkMode);
   const toggleSidebarCollapsed = useWorkflowStore((s) => s.toggleSidebarCollapsed);
@@ -142,8 +146,8 @@ export default function App() {
   useEffect(() => initGlobalAnimationListeners(), []);
 
   useEffect(() => {
-    setAnimationLock('inspector-open', Boolean(selectedNodeId || selectedEdgeId));
-  }, [selectedNodeId, selectedEdgeId]);
+    setAnimationLock('inspector-open', inspectorOpen && Boolean(selectedNodeId || selectedEdgeId));
+  }, [inspectorOpen, selectedNodeId, selectedEdgeId]);
 
   useEffect(() => {
     const hasOverlay = Boolean(
@@ -730,7 +734,22 @@ export default function App() {
         return;
       }
 
-      // Copy / Paste / Duplicate / Select All
+      // Cut / Copy / Paste / Duplicate / Select All
+      if (mod && keyLower === 'x' && selectedNodeId) {
+        if (!perms.allowEditCards) return;
+        e.preventDefault();
+        if (cutCard(selectedNodeId)) {
+          addToast({
+            message: 'Cut card to clipboard',
+            type: 'info',
+            actionLabel: 'Undo',
+            onAction: () => {
+              undo();
+            },
+          });
+        }
+        return;
+      }
       if (mod && keyLower === 'c' && selectedNodeId) {
         if (!perms.allowEditCards) return;
         e.preventDefault();
@@ -765,8 +784,8 @@ export default function App() {
       // Ignore remaining shortcuts if Ctrl/Cmd/Alt is pressed
       if (mod || e.altKey) return;
 
-      // Delete selected card or connection in Board View
-      if ((e.key === 'Delete' || e.key === 'Backspace') && viewMode === 'board') {
+      // Delete selected card(s) or connection in BOTH Diagram and Board views
+      if (e.key === 'Delete' || e.key === 'Backspace') {
         if (!perms.allowEditCards) return;
         if (selectedNodeId) {
           e.preventDefault();
@@ -793,6 +812,22 @@ export default function App() {
             },
           });
           return;
+        }
+        if (viewMode === 'diagram') {
+          const selectedCount = activeProject?.nodes.filter((n) => n.selected).length ?? 0;
+          if (selectedCount > 0) {
+            e.preventDefault();
+            deleteSelectedNodes();
+            addToast({
+              message: `Deleted ${selectedCount} ${selectedCount === 1 ? 'card' : 'cards'}`,
+              type: 'info',
+              actionLabel: 'Undo',
+              onAction: () => {
+                undo();
+              },
+            });
+            return;
+          }
         }
       }
 
@@ -850,10 +885,18 @@ export default function App() {
         openCreateCardModal({ connectFromNodeId: selectedNodeId });
         return;
       }
-      if (e.key === 'Enter' && !e.shiftKey && selectedNodeId && !isInteractiveButton) {
-        if (!perms.allowEditCards) return;
+      if (
+        (e.key === 'Enter' || keyLower === 'e') &&
+        !e.shiftKey &&
+        (selectedNodeId || selectedEdgeId) &&
+        !isInteractiveButton
+      ) {
+        if (!canInspect) return;
         e.preventDefault();
-        requestTitleFocus();
+        setInspectorOpen(true);
+        if (perms.allowEditCards) {
+          requestTitleFocus();
+        }
         return;
       }
       if (keyLower === 'n' && e.shiftKey && selectedNodeId) {
@@ -975,10 +1018,14 @@ export default function App() {
       if (
         e.key === 'Escape' &&
         !document.querySelector('[data-dismissible-popup="true"]') &&
-        (selectedNodeId || selectedEdgeId)
+        (inspectorOpen || selectedNodeId || selectedEdgeId)
       ) {
-        setSelectedNodeId(null);
-        setSelectedEdgeId(null);
+        if (inspectorOpen) {
+          setInspectorOpen(false);
+        } else {
+          setSelectedNodeId(null);
+          setSelectedEdgeId(null);
+        }
       }
     };
 
@@ -998,6 +1045,7 @@ export default function App() {
     perms,
     selectedNodeId,
     selectedEdgeId,
+    inspectorOpen,
     viewMode,
     layoutDirection,
     activeProject,
@@ -1006,9 +1054,11 @@ export default function App() {
     undo,
     redo,
     copyCard,
+    cutCard,
     pasteCard,
     duplicateCard,
     deleteCard,
+    deleteSelectedNodes,
     deleteEdge,
     selectAllNodes,
     navigateCard,
@@ -1019,6 +1069,7 @@ export default function App() {
     cycleCardStatus,
     setSelectedNodeId,
     setSelectedEdgeId,
+    setInspectorOpen,
     setViewMode,
     toggleDarkMode,
     autoLayout,
@@ -1131,7 +1182,7 @@ export default function App() {
                 value={passcodeInput}
                 onChange={(e) => setPasscodeInput(e.target.value)}
                 placeholder="Enter share passcode..."
-                className="mt-4 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="mt-4 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               />
               {passcodeError && (
                 <p className="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-400">

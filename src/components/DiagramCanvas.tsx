@@ -79,7 +79,11 @@ import {
   getNodeHeight,
   getNodeWidth,
 } from '../utils/collision';
-import { computeSmartEdgeRoutes, type RoutedEdgeResult } from '../utils/smartEdgeRouter';
+import {
+  computeSmartEdgeRoutes,
+  routeDraggedEdges,
+  type RoutedEdgeResult,
+} from '../utils/smartEdgeRouter';
 import {
   computeWorkflowProgress,
   getOppositeHandle,
@@ -123,8 +127,10 @@ export function DiagramCanvas() {
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
-  const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
-  const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
+  const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
+  const storeDragBoundedIds = useWorkflowStore((s) => s.dragBoundedIds);
+  const storeDragBlockedIds = useWorkflowStore((s) => s.dragBlockedIds);
+  const clearDragFeedback = useWorkflowStore((s) => s.clearDragFeedback);
   const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
   const onNodesChange = useWorkflowStore((s) => s.onNodesChange);
   const onEdgesChange = useWorkflowStore((s) => s.onEdgesChange);
@@ -135,6 +141,10 @@ export function DiagramCanvas() {
   const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
+  const hoverSelectNode = useWorkflowStore((s) => s.hoverSelectNode);
+  const hoverSelectEdge = useWorkflowStore((s) => s.hoverSelectEdge);
+  const scheduleHoverDeselect = useWorkflowStore((s) => s.scheduleHoverDeselect);
+  const cancelHoverDeselect = useWorkflowStore((s) => s.cancelHoverDeselect);
   const requestTitleFocus = useWorkflowStore((s) => s.requestTitleFocus);
   const autoLayout = useWorkflowStore((s) => s.autoLayout);
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
@@ -225,32 +235,91 @@ export function DiagramCanvas() {
     }
   }, []);
 
+  const routeGeometryKey = useMemo(() => {
+    if (!activeProject) return '';
+    const nKey = activeProject.nodes
+      .map(
+        (n) =>
+          `${n.id}:${Math.round(n.position.x)},${Math.round(n.position.y)},${Math.round(
+            getNodeWidth(n)
+          )},${Math.round(getNodeHeight(n))}`
+      )
+      .join(';');
+    const eKey = activeProject.edges
+      .map(
+        (e) =>
+          `${e.id}:${e.source}>${e.target}:${e.sourceHandle || ''}>${e.targetHandle || ''}:${
+            e.type || ''
+          }:${typeof e.label === 'string' ? e.label : ''}`
+      )
+      .join(';');
+    return `${activeProject.id}|${reconnectingEdgeId || ''}|${nKey}|${eKey}`;
+  }, [activeProject, reconnectingEdgeId]);
+
+  const activeProjectRef = useRef(activeProject);
+  activeProjectRef.current = activeProject;
+  const reconnectingEdgeIdRef = useRef(reconnectingEdgeId);
+  reconnectingEdgeIdRef.current = reconnectingEdgeId;
+
   const baseSmartEdgeRoutes = useMemo(() => {
-    if (!activeProject) return EMPTY_ROUTE_MAP;
-    if (draggingNodeIds.size > 0 && lastRoutedProjectIdRef.current === activeProject.id) {
+    const project = activeProjectRef.current;
+    if (!project || !routeGeometryKey) return EMPTY_ROUTE_MAP;
+    if (draggingNodeIds.size > 0 && lastRoutedProjectIdRef.current === project.id) {
       return lastBaseRoutesRef.current;
     }
-    const edgesToRoute = reconnectingEdgeId
-      ? activeProject.edges.filter((e) => e.id !== reconnectingEdgeId)
-      : activeProject.edges;
-    const routes = computeSmartEdgeRoutes(activeProject.nodes, edgesToRoute);
+    const reconId = reconnectingEdgeIdRef.current;
+    const edgesToRoute = reconId
+      ? project.edges.filter((e) => e.id !== reconId)
+      : project.edges;
+    const routes = computeSmartEdgeRoutes(project.nodes, edgesToRoute);
     lastBaseRoutesRef.current = routes;
-    lastRoutedProjectIdRef.current = activeProject.id;
+    lastRoutedProjectIdRef.current = project.id;
     return routes;
-  }, [activeProject?.id, activeProject?.nodes, activeProject?.edges, reconnectingEdgeId, draggingNodeIds.size]);
+  }, [routeGeometryKey, draggingNodeIds.size]);
 
   const smartEdgeRoutes = useMemo(() => {
     if (!activeProject || draggingNodeIds.size === 0) {
       return baseSmartEdgeRoutes;
     }
-    const filtered = new Map(baseSmartEdgeRoutes);
+    const merged = new Map(baseSmartEdgeRoutes);
+    const touchedHandleKeys = new Set<string>();
     for (const edge of activeProject.edges) {
       if (draggingNodeIds.has(edge.source) || draggingNodeIds.has(edge.target)) {
-        filtered.delete(edge.id);
+        touchedHandleKeys.add(`${edge.source}|${edge.sourceHandle || 'right'}`);
+        touchedHandleKeys.add(`${edge.target}|${edge.targetHandle || 'left'}`);
       }
     }
-    return filtered;
-  }, [baseSmartEdgeRoutes, activeProject?.edges, draggingNodeIds]);
+
+    // Keep sibling branches sharing a fork/merge handle cleanly attached while a peer moves
+    for (const edge of activeProject.edges) {
+      if (draggingNodeIds.has(edge.source) || draggingNodeIds.has(edge.target)) continue;
+      const outK = `${edge.source}|${edge.sourceHandle || 'right'}`;
+      const inK = `${edge.target}|${edge.targetHandle || 'left'}`;
+      if (!touchedHandleKeys.has(outK) && !touchedHandleKeys.has(inK)) continue;
+      const cached = merged.get(edge.id);
+      if (cached && (cached.trimmedAtStart || cached.trimmedAtEnd) && cached.fullPieces.length > 0) {
+        merged.set(edge.id, {
+          ...cached,
+          path: cached.fullPath,
+          trimmedWaypoints: cached.waypoints,
+          pieces: cached.fullPieces,
+          curve: cached.fullCurve,
+          trimmedAtStart: false,
+          trimmedAtEnd: false,
+        });
+      }
+    }
+
+    const liveRoutes = routeDraggedEdges(
+      activeProject.nodes,
+      activeProject.edges,
+      draggingNodeIds
+    );
+    for (const [edgeId, routed] of liveRoutes.entries()) {
+      merged.set(edgeId, routed);
+    }
+    return merged;
+  }, [baseSmartEdgeRoutes, activeProject, draggingNodeIds]);
 
   const workflowProgress = useMemo(() => {
     if (!activeProject) {
@@ -310,6 +379,7 @@ export function DiagramCanvas() {
     releaseAnimationLock('canvas-reconnect');
     syncCanvasInteractingAttr();
     setDraggingNodeIds(EMPTY_STRING_SET);
+    clearDragFeedback();
     setContextMenu(null);
     setReconnectingEdgeId(null);
 
@@ -403,22 +473,44 @@ export function DiagramCanvas() {
     };
   }, [fitView]);
 
-  // Smoothly pan camera only when jumping to a card via keyboard or Command Palette
+  // Smoothly pan camera when jumping to a card or connection line via keyboard or Command Palette
   useEffect(() => {
     if (panToNodeTick <= lastPanTickRef.current) return;
     lastPanTickRef.current = panToNodeTick;
     const state = useWorkflowStore.getState();
-    if (!state.selectedNodeId) return;
     const proj = state.projects.find((p) => p.id === state.activeProjectId);
-    const node = proj?.nodes.find((n) => n.id === state.selectedNodeId);
-    if (!node) return;
-    const w = getNodeWidth(node);
-    const h = getNodeHeight(node);
+    if (!proj) return;
+
     const zoom = Math.max(getZoom(), 0.85);
-    setCenter(node.position.x + w / 2, node.position.y + h / 2, {
-      zoom,
-      duration: 280,
-    });
+    if (state.selectedNodeId) {
+      const node = proj.nodes.find((n) => n.id === state.selectedNodeId);
+      if (!node) return;
+      const w = getNodeWidth(node);
+      const h = getNodeHeight(node);
+      setCenter(node.position.x + w / 2, node.position.y + h / 2, {
+        zoom,
+        duration: 280,
+      });
+      return;
+    }
+
+    if (state.selectedEdgeId) {
+      const edge = proj.edges.find((e) => e.id === state.selectedEdgeId);
+      if (!edge) return;
+      const routed = lastBaseRoutesRef.current.get(edge.id);
+      if (routed) {
+        setCenter(routed.labelX, routed.labelY, { zoom, duration: 280 });
+        return;
+      }
+      const src = proj.nodes.find((n) => n.id === edge.source);
+      const tgt = proj.nodes.find((n) => n.id === edge.target);
+      if (!src || !tgt) return;
+      const cx =
+        (src.position.x + getNodeWidth(src) / 2 + tgt.position.x + getNodeWidth(tgt) / 2) / 2;
+      const cy =
+        (src.position.y + getNodeHeight(src) / 2 + tgt.position.y + getNodeHeight(tgt) / 2) / 2;
+      setCenter(cx, cy, { zoom, duration: 280 });
+    }
   }, [panToNodeTick, getZoom, setCenter]);
 
   useEffect(() => {
@@ -427,6 +519,7 @@ export function DiagramCanvas() {
 
   useEffect(() => {
     return () => {
+      cancelHoverDeselect();
       releaseAnimationLock('canvas-drag');
       releaseAnimationLock('canvas-pan');
       releaseAnimationLock('canvas-connect');
@@ -454,6 +547,28 @@ export function DiagramCanvas() {
     [activeProject]
   );
 
+  const effectiveOverlapIds = useMemo(() => {
+    if (draggingOverlapIds.size === 0 && storeDragBlockedIds.length === 0) {
+      return draggingOverlapIds;
+    }
+    if (storeDragBlockedIds.length === 0) return draggingOverlapIds;
+    if (draggingOverlapIds.size === 0) return new Set(storeDragBlockedIds);
+    const merged = new Set(draggingOverlapIds);
+    storeDragBlockedIds.forEach((id) => merged.add(id));
+    return merged;
+  }, [draggingOverlapIds, storeDragBlockedIds]);
+
+  const effectiveBoundedIds = useMemo(() => {
+    if (draggingBoundedIds.size === 0 && storeDragBoundedIds.length === 0) {
+      return draggingBoundedIds;
+    }
+    if (storeDragBoundedIds.length === 0) return draggingBoundedIds;
+    if (draggingBoundedIds.size === 0) return new Set(storeDragBoundedIds);
+    const merged = new Set(draggingBoundedIds);
+    storeDragBoundedIds.forEach((id) => merged.add(id));
+    return merged;
+  }, [draggingBoundedIds, storeDragBoundedIds]);
+
   const { filteredNodes, filteredEdges, matchCount } = useMemo(() => {
     if (!activeProject) {
       return {
@@ -463,7 +578,7 @@ export function DiagramCanvas() {
       };
     }
 
-    if (!hasActiveFilter && draggingOverlapIds.size === 0 && settlingIds.size === 0) {
+    if (!hasActiveFilter && effectiveOverlapIds.size === 0 && settlingIds.size === 0) {
       const allEdgesNormalized = activeProject.edges.every(
         (edge) => Boolean(edge.sourceHandle) && Boolean(edge.targetHandle)
       );
@@ -494,7 +609,7 @@ export function DiagramCanvas() {
         cardTypeFilter
       );
       if (matches) matchedIds.add(node.id);
-      const isOverlapping = draggingOverlapIds.has(node.id);
+      const isOverlapping = effectiveOverlapIds.has(node.id);
       const isSettling = settlingIds.has(node.id);
       return {
         ...node,
@@ -536,7 +651,7 @@ export function DiagramCanvas() {
     priorityFilter,
     cardTypeFilter,
     hasActiveFilter,
-    draggingOverlapIds,
+    effectiveOverlapIds,
     settlingIds,
   ]);
 
@@ -586,6 +701,36 @@ export function DiagramCanvas() {
     [onNodesChange]
   );
 
+  const handleNodeMouseEnter: NodeMouseHandler<WorkflowNode> = useCallback(
+    (event, node) => {
+      if (
+        !canInspect ||
+        touchActiveRef.current ||
+        event.buttons !== 0 ||
+        isDraggingNodeRef.current ||
+        isPanningRef.current ||
+        isConnectingRef.current ||
+        isReconnectingRef.current
+      ) {
+        return;
+      }
+      if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
+        return;
+      }
+      cancelHoverDeselect();
+      hoverSelectNode(node.id);
+    },
+    [canInspect, hoverSelectNode, cancelHoverDeselect]
+  );
+
+  const handleNodeMouseLeave: NodeMouseHandler<WorkflowNode> = useCallback(() => {
+    if (!canInspect || touchActiveRef.current) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
+      return;
+    }
+    scheduleHoverDeselect();
+  }, [canInspect, scheduleHoverDeselect]);
+
   const handleNodeClick: NodeMouseHandler<WorkflowNode> = useCallback(
     (event, node) => {
       const sup = suppressClickRef.current;
@@ -600,7 +745,7 @@ export function DiagramCanvas() {
       setContextMenu(null);
       if (!canInspect) return;
       if (event.shiftKey) return;
-      setSelectedNodeId(node.id);
+      setSelectedNodeId(node.id, true);
     },
     [setSelectedNodeId, canInspect]
   );
@@ -609,7 +754,7 @@ export function DiagramCanvas() {
     (_event, node) => {
       setContextMenu(null);
       if (!canInspect) return;
-      setSelectedNodeId(node.id);
+      setSelectedNodeId(node.id, true);
       if (perms.allowEditCards) {
         requestTitleFocus();
       }
@@ -617,11 +762,41 @@ export function DiagramCanvas() {
     [setSelectedNodeId, requestTitleFocus, canInspect, perms.allowEditCards]
   );
 
+  const handleEdgeMouseEnter: EdgeMouseHandler<WorkflowEdge> = useCallback(
+    (event, edge) => {
+      if (
+        !canInspect ||
+        touchActiveRef.current ||
+        event.buttons !== 0 ||
+        isDraggingNodeRef.current ||
+        isPanningRef.current ||
+        isConnectingRef.current ||
+        isReconnectingRef.current
+      ) {
+        return;
+      }
+      if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
+        return;
+      }
+      cancelHoverDeselect();
+      hoverSelectEdge(edge.id);
+    },
+    [canInspect, hoverSelectEdge, cancelHoverDeselect]
+  );
+
+  const handleEdgeMouseLeave: EdgeMouseHandler<WorkflowEdge> = useCallback(() => {
+    if (!canInspect || touchActiveRef.current) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
+      return;
+    }
+    scheduleHoverDeselect();
+  }, [canInspect, scheduleHoverDeselect]);
+
   const handleEdgeClick: EdgeMouseHandler<WorkflowEdge> = useCallback(
     (_event, edge) => {
       setContextMenu(null);
       if (!canInspect) return;
-      setSelectedEdgeId(edge.id);
+      setSelectedEdgeId(edge.id, true);
     },
     [setSelectedEdgeId, canInspect]
   );
@@ -828,7 +1003,7 @@ export function DiagramCanvas() {
         lastTouchTapRef.current = { nodeId: tap.nodeId, until: Date.now() + 450 };
         setContextMenu(null);
         if (canInspect) {
-          setSelectedNodeId(tap.nodeId);
+          setSelectedNodeId(tap.nodeId, true);
         }
       }
     },
@@ -847,8 +1022,11 @@ export function DiagramCanvas() {
     releaseAnimationLock('canvas-reconnect');
     syncCanvasInteractingAttr();
     setDraggingNodeIds((prev) => (prev.size === 0 ? prev : EMPTY_STRING_SET));
+    setDraggingOverlapIds(EMPTY_STRING_SET);
+    setDraggingBoundedIds(EMPTY_STRING_SET);
+    clearDragFeedback();
     scheduleTouchInactive();
-  }, [scheduleTouchInactive, syncCanvasInteractingAttr]);
+  }, [scheduleTouchInactive, syncCanvasInteractingAttr, clearDragFeedback]);
 
   const handleNodeDragStart: OnNodeDrag<WorkflowNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
@@ -963,6 +1141,7 @@ export function DiagramCanvas() {
       wasBoundedOnDragRef.current = false;
       setDraggingOverlapIds(EMPTY_STRING_SET);
       setDraggingBoundedIds(EMPTY_STRING_SET);
+      clearDragFeedback();
       const started = dragStartRef.current;
       dragStartRef.current = null;
       const latestProject = started
@@ -1066,8 +1245,6 @@ export function DiagramCanvas() {
     );
   }
 
-  const inspectorOpen = Boolean(selectedNodeId || selectedEdgeId);
-
   return (
     <div
       ref={wrapperRef}
@@ -1094,7 +1271,7 @@ export function DiagramCanvas() {
           elementsSelectable={canInspect}
           reconnectRadius={EDGE_RECONNECT_RADIUS}
           connectionRadius={28}
-          connectionLineType={ConnectionLineType.SmoothStep}
+          connectionLineType={ConnectionLineType.Bezier}
           elevateEdgesOnSelect
           selectNodesOnDrag={false}
           nodeDragThreshold={6}
@@ -1111,9 +1288,13 @@ export function DiagramCanvas() {
         onMoveStart={handleMoveStart}
         onMove={handleMove}
         onMoveEnd={handleMoveEnd}
+        onNodeMouseEnter={handleNodeMouseEnter}
+        onNodeMouseLeave={handleNodeMouseLeave}
         onNodeClick={handleNodeClick}
         onNodeDoubleClick={handleNodeDoubleClick}
         onNodeContextMenu={handleNodeContextMenu}
+        onEdgeMouseEnter={handleEdgeMouseEnter}
+        onEdgeMouseLeave={handleEdgeMouseLeave}
         onEdgeClick={handleEdgeClick}
         onEdgeContextMenu={handleEdgeContextMenu}
         onPaneContextMenu={handlePaneContextMenu}
@@ -1138,7 +1319,7 @@ export function DiagramCanvas() {
         zoomOnScroll={perms.allowPanAndZoom}
         zoomOnPinch={perms.allowPanAndZoom}
         zoomOnDoubleClick={perms.allowPanAndZoom}
-        deleteKeyCode={perms.allowEditCards ? ['Backspace', 'Delete'] : null}
+        deleteKeyCode={null}
         colorMode={darkMode ? 'dark' : 'light'}
         className="bg-slate-50 dark:bg-slate-950"
       >
@@ -1174,20 +1355,20 @@ export function DiagramCanvas() {
           />
         )}
 
-        {/* Dragging Boundary Notice */}
-        {draggingBoundedIds.size > 0 && (
+        {/* Dragging Overlap Notice (all directions: up/down/left/right) */}
+        {effectiveOverlapIds.size > 0 && (
           <Panel position="bottom-center" className="!mb-14">
-            <div className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-700 shadow-md sm:bg-amber-50/95 sm:backdrop-blur-md dark:border-amber-900/60 dark:bg-amber-950 dark:text-amber-300 sm:dark:bg-amber-950/90">
-              Bounded between connected cards — cannot move outside linked neighbors
+            <div className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-600 shadow-md sm:bg-rose-50/95 sm:backdrop-blur-md dark:border-rose-900/60 dark:bg-rose-950 dark:text-rose-300 sm:dark:bg-rose-950/90">
+              Space occupied — card cannot overlap neighboring card
             </div>
           </Panel>
         )}
 
-        {/* Dragging Overlap Notice */}
-        {draggingBoundedIds.size === 0 && draggingOverlapIds.size > 0 && (
+        {/* Dragging Boundary Notice */}
+        {effectiveOverlapIds.size === 0 && effectiveBoundedIds.size > 0 && (
           <Panel position="bottom-center" className="!mb-14">
-            <div className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-600 shadow-md sm:bg-rose-50/95 sm:backdrop-blur-md dark:border-rose-900/60 dark:bg-rose-950 dark:text-rose-300 sm:dark:bg-rose-950/90">
-              Overlap detected — releasing will place card cleanly nearby
+            <div className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-700 shadow-md sm:bg-amber-50/95 sm:backdrop-blur-md dark:border-amber-900/60 dark:bg-amber-950 dark:text-amber-300 sm:dark:bg-amber-950/90">
+              Bounded between connected cards — cannot move outside linked neighbors
             </div>
           </Panel>
         )}
@@ -1308,15 +1489,15 @@ export function DiagramCanvas() {
         {/* Subtle Discovery Hint */}
         {!hasActiveFilter &&
           selectedNodes.length < 2 &&
-          draggingOverlapIds.size === 0 &&
-          draggingBoundedIds.size === 0 &&
+          effectiveOverlapIds.size === 0 &&
+          effectiveBoundedIds.size === 0 &&
           !reconnectingEdgeId &&
           (!isShared || canInspect) && (
           <Panel position="bottom-center" className="!mb-3 hidden lg:block">
             <div className="pointer-events-none rounded-full border border-slate-200/70 bg-white/75 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-xs backdrop-blur-sm dark:border-slate-800/80 dark:bg-slate-900/75 dark:text-slate-400">
               {perms.allowEditCards
-                ? 'Drag line ends to reconnect · Right-click for quick actions · Arrow keys navigate cards'
-                : 'Click any card or line to inspect details · Arrow keys navigate cards'}
+                ? 'Hover to select · Click to edit · Arrows navigate cards & lines'
+                : 'Hover any card or line to select · Click to inspect · Arrows navigate'}
             </div>
           </Panel>
         )}

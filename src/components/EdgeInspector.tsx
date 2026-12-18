@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -22,10 +22,15 @@ const EDGE_COLOR_SWATCHES = [
   { label: 'Pink', value: '#ec4899' },
 ];
 
+let lastHandledEdgeFocusTick = 0;
+
 export function EdgeInspector() {
+  const labelInputRef = useRef<HTMLInputElement>(null);
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
+  const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
+  const focusTitleTick = useWorkflowStore((s) => s.focusTitleTick);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
@@ -46,6 +51,14 @@ export function EdgeInspector() {
     () => activeProject?.edges.find((e) => e.id === selectedEdgeId) ?? null,
     [activeProject, selectedEdgeId]
   );
+
+  useEffect(() => {
+    if (!inspectorOpen || !selectedEdge || !perms.allowEditCards) return;
+    if (focusTitleTick <= lastHandledEdgeFocusTick) return;
+    lastHandledEdgeFocusTick = focusTitleTick;
+    labelInputRef.current?.focus();
+    labelInputRef.current?.select();
+  }, [focusTitleTick, inspectorOpen, selectedEdge, perms.allowEditCards]);
 
   if ((!perms.allowInspectDetails && !perms.allowEditCards) || !selectedEdge || !activeProject) {
     return null;
@@ -191,11 +204,12 @@ export function EdgeInspector() {
               Connection Label
             </label>
             <input
+              ref={labelInputRef}
               type="text"
               value={typeof selectedEdge.label === 'string' ? selectedEdge.label : ''}
               onChange={(e) => updateEdge(selectedEdge.id, { label: e.target.value })}
               placeholder="e.g., Approved, API Handoff, If Yes..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
 

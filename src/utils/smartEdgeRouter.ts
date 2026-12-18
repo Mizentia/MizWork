@@ -47,18 +47,18 @@ type HandleSide = 'left' | 'right' | 'top' | 'bottom';
 
 const OBSTACLE_PAD = 18;
 const HARD_OBSTACLE_PAD = 2;
-const SOFT_PAD_PENALTY = 450;
+const SOFT_PAD_PENALTY = 42;
 const PRIMARY_OFFSET = 30;
 const SECONDARY_OFFSET = 44;
 const SHARED_HUB_TARGET_LEN = 40;
 const OUTER_PAD_1 = 44;
 const OUTER_PAD_2 = 64;
-const BEND_COST = 45;
-const NEAR_WALL_PENALTY = 75;
+const BEND_COST = 28;
+const NEAR_WALL_PENALTY = 24;
 const SHARED_ROAD_DISCOUNT = 0.25;
 const UNRELATED_SEGMENT_OVERLAP_COST = 900;
-const CROSSING_COST = 1200;
-const SHARED_ENDPOINT_CROSS_COST = 300;
+const CROSSING_COST = 260;
+const SHARED_ENDPOINT_CROSS_COST = 90;
 const EMERGENCY_OBSTACLE_COST = 500000;
 const MAX_ASTAR_EXPANSIONS = 3500;
 
@@ -569,7 +569,20 @@ function tryBuildSmoothCurve(
   overrideStartDir?: Point,
   overrideEndDir?: Point
 ): { curve: CubicSegment; sampled: Point[] } | null {
-  if (pts.length < 3) return null;
+  const allowTwoPoint =
+    pts.length === 2 &&
+    (trimmedAtStart || trimmedAtEnd || Boolean(overrideStartDir) || Boolean(overrideEndDir));
+  if (pts.length < (allowTwoPoint ? 2 : 3)) return null;
+
+  if (allowTwoPoint) {
+    const segDx = pts[1].x - pts[0].x;
+    const segDy = pts[1].y - pts[0].y;
+    const segLen = Math.hypot(segDx, segDy);
+    if (segLen < 20) return null;
+    const sDir = overrideStartDir ?? getSideVector(srcSide);
+    const colinear = Math.abs((segDx / segLen) * sDir.y - (segDy / segLen) * sDir.x) < 0.08;
+    if (colinear) return null;
+  }
 
   // Never curve away from an active shared trunk hub that another line merges onto
   if (blockedHubPoints.length > 0) {
@@ -613,27 +626,28 @@ function tryBuildSmoothCurve(
 
   const dotStart = dx * dStart.x + dy * dStart.y;
   const dotEnd = dx * dEnd.x + dy * dEnd.y;
-  if (dotStart < 14 || dotEnd < 14) return null;
+  if (dotStart < 6 || dotEnd < 6) return null;
 
   const isParallelEnds = Math.abs(dStart.x * dEnd.y - dStart.y * dEnd.x) < 0.1;
+  const tightFrontGap =
+    isParallelEnds && !trimmedAtStart && !trimmedAtEnd && Math.abs(dx * dStart.x + dy * dStart.y) < 38;
   let c1: Point;
   let c2: Point;
   if (isParallelEnds) {
     const primarySpan = Math.abs(dx * dStart.x + dy * dStart.y);
-    const crossSpan = Math.abs(dx * dStart.y - dy * dStart.x);
-    if (primarySpan < 28 || (crossSpan > 36 && primarySpan < 36)) {
+    if (primarySpan < 8) {
       return null;
     }
-    const offset = Math.min(
-      primarySpan * 0.52,
-      Math.max(20, primarySpan * 0.45)
-    );
+    const offset =
+      primarySpan < 38
+        ? Math.max(4, primarySpan * 0.5)
+        : Math.min(primarySpan * 0.54, Math.max(22, primarySpan * 0.48));
     c1 = { x: p0.x + dStart.x * offset, y: p0.y + dStart.y * offset };
     c2 = { x: p1.x - dEnd.x * offset, y: p1.y - dEnd.y * offset };
   } else {
     const axis1 = Math.abs(dx * dStart.x + dy * dStart.y);
     const axis2 = Math.abs(dx * dEnd.x + dy * dEnd.y);
-    if (axis1 < 22 || axis2 < 24) {
+    if (axis1 < 22 || axis2 < 18) {
       return null;
     }
     const span1 = Math.min(axis1 * 0.55, 64);
@@ -645,26 +659,242 @@ function tryBuildSmoothCurve(
   const curve: CubicSegment = { p0, c1, c2, p1 };
   const sampled = sampleCubic(curve, 14);
   const lastSegIdx = sampled.length - 2;
+  const effectiveSrcAnchor = getAnchorPoint(
+    boxes.find((b) => b.id === source) ?? { id: source, x: p0.x, y: p0.y, w: 0, h: 0 },
+    srcSide
+  );
+  const effectiveTgtAnchor = getAnchorPoint(
+    boxes.find((b) => b.id === target) ?? { id: target, x: p1.x, y: p1.y, w: 0, h: 0 },
+    tgtSide
+  );
 
   for (let i = 0; i < sampled.length - 1; i += 1) {
     const a = sampled[i];
     const b = sampled[i + 1];
+    const midPt = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+    const inSrcFunnel =
+      !trimmedAtStart &&
+      i <= 4 &&
+      Math.hypot(midPt.x - effectiveSrcAnchor.x, midPt.y - effectiveSrcAnchor.y) < 34 &&
+      (srcSide === 'left' || srcSide === 'right'
+        ? Math.abs(midPt.y - effectiveSrcAnchor.y) < 20
+        : Math.abs(midPt.x - effectiveSrcAnchor.x) < 20);
+    const inTgtFunnel =
+      !trimmedAtEnd &&
+      i >= lastSegIdx - 4 &&
+      Math.hypot(midPt.x - effectiveTgtAnchor.x, midPt.y - effectiveTgtAnchor.y) < 34 &&
+      (tgtSide === 'left' || tgtSide === 'right'
+        ? Math.abs(midPt.y - effectiveTgtAnchor.y) < 20
+        : Math.abs(midPt.x - effectiveTgtAnchor.x) < 20);
+
     for (const box of boxes) {
       if (box.id === source) {
-        if (i === 0) continue;
-        const pad = i === 1 ? 2 : 14;
+        if (i === 0 || inSrcFunnel) {
+          if (i > 0 && segmentIntersectsBox(a, b, box, 0)) return null;
+          continue;
+        }
+        const pad = i === 1 ? 1 : tightFrontGap ? 1 : 14;
         if (segmentIntersectsBox(a, b, box, pad)) return null;
       } else if (box.id === target) {
-        if (i === lastSegIdx) continue;
-        const pad = i === lastSegIdx - 1 ? 2 : 14;
+        if (i === lastSegIdx || inTgtFunnel) {
+          if (i < lastSegIdx && segmentIntersectsBox(a, b, box, 0)) return null;
+          continue;
+        }
+        const pad = i === lastSegIdx - 1 ? 1 : tightFrontGap ? 1 : 14;
         if (segmentIntersectsBox(a, b, box, pad)) return null;
       } else {
-        if (segmentIntersectsBox(a, b, box, 12)) return null;
+        if (segmentIntersectsBox(a, b, box, 15)) return null;
       }
     }
   }
 
   return { curve, sampled };
+}
+
+/**
+ * Converts a multi-corner orthogonal A* waypoint sequence around obstacles into a
+ * continuous G1-smooth rope spline built strictly from cubic Bezier segments so detouring
+ * lines flow gracefully like a rope instead of rendering boxy right-angle corners.
+ */
+function buildRopeSplinePieces(
+  rawPts: Point[],
+  source: string,
+  target: string,
+  srcSide: HandleSide,
+  tgtSide: HandleSide,
+  trimmedAtStart: boolean,
+  trimmedAtEnd: boolean,
+  boxes: CardBox[],
+  overrideStartDir?: Point,
+  overrideEndDir?: Point
+): RoutePiece[] | null {
+  let pts = simplifyOrthogonal(rawPts);
+  if (pts.length < 3) return null;
+
+  // Upgrade a tight 1-corner L-step between two parallel hub tangents (e.g. steep vertical
+  // S-transition between two horizontal fork/merge stems) into a balanced 4-point S-bridge
+  // so both hubs depart and arrive tangentially along their trunks with 0° kink.
+  if (
+    pts.length === 3 &&
+    overrideStartDir &&
+    overrideEndDir &&
+    Math.abs(overrideStartDir.x * overrideEndDir.y - overrideStartDir.y * overrideEndDir.x) < 0.1
+  ) {
+    const horizontalEnds = Math.abs(overrideStartDir.x) > Math.abs(overrideStartDir.y);
+    const span = horizontalEnds ? Math.abs(pts[2].x - pts[0].x) : Math.abs(pts[2].y - pts[0].y);
+    if (span >= 12) {
+      if (horizontalEnds) {
+        const midX = Math.round((pts[0].x + pts[2].x) * 0.5);
+        pts = [pts[0], { x: midX, y: pts[0].y }, { x: midX, y: pts[2].y }, pts[2]];
+      } else {
+        const midY = Math.round((pts[0].y + pts[2].y) * 0.5);
+        pts = [pts[0], { x: pts[0].x, y: midY }, { x: pts[2].x, y: midY }, pts[2]];
+      }
+    }
+  }
+
+  const n = pts.length - 1;
+  const firstLen = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+  const lastLen = Math.hypot(pts[n].x - pts[n - 1].x, pts[n].y - pts[n - 1].y);
+  if (firstLen < 2 || lastLen < 2) return null;
+
+  const startLeadCandidates: number[] = trimmedAtStart
+    ? [0]
+    : firstLen > 72
+    ? Array.from(
+        new Set([
+          Math.max(18, Math.min(24, firstLen * 0.22)),
+          Math.max(18, Math.min(44, firstLen * 0.42)),
+          Math.max(18, firstLen - 64),
+        ])
+      )
+    : [0];
+  const endLeadCandidates: number[] = trimmedAtEnd
+    ? [0]
+    : lastLen > 72
+    ? Array.from(
+        new Set([
+          Math.max(18, Math.min(24, lastLen * 0.22)),
+          Math.max(18, Math.min(44, lastLen * 0.42)),
+          Math.max(18, lastLen - 64),
+        ])
+      )
+    : [0];
+
+  const tryLeads = (
+    lead0: number,
+    leadLast: number,
+    maxArm: number,
+    obsPad: number
+  ): RoutePiece[] | null => {
+    const pieces: RoutePiece[] = [];
+    let cursor = pts[0];
+
+    for (let i = 1; i < n; i += 1) {
+      const prevPt = pts[i - 1];
+      const ctrl = pts[i];
+      const nextPt = pts[i + 1];
+      const inVec = { x: ctrl.x - prevPt.x, y: ctrl.y - prevPt.y };
+      const outVec = { x: nextPt.x - ctrl.x, y: nextPt.y - ctrl.y };
+      const inLen = Math.hypot(inVec.x, inVec.y);
+      const outLen = Math.hypot(outVec.x, outVec.y);
+      if (inLen < 1 || outLen < 1) continue;
+
+      const uIn = { x: inVec.x / inLen, y: inVec.y / inLen };
+      const uOut = { x: outVec.x / outLen, y: outVec.y / outLen };
+
+      const armInLimit =
+        i === 1
+          ? Math.max(2, inLen - (lead0 > 1 ? lead0 : 0))
+          : Math.min(maxArm, inLen * 0.48);
+      const armOutLimit =
+        i === n - 1
+          ? Math.max(2, outLen - (leadLast > 1 ? leadLast : 0))
+          : Math.min(maxArm, outLen * 0.48);
+
+      const armIn = Math.min(armInLimit, Math.max(12, inLen));
+      const armOut = Math.min(armOutLimit, Math.max(12, outLen));
+
+      const a: Point =
+        i === 1 && lead0 <= 1
+          ? pts[0]
+          : { x: ctrl.x - uIn.x * armIn, y: ctrl.y - uIn.y * armIn };
+      const b: Point =
+        i === n - 1 && leadLast <= 1
+          ? pts[n]
+          : { x: ctrl.x + uOut.x * armOut, y: ctrl.y + uOut.y * armOut };
+
+      if (Math.hypot(a.x - cursor.x, a.y - cursor.y) > 1.5) {
+        pieces.push({ kind: 'poly', points: [cursor, a] });
+      }
+
+      let c1: Point = { x: a.x + (2 / 3) * (ctrl.x - a.x), y: a.y + (2 / 3) * (ctrl.y - a.y) };
+      let c2: Point = { x: b.x + (2 / 3) * (ctrl.x - b.x), y: b.y + (2 / 3) * (ctrl.y - b.y) };
+
+      // Preserve exact G1 tangent when departing/entering a shared hub that turns perpendicular
+      if (i === 1 && lead0 <= 1 && overrideStartDir) {
+        const segU = unitVec({ x: ctrl.x - a.x, y: ctrl.y - a.y });
+        if (segU.x * overrideStartDir.x + segU.y * overrideStartDir.y < 0.7) {
+          const span = Math.min(36, Math.hypot(b.x - a.x, b.y - a.y) * 0.45);
+          c1 = { x: a.x + overrideStartDir.x * span, y: a.y + overrideStartDir.y * span };
+        }
+      }
+      if (i === n - 1 && leadLast <= 1 && overrideEndDir) {
+        const segU = unitVec({ x: b.x - ctrl.x, y: b.y - ctrl.y });
+        if (segU.x * overrideEndDir.x + segU.y * overrideEndDir.y < 0.7) {
+          const span = Math.min(36, Math.hypot(b.x - a.x, b.y - a.y) * 0.45);
+          c2 = { x: b.x - overrideEndDir.x * span, y: b.y - overrideEndDir.y * span };
+        }
+      }
+
+      const curve: CubicSegment = { p0: a, c1, c2, p1: b };
+      const sampled = sampleCubic(curve, 12);
+      for (let s = 0; s < sampled.length - 1; s += 1) {
+        const pA = sampled[s];
+        const pB = sampled[s + 1];
+        for (const box of boxes) {
+          const isFirstSeg = i === 1 && s <= 2 && box.id === source;
+          const isLastSeg = i === n - 1 && s >= sampled.length - 4 && box.id === target;
+          if (isFirstSeg || isLastSeg) {
+            if (
+              (box.id === source && !trimmedAtStart && (srcSide === 'left' || srcSide === 'right' ? Math.abs(pB.y - pts[0].y) < 18 : Math.abs(pB.x - pts[0].x) < 18)) ||
+              (box.id === target && !trimmedAtEnd && (tgtSide === 'left' || tgtSide === 'right' ? Math.abs(pA.y - pts[n].y) < 18 : Math.abs(pA.x - pts[n].x) < 18))
+            ) {
+              continue;
+            }
+          }
+          const pad = box.id === source || box.id === target ? 2 : obsPad;
+          if (segmentIntersectsBox(pA, pB, box, pad)) {
+            return null;
+          }
+        }
+      }
+      pieces.push({ kind: 'cubic', curve });
+      cursor = b;
+    }
+
+    if (Math.hypot(pts[n].x - cursor.x, pts[n].y - cursor.y) > 1.5) {
+      pieces.push({ kind: 'poly', points: [cursor, pts[n]] });
+    }
+
+    return pieces;
+  };
+
+  for (const [maxArm, obsPad] of [
+    [96, 15],
+    [60, 15],
+    [60, 6],
+    [34, 6],
+    [20, 4],
+  ] as const) {
+    for (let idx = 0; idx < Math.max(startLeadCandidates.length, endLeadCandidates.length); idx += 1) {
+      const l0 = startLeadCandidates[Math.min(idx, startLeadCandidates.length - 1)];
+      const lLast = endLeadCandidates[Math.min(idx, endLeadCandidates.length - 1)];
+      const built = tryLeads(l0, lLast, maxArm, obsPad);
+      if (built) return built;
+    }
+  }
+  return null;
 }
 
 interface SegOccupant {
@@ -1408,7 +1638,7 @@ export function computeSmartEdgeRoutes(
   );
   if (rawValidEdges.length === 0) return results;
 
-  const MAX_SHARED_HUB_LEN = 42;
+  const MAX_SHARED_HUB_LEN = 26;
   const outHandleCounts = new Map<string, number>();
   const inHandleCounts = new Map<string, number>();
   const outMinGap = new Map<string, number>();
@@ -1461,12 +1691,12 @@ export function computeSmartEdgeRoutes(
 
   const outDesiredDist = new Map<string, number>();
   for (const [ok, gap] of outMinGap.entries()) {
-    const mid = Math.max(8, Math.min(Math.round(gap * 0.48), MAX_SHARED_HUB_LEN));
+    const mid = Math.max(8, Math.min(Math.round(gap * 0.28), MAX_SHARED_HUB_LEN));
     outDesiredDist.set(ok, mid);
   }
   const inDesiredDist = new Map<string, number>();
   for (const [ik, gap] of inMinGap.entries()) {
-    const mid = Math.max(8, Math.min(Math.round(gap * 0.48), MAX_SHARED_HUB_LEN));
+    const mid = Math.max(8, Math.min(Math.round(gap * 0.28), MAX_SHARED_HUB_LEN));
     inDesiredDist.set(ik, mid);
   }
 
@@ -1869,7 +2099,7 @@ export function computeSmartEdgeRoutes(
               (occ.target === target && occ.targetSide === tgtSide) ||
               (occ.source === source && occ.sourceSide === srcSide);
             if (!shares) {
-              stepCost += 350;
+              stepCost += 110;
             }
           }
         }
@@ -2129,6 +2359,9 @@ export function computeSmartEdgeRoutes(
 
       let trimStartIdx = 0;
       let trimEndIdx = gridPath.length - 1;
+      const isCurvedStyle = edge.type !== 'step' && edge.type !== 'straight';
+      const srcAxisIsX = srcSide === 'left' || srcSide === 'right';
+      const tgtAxisIsX = tgtSide === 'left' || tgtSide === 'right';
 
       if (drawnEndAnchors.has(inStyleId)) {
         trimmedAtEnd = true;
@@ -2137,6 +2370,15 @@ export function computeSmartEdgeRoutes(
         while (trimEndIdx > 0) {
           const a = gridPath[trimEndIdx - 1];
           const b = gridPath[trimEndIdx];
+          if (isCurvedStyle) {
+            const stemCoord = tgtAxisIsX ? ys[tgtAnchor ? tyIdx : b.iy] : xs[txIdx];
+            const aAligned = tgtAxisIsX ? a.iy === b.iy && Math.abs(ys[a.iy] - tgtAnchor.y) <= 2 : a.ix === b.ix && Math.abs(xs[a.ix] - tgtAnchor.x) <= 2;
+            const stemLenAfterTrim = Math.hypot(xs[a.ix] - tgtAnchor.x, ys[a.iy] - tgtAnchor.y);
+            void stemCoord;
+            if (!aAligned || stemLenAfterTrim > MAX_SHARED_HUB_LEN + 8) {
+              break;
+            }
+          }
           if (a.iy === b.iy && a.ix !== b.ix) {
             const hKey = a.iy * (nx - 1) + Math.min(a.ix, b.ix);
             if (endH?.has(hKey)) {
@@ -2161,6 +2403,13 @@ export function computeSmartEdgeRoutes(
         while (trimStartIdx < trimEndIdx) {
           const a = gridPath[trimStartIdx];
           const b = gridPath[trimStartIdx + 1];
+          if (isCurvedStyle) {
+            const bAligned = srcAxisIsX ? a.iy === b.iy && Math.abs(ys[b.iy] - srcAnchor.y) <= 2 : a.ix === b.ix && Math.abs(xs[b.ix] - srcAnchor.x) <= 2;
+            const stemLenAfterTrim = Math.hypot(xs[b.ix] - srcAnchor.x, ys[b.iy] - srcAnchor.y);
+            if (!bAligned || stemLenAfterTrim > MAX_SHARED_HUB_LEN + 8) {
+              break;
+            }
+          }
           if (a.iy === b.iy && a.ix !== b.ix) {
             const hKey = a.iy * (nx - 1) + Math.min(a.ix, b.ix);
             if (startH?.has(hKey)) {
@@ -2529,7 +2778,7 @@ export function computeSmartEdgeRoutes(
 
     const rawFinalPieces: RoutePiece[] = [];
 
-    if (!allowSmoothCurve || trimmedWaypoints.length < 3) {
+    if (!allowSmoothCurve || trimmedWaypoints.length < 2) {
       rawFinalPieces.push({ kind: 'poly', points: trimmedWaypoints });
     } else {
       const pinnedIndices: number[] = [];
@@ -2557,33 +2806,37 @@ export function computeSmartEdgeRoutes(
         const subPts = trimmedWaypoints.slice(b0, b1 + 1);
 
         let builtCurve: CubicSegment | null = null;
+        let prefStartDir: Point | undefined;
+        let prefEndDir: Point | undefined;
 
-        if (subPts.length >= 3) {
-          let prefStartDir: Point | undefined;
-          if (b0 === 0) {
-            prefStartDir = trimmedAtStart ? effStartTrunkDir : getSideVector(srcSide);
+        if (b0 === 0) {
+          prefStartDir = trimmedAtStart ? effStartTrunkDir : getSideVector(srcSide);
+        } else {
+          prefStartDir = unitVec({
+            x: trimmedWaypoints[b0].x - trimmedWaypoints[b0 - 1].x,
+            y: trimmedWaypoints[b0].y - trimmedWaypoints[b0 - 1].y,
+          });
+        }
+
+        if (b1 === lastIdx) {
+          if (trimmedAtEnd) {
+            prefEndDir = effEndTrunkDir;
           } else {
-            prefStartDir = unitVec({
-              x: trimmedWaypoints[b0].x - trimmedWaypoints[b0 - 1].x,
-              y: trimmedWaypoints[b0].y - trimmedWaypoints[b0 - 1].y,
-            });
+            const tgtOut = getSideVector(tgtSide);
+            prefEndDir = { x: -tgtOut.x, y: -tgtOut.y };
           }
+        } else {
+          prefEndDir = unitVec({
+            x: trimmedWaypoints[b1 + 1].x - trimmedWaypoints[b1].x,
+            y: trimmedWaypoints[b1 + 1].y - trimmedWaypoints[b1].y,
+          });
+        }
 
-          let prefEndDir: Point | undefined;
-          if (b1 === lastIdx) {
-            if (trimmedAtEnd) {
-              prefEndDir = effEndTrunkDir;
-            } else {
-              const tgtOut = getSideVector(tgtSide);
-              prefEndDir = { x: -tgtOut.x, y: -tgtOut.y };
-            }
-          } else {
-            prefEndDir = unitVec({
-              x: trimmedWaypoints[b1 + 1].x - trimmedWaypoints[b1].x,
-              y: trimmedWaypoints[b1 + 1].y - trimmedWaypoints[b1].y,
-            });
-          }
+        const allowSubCurve =
+          subPts.length >= 3 ||
+          (subPts.length === 2 && (b0 > 0 || trimmedAtStart || b1 < lastIdx || trimmedAtEnd));
 
+        if (allowSubCurve) {
           const triedAligned = tryBuildSmoothCurve(
             subPts,
             edge.source,
@@ -2600,21 +2853,21 @@ export function computeSmartEdgeRoutes(
 
           if (triedAligned) {
             builtCurve = triedAligned.curve;
-          } else {
-            const fbStartDir = b0 === 0 && !trimmedAtStart ? getSideVector(srcSide) : undefined;
-            let fbEndDir: Point | undefined;
-            if (b1 === lastIdx && !trimmedAtEnd) {
-              const tgtOut = getSideVector(tgtSide);
-              fbEndDir = { x: -tgtOut.x, y: -tgtOut.y };
-            }
+          } else if (
+            subPts.length >= 3 &&
+            !(b0 > 0 || trimmedAtStart || b1 < lastIdx || trimmedAtEnd)
+          ) {
+            const fbStartDir = getSideVector(srcSide);
+            const tgtOut = getSideVector(tgtSide);
+            const fbEndDir = { x: -tgtOut.x, y: -tgtOut.y };
             const triedFallback = tryBuildSmoothCurve(
               subPts,
               edge.source,
               edge.target,
               srcSide,
               tgtSide,
-              b0 > 0 || trimmedAtStart,
-              b1 < lastIdx || trimmedAtEnd,
+              false,
+              false,
               boxes,
               [],
               fbStartDir,
@@ -2629,7 +2882,26 @@ export function computeSmartEdgeRoutes(
         if (builtCurve) {
           rawFinalPieces.push({ kind: 'cubic', curve: builtCurve });
         } else {
-          rawFinalPieces.push({ kind: 'poly', points: subPts });
+          const ropeSpline =
+            effectiveType !== 'step' && effectiveType !== 'straight'
+              ? buildRopeSplinePieces(
+                  subPts,
+                  edge.source,
+                  edge.target,
+                  srcSide,
+                  tgtSide,
+                  b0 > 0 || trimmedAtStart,
+                  b1 < lastIdx || trimmedAtEnd,
+                  boxes,
+                  prefStartDir,
+                  prefEndDir
+                )
+              : null;
+          if (ropeSpline) {
+            rawFinalPieces.push(...ropeSpline);
+          } else {
+            rawFinalPieces.push({ kind: 'poly', points: subPts });
+          }
         }
       }
     }
@@ -2773,6 +3045,181 @@ export function computeSmartEdgeRoutes(
       calloutSpace: labelPos.calloutSpace,
       crossings: rec.crossings,
     });
+  }
+
+  return results;
+}
+
+/**
+ * Fast live edge router used while dragging cards: keeps unobstructed facing ropes
+ * in O(1) cubic Bézier curves (~0.01ms/edge) and automatically falls back to full
+ * obstacle-avoiding spline routing whenever a dragged line would cross any card body.
+ */
+export function routeDraggedEdges(
+  nodes: WorkflowNode[],
+  edges: WorkflowEdge[],
+  draggingNodeIds: Set<string>
+): Map<string, RoutedEdgeResult> {
+  const results = new Map<string, RoutedEdgeResult>();
+  if (nodes.length === 0 || edges.length === 0 || draggingNodeIds.size === 0) {
+    return results;
+  }
+
+  const boxMap = new Map<string, CardBox>();
+  const boxes: CardBox[] = nodes.map((n) => {
+    const box = getNodeBox(n);
+    boxMap.set(n.id, box);
+    return box;
+  });
+
+  const affectedEdges = edges.filter(
+    (e) =>
+      e.source !== e.target &&
+      boxMap.has(e.source) &&
+      boxMap.has(e.target) &&
+      (draggingNodeIds.has(e.source) || draggingNodeIds.has(e.target))
+  );
+  if (affectedEdges.length === 0) return results;
+
+  const fallbackGridEdges: WorkflowEdge[] = [];
+
+  for (const edge of affectedEdges) {
+    const edgeType = edge.type || 'smoothstep';
+    if (edgeType === 'step' || edgeType === 'straight') {
+      fallbackGridEdges.push(edge);
+      continue;
+    }
+
+    const srcBox = boxMap.get(edge.source)!;
+    const tgtBox = boxMap.get(edge.target)!;
+    const srcSide = resolveHandleSide(edge.sourceHandle, 'right');
+    const tgtSide = resolveHandleSide(edge.targetHandle, 'left');
+    const srcAnchor = getAnchorPoint(srcBox, srcSide);
+    const tgtAnchor = getAnchorPoint(tgtBox, tgtSide);
+    const srcOut = getSideVector(srcSide);
+    const tgtOut = getSideVector(tgtSide);
+
+    const dx = tgtAnchor.x - srcAnchor.x;
+    const dy = tgtAnchor.y - srcAnchor.y;
+    const dist = Math.hypot(dx, dy);
+
+    const forwardStart = dx * srcOut.x + dy * srcOut.y;
+    const forwardEnd = -dx * tgtOut.x - dy * tgtOut.y;
+    if (dist < 4 || forwardStart < 4 || forwardEnd < 4) {
+      fallbackGridEdges.push(edge);
+      continue;
+    }
+
+    const dEnd = { x: -tgtOut.x, y: -tgtOut.y };
+    const isParallelEnds = Math.abs(srcOut.x * dEnd.y - srcOut.y * dEnd.x) < 0.1;
+    let c1: Point;
+    let c2: Point;
+    if (isParallelEnds) {
+      const primarySpan = Math.abs(dx * srcOut.x + dy * srcOut.y);
+      if (primarySpan < 8) {
+        fallbackGridEdges.push(edge);
+        continue;
+      }
+      const offset =
+        primarySpan < 38
+          ? Math.max(4, primarySpan * 0.5)
+          : Math.min(primarySpan * 0.54, Math.max(22, primarySpan * 0.48));
+      c1 = { x: srcAnchor.x + srcOut.x * offset, y: srcAnchor.y + srcOut.y * offset };
+      c2 = { x: tgtAnchor.x + tgtOut.x * offset, y: tgtAnchor.y + tgtOut.y * offset };
+    } else {
+      const axis1 = Math.abs(dx * srcOut.x + dy * srcOut.y);
+      const axis2 = Math.abs(dx * dEnd.x + dy * dEnd.y);
+      if (axis1 < 22 || axis2 < 18) {
+        fallbackGridEdges.push(edge);
+        continue;
+      }
+      const span1 = Math.min(axis1 * 0.55, 64);
+      const span2 = Math.min(axis2 * 0.55, 64);
+      c1 = { x: srcAnchor.x + srcOut.x * span1, y: srcAnchor.y + srcOut.y * span1 };
+      c2 = { x: tgtAnchor.x + tgtOut.x * span2, y: tgtAnchor.y + tgtOut.y * span2 };
+    }
+
+    const facingAxis = Math.min(forwardStart, forwardEnd);
+    const isTightGap = facingAxis < 48;
+    const curve: CubicSegment = {
+      p0: srcAnchor,
+      c1,
+      c2,
+      p1: tgtAnchor,
+    };
+
+    const sampled = sampleCubic(curve, 18);
+    let blocked = false;
+    const lastSegIdx = sampled.length - 2;
+    for (let i = 0; i <= lastSegIdx; i += 1) {
+      const a = sampled[i];
+      const b = sampled[i + 1];
+      const midSeg = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+      const inSrcFunnel =
+        i <= 2 &&
+        Math.hypot(midSeg.x - srcAnchor.x, midSeg.y - srcAnchor.y) < 28 &&
+        (srcSide === 'left' || srcSide === 'right'
+          ? Math.abs(midSeg.y - srcAnchor.y) < 16
+          : Math.abs(midSeg.x - srcAnchor.x) < 16);
+      const inTgtFunnel =
+        i >= lastSegIdx - 2 &&
+        Math.hypot(midSeg.x - tgtAnchor.x, midSeg.y - tgtAnchor.y) < 28 &&
+        (tgtSide === 'left' || tgtSide === 'right'
+          ? Math.abs(midSeg.y - tgtAnchor.y) < 16
+          : Math.abs(midSeg.x - tgtAnchor.x) < 16);
+
+      for (const box of boxes) {
+        const isSrc = box.id === edge.source;
+        const isTgt = box.id === edge.target;
+        if ((isSrc && inSrcFunnel) || (isTgt && inTgtFunnel)) {
+          continue;
+        }
+        const pad = isSrc || isTgt ? (isTightGap ? 1 : 4) : OBSTACLE_PAD - 2;
+        if (segmentIntersectsBox(a, b, box, pad)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) break;
+    }
+
+    if (blocked) {
+      fallbackGridEdges.push(edge);
+      continue;
+    }
+
+    const pieces: RoutePiece[] = [{ kind: 'cubic', curve }];
+    const path = buildPathFromPieces(pieces, edgeType);
+    const labelPt = evalCubicAt(curve, 0.5);
+    const labelSpace = computeFreeRectAtPoint(labelPt, boxes, 6);
+
+    results.set(edge.id, {
+      path,
+      fullPath: path,
+      waypoints: [srcAnchor, tgtAnchor],
+      trimmedWaypoints: [srcAnchor, tgtAnchor],
+      pieces,
+      fullPieces: pieces,
+      curve,
+      fullCurve: curve,
+      trimmedAtStart: false,
+      trimmedAtEnd: false,
+      junctionPoints: [],
+      labelX: Math.round(labelPt.x),
+      labelY: Math.round(labelPt.y),
+      labelSpace,
+      labelOnEdgeClear: labelSpace.w >= 28 && labelSpace.h >= 16,
+      calloutPos: null,
+      calloutSpace: null,
+      crossings: 0,
+    });
+  }
+
+  if (fallbackGridEdges.length > 0) {
+    const fallbackRoutes = computeSmartEdgeRoutes(nodes, fallbackGridEdges);
+    for (const [edgeId, routed] of fallbackRoutes.entries()) {
+      results.set(edgeId, routed);
+    }
   }
 
   return results;

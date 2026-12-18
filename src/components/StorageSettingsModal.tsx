@@ -138,7 +138,7 @@ function SecretField({
           placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
-          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 font-mono text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
         />
         <button
           type="button"
@@ -614,7 +614,7 @@ export function StorageSettingsModal({
                 <button
                   type="button"
                   onClick={handleActivateProvider}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                 >
                   <HardDrive className="h-3.5 w-3.5" />
                   Use Local Browser Storage
@@ -703,7 +703,7 @@ export function StorageSettingsModal({
                         </button>
                       </div>
                     </div>
-                    <pre className="max-h-52 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                    <pre className="max-h-52 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3 font-mono text-[10px] leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
                       {SUPABASE_SETUP_SQL}
                     </pre>
                   </div>
@@ -782,7 +782,7 @@ export function StorageSettingsModal({
                         {copiedKey === 'fb-rules' ? 'Copied' : 'Copy Rules'}
                       </button>
                     </div>
-                    <pre className="max-h-52 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                    <pre className="max-h-52 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3 font-mono text-[10px] leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
                       {FIREBASE_RTDB_RULES_JSON}
                     </pre>
                   </div>
@@ -1034,7 +1034,7 @@ export function StorageSettingsModal({
                 </button>
                 {guideOpen && (
                   <div className="space-y-3 border-t border-slate-100 p-3.5 dark:border-slate-800">
-                    <pre className="overflow-auto rounded-xl bg-slate-900 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                    <pre className="overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3 font-mono text-[10px] leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
                       {CUSTOM_API_CONTRACT_SUMMARY}
                     </pre>
                     <div className="flex items-center justify-between">
@@ -1060,7 +1060,7 @@ export function StorageSettingsModal({
                         {copiedKey === 'custom-api' ? 'Copied' : 'Copy Server Code'}
                       </button>
                     </div>
-                    <pre className="max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                    <pre className="max-h-48 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3 font-mono text-[10px] leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
                       {CUSTOM_API_STARTER_JS}
                     </pre>
                   </div>
@@ -1224,7 +1224,7 @@ export function StorageSettingsModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500"
             >
               Done
             </button>

@@ -335,7 +335,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                         }}
                         className={`flex items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition ${
                           active
-                            ? 'bg-slate-900 text-white dark:bg-indigo-500'
+                            ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
                             : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                         }`}
                       >
