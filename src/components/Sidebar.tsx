@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cloud,
   Copy,
@@ -9,6 +9,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  MoreHorizontal,
   PanelLeftClose,
   Pencil,
   Plus,
@@ -77,6 +78,118 @@ export function Sidebar({
   const setSyncState = useStorageStore((s) => s.setSyncState);
   const { language, t, n } = useT();
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
+  const [expandedTrayKey, setExpandedTrayKey] = useState<string | null>(null);
+  const [trayOpenMode, setTrayOpenMode] = useState<'hover' | 'tap' | null>(null);
+  const hoverLeaveTimerRef = useRef<number | null>(null);
+  const autoCollapseTimerRef = useRef<number | null>(null);
+
+  const clearTrayTimers = useCallback(() => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current);
+      hoverLeaveTimerRef.current = null;
+    }
+    if (autoCollapseTimerRef.current !== null) {
+      window.clearTimeout(autoCollapseTimerRef.current);
+      autoCollapseTimerRef.current = null;
+    }
+  }, []);
+
+  const closeTray = useCallback(() => {
+    clearTrayTimers();
+    setExpandedTrayKey(null);
+    setTrayOpenMode(null);
+  }, [clearTrayTimers]);
+
+  const scheduleAutoCollapse = useCallback(() => {
+    if (autoCollapseTimerRef.current !== null) {
+      window.clearTimeout(autoCollapseTimerRef.current);
+    }
+    autoCollapseTimerRef.current = window.setTimeout(() => {
+      setExpandedTrayKey(null);
+      setTrayOpenMode(null);
+      autoCollapseTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const isHoverCapable = useCallback(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  }, []);
+
+  const handleTrayMouseEnter = useCallback(
+    (key: string) => {
+      if (!isHoverCapable()) return;
+      if (hoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(hoverLeaveTimerRef.current);
+        hoverLeaveTimerRef.current = null;
+      }
+      if (autoCollapseTimerRef.current !== null) {
+        window.clearTimeout(autoCollapseTimerRef.current);
+        autoCollapseTimerRef.current = null;
+      }
+      setExpandedTrayKey(key);
+      setTrayOpenMode('hover');
+    },
+    [isHoverCapable]
+  );
+
+  const handleTrayMouseLeave = useCallback(
+    (key: string) => {
+      if (!isHoverCapable()) return;
+      if (trayOpenMode !== 'hover') return;
+      if (hoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(hoverLeaveTimerRef.current);
+      }
+      hoverLeaveTimerRef.current = window.setTimeout(() => {
+        setExpandedTrayKey((curr) => (curr === key ? null : curr));
+        setTrayOpenMode((curr) => (curr === 'hover' ? null : curr));
+        hoverLeaveTimerRef.current = null;
+      }, 160);
+    },
+    [isHoverCapable, trayOpenMode]
+  );
+
+  const handleTrayToggleTap = useCallback(
+    (key: string) => {
+      clearTrayTimers();
+      if (expandedTrayKey === key) {
+        setExpandedTrayKey(null);
+        setTrayOpenMode(null);
+        return;
+      }
+      setExpandedTrayKey(key);
+      setTrayOpenMode('tap');
+      scheduleAutoCollapse();
+    },
+    [clearTrayTimers, expandedTrayKey, scheduleAutoCollapse]
+  );
+
+  useEffect(() => {
+    if (!expandedTrayKey) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-sidebar-action-tray]')) {
+        if (trayOpenMode === 'tap') {
+          scheduleAutoCollapse();
+        }
+        return;
+      }
+      closeTray();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeTray();
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [expandedTrayKey, trayOpenMode, closeTray, scheduleAutoCollapse]);
+
+  useEffect(() => clearTrayTimers, [clearTrayTimers]);
 
   const storageConfig = getStorageConfig();
   const isRemoteConnected = storageProvider !== 'local' && isProviderConfigured(storageConfig);
@@ -199,7 +312,7 @@ export function Sidebar({
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[min(280px,86vw)] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:w-[280px] dark:border-slate-800 dark:bg-slate-900 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-[min(304px,88vw)] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:w-[280px] dark:border-slate-800 dark:bg-slate-900 ${
           open ? 'translate-x-0' : '-translate-x-full'
         } ${sidebarCollapsed ? 'lg:hidden' : 'lg:static lg:translate-x-0'}`}
       >
@@ -254,11 +367,13 @@ export function Sidebar({
                 const Icon =
                   WORKSPACE_ICON_MAP[ws.icon as keyof typeof WORKSPACE_ICON_MAP] ?? Layers;
                 const count = projects.filter((p) => p.workspaceId === ws.id).length;
+                const trayKey = `ws:${ws.id}`;
+                const isTrayExpanded = expandedTrayKey === trayKey;
 
                 return (
                   <div
                     key={ws.id}
-                    className={`group flex items-center gap-1 rounded-xl pr-1.5 transition ${
+                    className={`group relative flex items-center gap-1 rounded-xl pr-1 transition ${
                       isActive
                         ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
                         : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
@@ -266,8 +381,12 @@ export function Sidebar({
                   >
                     <button
                       type="button"
-                      onClick={() => setActiveWorkspace(ws.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left text-xs font-semibold"
+                      onClick={() => {
+                        setActiveWorkspace(ws.id);
+                        closeTray();
+                      }}
+                      title={ws.name}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pr-1 pl-2.5 text-left text-xs font-semibold"
                     >
                       <span
                         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
@@ -275,125 +394,175 @@ export function Sidebar({
                       >
                         <Icon className="h-3.5 w-3.5" />
                       </span>
-                      <span className="flex-1 truncate">{ws.name}</span>
-                      <span
-                        title={
-                          ws.syncOrigin === 'cloud'
-                            ? language === 'bn'
-                              ? `ক্লাউডে সিঙ্ক করা (${PROVIDER_LABELS[ws.syncProvider ?? storageProvider]})`
-                              : `Synced with ${PROVIDER_LABELS[ws.syncProvider ?? storageProvider]}`
-                            : language === 'bn'
-                            ? 'লোকাল স্টোরেজে সংরক্ষিত'
-                            : 'Local browser only'
-                        }
-                        className={`inline-flex shrink-0 items-center rounded-md px-1 py-0.5 ${
-                          ws.syncOrigin === 'cloud'
-                            ? 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        {ws.syncOrigin === 'cloud' ? (
-                          <Cloud className="h-2.5 w-2.5" />
-                        ) : (
-                          <HardDrive className="h-2.5 w-2.5" />
-                        )}
-                      </span>
-                      <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                        {n(count)}
-                      </span>
+                      <span className="min-w-0 flex-1 truncate">{ws.name}</span>
                     </button>
 
+                    {/* Compact single trigger button (keeps full workspace name visible) */}
                     <div
-                      className={`flex shrink-0 items-center gap-0.5 transition ${
-                        isActive ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
-                      }`}
+                      data-sidebar-action-tray={trayKey}
+                      onMouseEnter={() => handleTrayMouseEnter(trayKey)}
+                      onMouseLeave={() => handleTrayMouseLeave(trayKey)}
+                      className="relative flex shrink-0 items-center"
                     >
-                      {ws.syncOrigin === 'cloud' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const name = saveCloudWorkspaceAsLocal(ws.id);
-                            if (name) {
-                              addToast({
-                                message:
-                                  language === 'bn'
-                                    ? `"${name}" লোকাল স্টোরেজে সেভ হয়েছে`
-                                    : `Saved local copy "${name}"`,
-                                type: 'success',
-                              });
-                            }
-                          }}
-                          title={
-                            language === 'bn'
-                              ? 'লোকাল স্টোরেজে কপি রাখুন'
-                              : 'Save a local copy of this workspace'
-                          }
-                          className="rounded p-1 text-slate-400 transition hover:bg-white/70 hover:text-emerald-600 dark:hover:bg-slate-800 dark:hover:text-emerald-300"
-                        >
-                          <DownloadCloud className="h-3 w-3" />
-                        </button>
-                      ) : (
-                        isRemoteConnected && (
-                          <button
-                            type="button"
-                            disabled={syncingItemId === ws.id}
-                            onClick={() => void handleSyncWorkspaceToCloud(ws.id)}
-                            title={
-                              language === 'bn'
-                                ? `${PROVIDER_LABELS[storageProvider]}-এ সিঙ্ক করুন`
-                                : `Sync workspace to ${PROVIDER_LABELS[storageProvider]}`
-                            }
-                            className="rounded p-1 text-slate-400 transition hover:bg-white/70 hover:text-indigo-600 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
-                          >
-                            {syncingItemId === ws.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <UploadCloud className="h-3 w-3" />
-                            )}
-                          </button>
-                        )
-                      )}
                       <button
                         type="button"
-                        onClick={() =>
-                          onOpenModal({
-                            action: 'edit',
-                            entity: 'workspace',
-                            targetId: ws.id,
-                            initialData: {
-                              name: ws.name,
-                              description: ws.description,
-                              color: ws.color,
-                              icon: ws.icon,
-                            },
-                          })
-                        }
-                        title="Edit workspace"
-                        className="rounded p-1 text-slate-400 transition hover:bg-white/70 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleTrayToggleTap(trayKey);
+                        }}
+                        aria-expanded={isTrayExpanded}
+                        aria-label={`Actions for ${ws.name}`}
+                        title="Workspace actions"
+                        className={`relative flex h-7 w-7 items-center justify-center rounded-lg transition sm:h-6 sm:w-6 ${
+                          isTrayExpanded
+                            ? 'bg-white/90 text-indigo-600 shadow-xs ring-1 ring-indigo-200 dark:bg-slate-800 dark:text-indigo-300 dark:ring-indigo-700/70'
+                            : isActive
+                            ? 'text-indigo-500/80 hover:bg-white/75 hover:text-indigo-700 dark:text-indigo-300/80 dark:hover:bg-slate-800/90 dark:hover:text-indigo-200'
+                            : 'text-slate-400 hover:bg-white/80 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                        }`}
                       >
-                        <Pencil className="h-3 w-3" />
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                        <span
+                          aria-hidden="true"
+                          className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${
+                            ws.syncOrigin === 'cloud'
+                              ? 'bg-emerald-500 dark:bg-emerald-400'
+                              : 'bg-slate-400/80 dark:bg-slate-500'
+                          }`}
+                        />
                       </button>
 
-                      {workspaces.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onRequestConfirm({
-                              title: `Delete "${ws.name}"?`,
-                              description: `This permanently deletes the workspace and all ${count} project(s) inside it.`,
-                              confirmLabel: 'Delete Workspace',
-                              variant: 'danger',
-                              onConfirm: () => {
-                                deleteWorkspace(ws.id);
-                                addToast({ message: `Deleted workspace "${ws.name}"`, type: 'info' });
-                              },
-                            })
-                          }
-                          title="Delete workspace"
-                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                      {/* Expanded single-line floating action tray */}
+                      {isTrayExpanded && (
+                        <div
+                          onMouseEnter={() => handleTrayMouseEnter(trayKey)}
+                          onMouseLeave={() => handleTrayMouseLeave(trayKey)}
+                          className="absolute top-1/2 right-0 z-20 flex -translate-y-1/2 items-center gap-0.5 rounded-xl border border-slate-200/95 bg-white/95 px-1.5 py-1 whitespace-nowrap shadow-lg shadow-slate-900/10 backdrop-blur-md dark:border-slate-700/95 dark:bg-slate-900/95 dark:shadow-black/45"
                         >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                          <span
+                            title={
+                              ws.syncOrigin === 'cloud'
+                                ? language === 'bn'
+                                  ? `ক্লাউডে সিঙ্ক করা (${PROVIDER_LABELS[ws.syncProvider ?? storageProvider]})`
+                                  : `Synced with ${PROVIDER_LABELS[ws.syncProvider ?? storageProvider]}`
+                                : language === 'bn'
+                                ? 'লোকাল স্টোরেজে সংরক্ষিত'
+                                : 'Local browser only'
+                            }
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              ws.syncOrigin === 'cloud'
+                                ? 'bg-emerald-100/85 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {ws.syncOrigin === 'cloud' ? (
+                              <Cloud className="h-2.5 w-2.5" />
+                            ) : (
+                              <HardDrive className="h-2.5 w-2.5" />
+                            )}
+                            <span>{n(count)}</span>
+                          </span>
+
+                          <span
+                            aria-hidden="true"
+                            className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-700"
+                          />
+
+                          {ws.syncOrigin === 'cloud' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const name = saveCloudWorkspaceAsLocal(ws.id);
+                                if (name) {
+                                  addToast({
+                                    message:
+                                      language === 'bn'
+                                        ? `"${name}" লোকাল স্টোরেজে সেভ হয়েছে`
+                                        : `Saved local copy "${name}"`,
+                                    type: 'success',
+                                  });
+                                }
+                                closeTray();
+                              }}
+                              title={
+                                language === 'bn'
+                                  ? 'লোকাল স্টোরেজে কপি রাখুন'
+                                  : 'Save a local copy of this workspace'
+                              }
+                              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-emerald-50 hover:text-emerald-600 sm:p-1 dark:text-slate-400 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
+                            >
+                              <DownloadCloud className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                            </button>
+                          ) : (
+                            isRemoteConnected && (
+                              <button
+                                type="button"
+                                disabled={syncingItemId === ws.id}
+                                onClick={() => {
+                                  void handleSyncWorkspaceToCloud(ws.id);
+                                  closeTray();
+                                }}
+                                title={
+                                  language === 'bn'
+                                    ? `${PROVIDER_LABELS[storageProvider]}-এ সিঙ্ক করুন`
+                                    : `Sync workspace to ${PROVIDER_LABELS[storageProvider]}`
+                                }
+                                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-50 sm:p-1 dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+                              >
+                                {syncingItemId === ws.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin sm:h-3 sm:w-3" />
+                                ) : (
+                                  <UploadCloud className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                                )}
+                              </button>
+                            )
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeTray();
+                              onOpenModal({
+                                action: 'edit',
+                                entity: 'workspace',
+                                targetId: ws.id,
+                                initialData: {
+                                  name: ws.name,
+                                  description: ws.description,
+                                  color: ws.color,
+                                  icon: ws.icon,
+                                },
+                              });
+                            }}
+                            title="Edit workspace"
+                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 sm:p-1 dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+                          >
+                            <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                          </button>
+
+                          {workspaces.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeTray();
+                                onRequestConfirm({
+                                  title: `Delete "${ws.name}"?`,
+                                  description: `This permanently deletes the workspace and all ${count} project(s) inside it.`,
+                                  confirmLabel: 'Delete Workspace',
+                                  variant: 'danger',
+                                  onConfirm: () => {
+                                    deleteWorkspace(ws.id);
+                                    addToast({ message: `Deleted workspace "${ws.name}"`, type: 'info' });
+                                  },
+                                });
+                              }}
+                              title="Delete workspace"
+                              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-rose-500 sm:p-1 dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -425,24 +594,28 @@ export function Sidebar({
                 const totalCards = proj.nodes.length;
                 const doneCards = proj.nodes.filter((n) => n.data.status === 'done').length;
                 const pct = totalCards > 0 ? Math.round((doneCards / totalCards) * 100) : 0;
+                const trayKey = `proj:${proj.id}`;
+                const isTrayExpanded = expandedTrayKey === trayKey;
 
                 return (
                   <div
                     key={proj.id}
-                    className={`group rounded-xl transition ${
+                    className={`group relative rounded-xl transition ${
                       isActive
                         ? 'bg-indigo-50 font-semibold text-indigo-950 ring-1 ring-indigo-200/90 shadow-xs dark:bg-indigo-600 dark:text-white dark:ring-0'
                         : 'font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
                     }`}
                   >
-                    <div className="flex items-center gap-1 pr-1.5 text-xs">
+                    <div className="relative flex items-center gap-1 pr-1 text-xs">
                       <button
                         type="button"
                         onClick={() => {
                           setActiveProject(proj.id);
+                          closeTray();
                           onClose();
                         }}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left"
+                        title={proj.name}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pr-1 pl-2.5 text-left"
                       >
                         <FolderKanban
                           className={`h-4 w-4 shrink-0 ${
@@ -452,39 +625,17 @@ export function Sidebar({
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1">
-                            <p className="truncate">{proj.name}</p>
-                            <span
-                              title={
-                                proj.syncOrigin === 'cloud'
-                                  ? language === 'bn'
-                                    ? `ক্লাউডে সিঙ্ক করা (${PROVIDER_LABELS[proj.syncProvider ?? storageProvider]})`
-                                    : `Synced with ${PROVIDER_LABELS[proj.syncProvider ?? storageProvider]}`
-                                  : language === 'bn'
-                                  ? 'লোকাল স্টোরেজে সংরক্ষিত'
-                                  : 'Local browser only'
-                              }
-                              className={`inline-flex shrink-0 items-center rounded px-1 py-0.5 ${
-                                proj.syncOrigin === 'cloud'
-                                  ? isActive
-                                    ? 'bg-emerald-500/20 text-emerald-700 dark:bg-white/15 dark:text-emerald-200'
-                                    : 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                  : isActive
-                                  ? 'bg-indigo-200/70 text-indigo-700 dark:bg-white/15 dark:text-indigo-100'
-                                  : 'bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                              }`}
-                            >
-                              {proj.syncOrigin === 'cloud' ? (
-                                <Cloud className="h-2.5 w-2.5" />
-                              ) : (
-                                <HardDrive className="h-2.5 w-2.5" />
-                              )}
-                            </span>
+                            <p className="min-w-0 flex-1 truncate">{proj.name}</p>
                             {proj.lockedReadOnly && (
-                              <Lock className="h-3 w-3 shrink-0 text-amber-500" />
+                              <Lock
+                                className={`h-3 w-3 shrink-0 ${
+                                  isActive ? 'text-amber-500 dark:text-amber-300' : 'text-amber-500'
+                                }`}
+                              />
                             )}
                           </div>
                           <p
-                            className={`text-[10px] ${
+                            className={`truncate text-[10px] ${
                               isActive
                                 ? 'text-indigo-600/80 dark:text-indigo-100'
                                 : 'text-slate-400'
@@ -497,134 +648,190 @@ export function Sidebar({
                         </div>
                       </button>
 
+                      {/* Compact single trigger button (keeps full project name visible) */}
                       <div
-                        className={`flex shrink-0 items-center gap-0.5 transition ${
-                          isActive
-                            ? 'opacity-100'
-                            : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
-                        }`}
+                        data-sidebar-action-tray={trayKey}
+                        onMouseEnter={() => handleTrayMouseEnter(trayKey)}
+                        onMouseLeave={() => handleTrayMouseLeave(trayKey)}
+                        className="relative flex shrink-0 items-center"
                       >
-                        {!proj.lockedReadOnly && proj.syncOrigin === 'cloud' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const name = saveCloudProjectAsLocal(proj.id);
-                              if (name) {
-                                addToast({
-                                  message:
-                                    language === 'bn'
-                                      ? `"${name}" লোকাল স্টোরেজে সেভ হয়েছে`
-                                      : `Saved local copy "${name}"`,
-                                  type: 'success',
-                                });
-                              }
-                            }}
-                            title={
-                              language === 'bn'
-                                ? 'লোকাল স্টোরেজে কপি রাখুন'
-                                : 'Save local copy'
-                            }
-                            className={`rounded p-1 transition ${
-                              isActive
-                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-emerald-700 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-emerald-200'
-                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-emerald-600 dark:hover:bg-slate-800 dark:hover:text-emerald-300'
-                            }`}
-                          >
-                            <DownloadCloud className="h-3 w-3" />
-                          </button>
-                        )}
-
-                        {proj.syncOrigin !== 'cloud' && isRemoteConnected && (
-                          <button
-                            type="button"
-                            disabled={syncingItemId === proj.id}
-                            onClick={() => void handleSyncProjectToCloud(proj.id)}
-                            title={
-                              language === 'bn'
-                                ? `${PROVIDER_LABELS[storageProvider]}-এ সিঙ্ক করুন`
-                                : `Sync to ${PROVIDER_LABELS[storageProvider]}`
-                            }
-                            className={`rounded p-1 transition disabled:opacity-50 ${
-                              isActive
-                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
-                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-300'
-                            }`}
-                          >
-                            {syncingItemId === proj.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <UploadCloud className="h-3 w-3" />
-                            )}
-                          </button>
-                        )}
-
-                        {!proj.lockedReadOnly && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenModal({
-                                action: 'edit',
-                                entity: 'project',
-                                targetId: proj.id,
-                                initialData: {
-                                  name: proj.name,
-                                  description: proj.description,
-                                  color: proj.color,
-                                },
-                              })
-                            }
-                            title="Edit project"
-                            className={`rounded p-1 transition ${
-                              isActive
-                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
-                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
-                            }`}
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                        )}
-
-                        {!proj.lockedReadOnly && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              duplicateProject(proj.id);
-                              addToast({ message: `Duplicated "${proj.name}"`, type: 'success' });
-                            }}
-                            title="Duplicate project"
-                            className={`rounded p-1 transition ${
-                              isActive
-                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
-                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
-                            }`}
-                          >
-                            <Copy className="h-3 w-3" />
-                          </button>
-                        )}
-
                         <button
                           type="button"
-                          onClick={() =>
-                            onRequestConfirm({
-                              title: `Delete "${proj.name}"?`,
-                              description: `This removes the project and its ${totalCards} card(s) permanently.`,
-                              confirmLabel: 'Delete Project',
-                              variant: 'danger',
-                              onConfirm: () => {
-                                deleteProject(proj.id);
-                                addToast({ message: `Deleted project "${proj.name}"`, type: 'info' });
-                              },
-                            })
-                          }
-                          title="Delete project"
-                          className={`rounded p-1 transition ${
-                            isActive
-                              ? 'text-indigo-600/75 hover:bg-rose-100 hover:text-rose-600 dark:text-white/80 dark:hover:bg-rose-500/30 dark:hover:text-white'
-                              : 'text-slate-400 hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400'
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleTrayToggleTap(trayKey);
+                          }}
+                          aria-expanded={isTrayExpanded}
+                          aria-label={`Actions for ${proj.name}`}
+                          title="Project actions"
+                          className={`relative flex h-7 w-7 items-center justify-center rounded-lg transition sm:h-6 sm:w-6 ${
+                            isTrayExpanded
+                              ? 'bg-white/95 text-indigo-600 shadow-xs ring-1 ring-indigo-200 dark:bg-slate-900 dark:text-indigo-300 dark:ring-indigo-500/70'
+                              : isActive
+                              ? 'text-indigo-600/80 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/85 dark:hover:bg-white/20 dark:hover:text-white'
+                              : 'text-slate-400 hover:bg-white/80 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200'
                           }`}
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <MoreHorizontal className="h-3.5 w-3.5" />
+                          <span
+                            aria-hidden="true"
+                            className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${
+                              proj.syncOrigin === 'cloud'
+                                ? isActive
+                                  ? 'bg-emerald-500 dark:bg-emerald-300'
+                                  : 'bg-emerald-500 dark:bg-emerald-400'
+                                : isActive
+                                ? 'bg-indigo-400 dark:bg-indigo-200/80'
+                                : 'bg-slate-400/80 dark:bg-slate-500'
+                            }`}
+                          />
                         </button>
+
+                        {/* Expanded single-line floating action tray */}
+                        {isTrayExpanded && (
+                          <div
+                            onMouseEnter={() => handleTrayMouseEnter(trayKey)}
+                            onMouseLeave={() => handleTrayMouseLeave(trayKey)}
+                            className="absolute top-1/2 right-0 z-20 flex -translate-y-1/2 items-center gap-0.5 rounded-xl border border-slate-200/95 bg-white/95 px-1.5 py-1 whitespace-nowrap shadow-lg shadow-slate-900/10 backdrop-blur-md dark:border-slate-700/95 dark:bg-slate-900/95 dark:shadow-black/45"
+                          >
+                            <span
+                              title={
+                                proj.syncOrigin === 'cloud'
+                                  ? language === 'bn'
+                                    ? `ক্লাউডে সিঙ্ক করা (${PROVIDER_LABELS[proj.syncProvider ?? storageProvider]})`
+                                    : `Synced with ${PROVIDER_LABELS[proj.syncProvider ?? storageProvider]}`
+                                  : language === 'bn'
+                                  ? 'লোকাল স্টোরেজে সংরক্ষিত'
+                                  : 'Local browser only'
+                              }
+                              className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-1 ${
+                                proj.syncOrigin === 'cloud'
+                                  ? 'bg-emerald-100/85 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {proj.syncOrigin === 'cloud' ? (
+                                <Cloud className="h-3 w-3" />
+                              ) : (
+                                <HardDrive className="h-3 w-3" />
+                              )}
+                            </span>
+
+                            <span
+                              aria-hidden="true"
+                              className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-700"
+                            />
+
+                            {!proj.lockedReadOnly && proj.syncOrigin === 'cloud' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const name = saveCloudProjectAsLocal(proj.id);
+                                  if (name) {
+                                    addToast({
+                                      message:
+                                        language === 'bn'
+                                          ? `"${name}" লোকাল স্টোরেজে সেভ হয়েছে`
+                                          : `Saved local copy "${name}"`,
+                                      type: 'success',
+                                    });
+                                  }
+                                  closeTray();
+                                }}
+                                title={
+                                  language === 'bn'
+                                    ? 'লোকাল স্টোরেজে কপি রাখুন'
+                                    : 'Save local copy'
+                                }
+                                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-emerald-50 hover:text-emerald-600 sm:p-1 dark:text-slate-400 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
+                              >
+                                <DownloadCloud className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                              </button>
+                            )}
+
+                            {proj.syncOrigin !== 'cloud' && isRemoteConnected && (
+                              <button
+                                type="button"
+                                disabled={syncingItemId === proj.id}
+                                onClick={() => {
+                                  void handleSyncProjectToCloud(proj.id);
+                                  closeTray();
+                                }}
+                                title={
+                                  language === 'bn'
+                                    ? `${PROVIDER_LABELS[storageProvider]}-এ সিঙ্ক করুন`
+                                    : `Sync to ${PROVIDER_LABELS[storageProvider]}`
+                                }
+                                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-50 sm:p-1 dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+                              >
+                                {syncingItemId === proj.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin sm:h-3 sm:w-3" />
+                                ) : (
+                                  <UploadCloud className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                                )}
+                              </button>
+                            )}
+
+                            {!proj.lockedReadOnly && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeTray();
+                                  onOpenModal({
+                                    action: 'edit',
+                                    entity: 'project',
+                                    targetId: proj.id,
+                                    initialData: {
+                                      name: proj.name,
+                                      description: proj.description,
+                                      color: proj.color,
+                                    },
+                                  });
+                                }}
+                                title="Edit project"
+                                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 sm:p-1 dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+                              >
+                                <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                              </button>
+                            )}
+
+                            {!proj.lockedReadOnly && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  duplicateProject(proj.id);
+                                  addToast({ message: `Duplicated "${proj.name}"`, type: 'success' });
+                                  closeTray();
+                                }}
+                                title="Duplicate project"
+                                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 sm:p-1 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                              >
+                                <Copy className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeTray();
+                                onRequestConfirm({
+                                  title: `Delete "${proj.name}"?`,
+                                  description: `This removes the project and its ${totalCards} card(s) permanently.`,
+                                  confirmLabel: 'Delete Project',
+                                  variant: 'danger',
+                                  onConfirm: () => {
+                                    deleteProject(proj.id);
+                                    addToast({ message: `Deleted project "${proj.name}"`, type: 'info' });
+                                  },
+                                });
+                              }}
+                              title="Delete project"
+                              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-rose-500 sm:p-1 dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -659,7 +866,8 @@ export function Sidebar({
                   onClick={() => onOpenModal({ action: 'create', entity: 'project' })}
                   className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 py-3 text-xs font-semibold text-slate-500 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
                 >
-                  <Plus className="h-4 w-4" /> Create first project
+                  <Plus className="h-4 w-4" />{' '}
+                  {language === 'bn' ? 'প্রথম প্রজেক্ট তৈরি করুন' : 'Create first project'}
                 </button>
               )}
             </div>
