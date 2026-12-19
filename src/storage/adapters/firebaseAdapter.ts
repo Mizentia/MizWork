@@ -9,7 +9,7 @@ import type {
   StorageProviderAdapter,
   UpdateCloudShareInput,
 } from '../../types/storage';
-import type { Project } from '../../types/workflow';
+import type { Project, Workspace } from '../../types/workflow';
 import { generateSecureToken, sha256Hex } from '../../utils/crypto';
 import { sanitizePermissions } from '../../utils/shareLink';
 import {
@@ -19,6 +19,7 @@ import {
   normalizeBaseUrl,
   normalizePermissionsForStorage,
   normalizeProjectFromRemote,
+  normalizeWorkspacesFromRemote,
   type StoredShareEnvelope,
 } from './sharedHelpers';
 
@@ -229,6 +230,37 @@ export const firebaseAdapter: StorageProviderAdapter = {
     }
 
     return out.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  },
+
+  async listWorkspaces(config: StorageConfig): Promise<Workspace[]> {
+    const { url, ownerHash, authToken } = await getFirebaseOwnerContext(config);
+    const res = await rtdbRequest<unknown>(
+      'GET',
+      url,
+      `mizwork/owners/${ownerHash}/workspaces`,
+      undefined,
+      authToken
+    );
+    if (!res.ok || !res.data) return [];
+    return normalizeWorkspacesFromRemote(res.data);
+  },
+
+  async saveWorkspaces(config: StorageConfig, workspaces: Workspace[]): Promise<void> {
+    const { url, ownerHash, authToken } = await getFirebaseOwnerContext(config);
+    const keyed: Record<string, Workspace> = {};
+    for (const ws of workspaces) {
+      if (ws.id) keyed[ws.id] = ws;
+    }
+    const res = await rtdbRequest(
+      'PUT',
+      url,
+      `mizwork/owners/${ownerHash}/workspaces`,
+      keyed,
+      authToken
+    );
+    if (!res.ok) {
+      throw new Error(res.errorMessage || 'Failed to save workspaces to Firebase.');
+    }
   },
 
   async saveProject(config: StorageConfig, project: Project): Promise<void> {

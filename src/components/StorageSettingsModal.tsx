@@ -21,12 +21,14 @@ import {
   PlugZap,
   Server,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Terminal,
   Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
+import { useT } from '../i18n/translations';
 import { requestGoogleDriveOAuthToken } from '../storage/adapters/googleDriveAdapter';
 import {
   CUSTOM_API_CONTRACT_SUMMARY,
@@ -45,6 +47,7 @@ import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { ConnectionTestResult, StorageProviderType } from '../types/storage';
 import { generateOwnerSecret } from '../utils/crypto';
 import { PROVIDER_LABELS } from '../utils/shareLink';
+import { DeviceLinkPanel } from './DeviceLinkPanel';
 
 interface StorageSettingsModalProps {
   open: boolean;
@@ -183,12 +186,15 @@ export function StorageSettingsModal({
   const setConnectionVerified = useStorageStore((s) => s.setConnectionVerified);
   const getConfig = useStorageStore((s) => s.getConfig);
 
+  const workspaces = useWorkflowStore((s) => s.workspaces);
   const projects = useWorkflowStore((s) => s.projects);
   const mergeCloudProjects = useWorkflowStore((s) => s.mergeCloudProjects);
   const addToast = useWorkflowStore((s) => s.addToast);
+  const { t, n } = useT();
 
   const [selectedTab, setSelectedTab] = useState<StorageProviderType>(activeProvider);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [deviceLinkOpen, setDeviceLinkOpen] = useState(false);
   const [testing, setTesting] = useState(false);
   const [syncingAction, setSyncingAction] = useState<'push' | 'pull' | 'oauth' | null>(null);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
@@ -319,9 +325,43 @@ export function StorageSettingsModal({
 
       setProvider(selectedTab);
       setConnectionVerified(true);
+
+      // Automatically pull & merge any existing cloud workspaces/projects on activate
+      let pulledCount = 0;
+      let summary = { added: 0, updated: 0 };
+      try {
+        const [remoteProjects, remoteWorkspaces] = await Promise.all([
+          adapter.listProjects(cfg),
+          adapter.listWorkspaces ? adapter.listWorkspaces(cfg).catch(() => []) : Promise.resolve([]),
+        ]);
+        pulledCount = remoteProjects.length;
+        if (remoteProjects.length > 0 || remoteWorkspaces.length > 0) {
+          const applyMerge = () => {
+            summary = mergeCloudProjects(remoteProjects, {
+              forceRemote: true,
+              remoteWorkspaces,
+            });
+          };
+          if (onWithSuppressedSync) {
+            onWithSuppressedSync(applyMerge);
+          } else {
+            applyMerge();
+          }
+          window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 60 } }));
+        } else if (adapter.saveWorkspaces) {
+          // Brand-new empty cloud backend: save current workspaces right away
+          await adapter.saveWorkspaces(cfg, workspaces).catch(() => {});
+        }
+      } catch {
+        // Keep provider activated even if initial pull fails
+      }
+
       setSyncState('synced', null);
       addToast({
-        message: `Connected & activated ${PROVIDER_LABELS[selectedTab]} storage`,
+        message:
+          pulledCount > 0
+            ? `Connected ${PROVIDER_LABELS[selectedTab]} & synced ${pulledCount} project(s) (${summary.added} added, ${summary.updated} updated)`
+            : `Connected & activated ${PROVIDER_LABELS[selectedTab]} storage`,
         type: 'success',
       });
     } catch (err) {
@@ -372,6 +412,9 @@ export function StorageSettingsModal({
     setSyncingAction('push');
     setSyncState('syncing', null);
     try {
+      if (adapter.saveWorkspaces) {
+        await adapter.saveWorkspaces(cfg, workspaces);
+      }
       for (const proj of projects) {
         await adapter.saveProject(cfg, proj);
       }
@@ -379,7 +422,7 @@ export function StorageSettingsModal({
       setConnectionVerified(true);
       setSyncState('synced', null);
       addToast({
-        message: `Pushed ${projects.length} project(s) to ${PROVIDER_LABELS[selectedTab]}`,
+        message: `Pushed ${workspaces.length} workspace(s) & ${projects.length} project(s) to ${PROVIDER_LABELS[selectedTab]}`,
         type: 'success',
       });
     } catch (err) {
@@ -405,10 +448,16 @@ export function StorageSettingsModal({
     setSyncingAction('pull');
     setSyncState('syncing', null);
     try {
-      const remoteProjects = await adapter.listProjects(cfg);
+      const [remoteProjects, remoteWorkspaces] = await Promise.all([
+        adapter.listProjects(cfg),
+        adapter.listWorkspaces ? adapter.listWorkspaces(cfg).catch(() => []) : Promise.resolve([]),
+      ]);
       let summary = { added: 0, updated: 0 };
       const applyMerge = () => {
-        summary = mergeCloudProjects(remoteProjects);
+        summary = mergeCloudProjects(remoteProjects, {
+          forceRemote: true,
+          remoteWorkspaces,
+        });
       };
       if (onWithSuppressedSync) {
         onWithSuppressedSync(applyMerge);
@@ -418,6 +467,9 @@ export function StorageSettingsModal({
       setProvider(selectedTab);
       setConnectionVerified(true);
       setSyncState('synced', null);
+      if (remoteProjects.length > 0) {
+        window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 60 } }));
+      }
       addToast({
         message:
           remoteProjects.length === 0
@@ -463,11 +515,10 @@ export function StorageSettingsModal({
                 id="storage-settings-title"
                 className="font-display truncate text-base font-bold text-slate-900 dark:text-white"
               >
-                Decentralized Storage & Sync (BYOD)
+                {t('storageTitle')}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Connect your own database or cloud drive — MizWork stays a zero-server portal with
-                full live link revocation
+                {t('storageSubtitle')}
               </p>
             </div>
           </div>
@@ -487,7 +538,7 @@ export function StorageSettingsModal({
           {/* Active Connection Banner */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-bold text-slate-700 dark:text-slate-200">Active Storage:</span>
+              <span className="font-bold text-slate-700 dark:text-slate-200">{t('activeStorage')}</span>
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
                 {PROVIDER_LABELS[activeProvider]}
               </span>
@@ -511,21 +562,53 @@ export function StorageSettingsModal({
               )}
             </div>
 
-            {activeProvider !== 'local' && (
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  disconnectToLocal();
-                  setSelectedTab('local');
-                  addToast({ message: 'Disconnected cloud storage; using Local Browser', type: 'info' });
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                onClick={() => setDeviceLinkOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  deviceLinkOpen
+                    ? 'border-indigo-500 bg-indigo-600 text-white hover:bg-indigo-700 dark:border-indigo-400 dark:hover:bg-indigo-500'
+                    : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/75'
+                }`}
               >
-                <LogOut className="h-3 w-3" />
-                Switch to Local
+                <Smartphone className="h-3 w-3" />
+                {deviceLinkOpen ? t('hideDeviceLogin') : t('linkAnotherDevice')}
               </button>
-            )}
+
+              {activeProvider !== 'local' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    disconnectToLocal();
+                    setSelectedTab('local');
+                    addToast({ message: 'Disconnected cloud storage; using Local Browser', type: 'info' });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <LogOut className="h-3 w-3" />
+                  {t('switchToLocal')}
+                </button>
+              )}
+            </div>
           </div>
+
+          {deviceLinkOpen && (
+            <DeviceLinkPanel
+              selectedProvider={selectedTab}
+              activeProvider={activeProvider}
+              buildConfigForProvider={buildConfigForTab}
+              onWithSuppressedSync={onWithSuppressedSync}
+              onDeviceConnected={(provider, needsGoogleSignIn) => {
+                setSelectedTab(provider);
+                if (needsGoogleSignIn) {
+                  setDeviceLinkOpen(false);
+                } else {
+                  window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 60 } }));
+                }
+              }}
+            />
+          )}
 
           {lastSyncError && activeProvider !== 'local' && (
             <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
@@ -537,7 +620,7 @@ export function StorageSettingsModal({
           {/* Provider Cards */}
           <div>
             <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Choose Storage Backend
+              {t('chooseBackend')}
             </h4>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
               {PROVIDER_CARDS.map(({ id, label, tagline, badge, Icon }) => {
@@ -1167,7 +1250,7 @@ export function StorageSettingsModal({
             className="inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Clear Credentials
+            {t('clearCredentials')}
           </button>
 
           {selectedTab !== 'local' ? (
@@ -1179,7 +1262,7 @@ export function StorageSettingsModal({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
-                Test Connection
+                {t('testConnection')}
               </button>
 
               <button
@@ -1193,7 +1276,7 @@ export function StorageSettingsModal({
                 ) : (
                   <DownloadCloud className="h-3.5 w-3.5" />
                 )}
-                Pull from Storage
+                {t('pullFromStorage')}
               </button>
 
               <button
@@ -1207,7 +1290,7 @@ export function StorageSettingsModal({
                 ) : (
                   <UploadCloud className="h-3.5 w-3.5" />
                 )}
-                Push All ({projects.length})
+                {t('pushAll')} ({n(projects.length)})
               </button>
 
               <button
@@ -1217,7 +1300,7 @@ export function StorageSettingsModal({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
               >
                 {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
-                Save & Activate
+                {t('saveAndActivate')}
               </button>
             </div>
           ) : (
@@ -1226,7 +1309,7 @@ export function StorageSettingsModal({
               onClick={onClose}
               className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500"
             >
-              Done
+              {t('done')}
             </button>
           )}
         </div>

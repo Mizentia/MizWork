@@ -22,6 +22,7 @@ import {
   getStatusLabelForCard,
   NOTE_TONE_META,
 } from '../config/cardTemplates';
+import { CARD_TYPE_LABELS_I18N, STATUS_LABELS_I18N, useT } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { NoteTone, TaskPriority, TaskStatus, WorkflowNode } from '../types/workflow';
 import { getCardCompletion, getInitials, isOverdue } from '../utils/projectValidation';
@@ -70,10 +71,14 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
   const canInteractive = perms.allowEditCards || perms.allowInteractiveCheck;
 
   const tpl = getCardTemplate(data.cardType);
+  const { language, n } = useT();
   const TypeIcon = tpl.Icon;
   const accentColor = data.color || tpl.defaultColor;
   const statusBadgeStyle = STATUS_BADGE_STYLES[data.status] ?? STATUS_BADGE_STYLES.todo;
-  const statusLabel = getStatusLabelForCard(data.cardType, data.status);
+  const statusLabel =
+    language === 'bn'
+      ? STATUS_LABELS_I18N.bn[data.status]
+      : getStatusLabelForCard(data.cardType, data.status);
   const priorityDot = PRIORITY_DOT[data.priority] ?? PRIORITY_DOT.medium;
 
   const completion = progressCtx.completionByNodeId.get(id) ?? getCardCompletion(data);
@@ -185,7 +190,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                 ? data.phaseLabel
                 : isNote
                 ? noteMeta.label
-                : tpl.shortLabel}
+                : CARD_TYPE_LABELS_I18N[language][data.cardType]}
             </span>
 
             {isNote && data.pinned && (
@@ -207,7 +212,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             {!isFocusUnlocked && isComplete && !isNote && (
               <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-normal text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
                 <Sparkles className="h-2.5 w-2.5" />
-                100%
+                {n(100)}%
               </span>
             )}
           </div>

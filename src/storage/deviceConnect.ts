@@ -1,0 +1,146 @@
+import { useStorageStore } from '../store/useStorageStore';
+import { useWorkflowStore } from '../store/useWorkflowStore';
+import type { StorageConfig } from '../types/storage';
+import type { DeviceSyncPayload, RemoteStorageProvider } from '../utils/deviceLink';
+import { formatProviderError, getStorageAdapter } from './storageManager';
+
+export interface ConnectDeviceResult {
+  ok: boolean;
+  provider: RemoteStorageProvider;
+  needsGoogleSignIn?: boolean;
+  pulledCount: number;
+  added: number;
+  updated: number;
+  message: string;
+}
+
+/**
+ * Applies a decrypted DeviceSyncPayload into local storage config, verifies the remote backend,
+ * activates it, and automatically pulls & merges existing cloud projects onto this device.
+ */
+export async function connectDeviceFromPayload(
+  payload: DeviceSyncPayload,
+  onWithSuppressedSync?: (fn: () => void) => void
+): Promise<ConnectDeviceResult> {
+  const storage = useStorageStore.getState();
+  storage.setRememberCredentials(true);
+
+  if (payload.provider === 'supabase' && payload.supabase) {
+    storage.updateSupabaseConfig(payload.supabase);
+  } else if (payload.provider === 'firebase' && payload.firebase) {
+    storage.updateFirebaseConfig(payload.firebase);
+  } else if (payload.provider === 'gdrive' && payload.gdrive) {
+    storage.updateGoogleDriveConfig({
+      clientId: payload.gdrive.clientId,
+      apiKey: payload.gdrive.apiKey ?? '',
+      folderId: payload.gdrive.folderId ?? '',
+      userEmail: payload.gdrive.userEmail ?? '',
+      accessToken: '',
+      tokenExpiresAt: '',
+    });
+    return {
+      ok: true,
+      provider: 'gdrive',
+      needsGoogleSignIn: true,
+      pulledCount: 0,
+      added: 0,
+      updated: 0,
+      message:
+        'Google Drive settings imported! Click "Sign in with Google" once to finish connecting this device.',
+    };
+  } else if (payload.provider === 'custom_api' && payload.customApi) {
+    storage.updateCustomApiConfig(payload.customApi);
+  } else {
+    return {
+      ok: false,
+      provider: payload.provider,
+      pulledCount: 0,
+      added: 0,
+      updated: 0,
+      message: 'Decrypted device bundle did not contain valid provider credentials.',
+    };
+  }
+
+  const adapter = getStorageAdapter(payload.provider);
+  if (!adapter) {
+    return {
+      ok: false,
+      provider: payload.provider,
+      pulledCount: 0,
+      added: 0,
+      updated: 0,
+      message: 'Unsupported storage provider.',
+    };
+  }
+
+  const latest = useStorageStore.getState();
+  const cfg: StorageConfig = {
+    provider: payload.provider,
+    autoSync: latest.autoSync,
+    rememberCredentials: true,
+    supabase: latest.supabase,
+    firebase: latest.firebase,
+    gdrive: latest.gdrive,
+    customApi: latest.customApi,
+  };
+
+  latest.setSyncState('syncing', null);
+  try {
+    const testRes = await adapter.testConnection(cfg);
+    if (!testRes.ok) {
+      latest.setSyncState('error', testRes.message);
+      return {
+        ok: false,
+        provider: payload.provider,
+        pulledCount: 0,
+        added: 0,
+        updated: 0,
+        message: testRes.message,
+      };
+    }
+
+    const [remoteProjects, remoteWorkspaces] = await Promise.all([
+      adapter.listProjects(cfg),
+      adapter.listWorkspaces ? adapter.listWorkspaces(cfg).catch(() => []) : Promise.resolve([]),
+    ]);
+    let summary = { added: 0, updated: 0 };
+    const applyMerge = () => {
+      summary = useWorkflowStore.getState().mergeCloudProjects(remoteProjects, {
+        forceRemote: true,
+        remoteWorkspaces,
+      });
+    };
+    if (onWithSuppressedSync) {
+      onWithSuppressedSync(applyMerge);
+    } else {
+      applyMerge();
+    }
+
+    useStorageStore.getState().setProvider(payload.provider);
+    useStorageStore.getState().setConnectionVerified(true);
+    useStorageStore.getState().setSyncState('synced', null);
+
+    return {
+      ok: true,
+      provider: payload.provider,
+      pulledCount: remoteProjects.length,
+      added: summary.added,
+      updated: summary.updated,
+      message:
+        remoteProjects.length === 0
+          ? 'Device linked & activated! No remote projects found yet.'
+          : `Device linked! Pulled ${remoteProjects.length} project(s) (${summary.added} added, ${summary.updated} updated).`,
+    };
+  } catch (err) {
+    const msg = formatProviderError(err, 'Could not connect and pull from storage.');
+    useStorageStore.getState().setSyncState('error', msg);
+    return {
+      ok: false,
+      provider: payload.provider,
+      pulledCount: 0,
+      added: 0,
+      updated: 0,
+      message: msg,
+    };
+  }
+}

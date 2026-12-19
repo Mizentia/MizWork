@@ -40,7 +40,7 @@ import {
   getDefaultCardData,
   getTypeSpecificDefaults,
 } from '../config/cardTemplates';
-import { INITIAL_PROJECTS, INITIAL_WORKSPACES } from '../data/seedData';
+import { INITIAL_PROJECTS, INITIAL_WORKSPACES, SEED_PROJECT_TIMESTAMP } from '../data/seedData';
 import { computeAutoLayout } from '../utils/autoLayout';
 import {
   boxesOverlap,
@@ -58,7 +58,7 @@ import {
   isValidDirectionalConnection,
   normalizeImportedProject,
 } from '../utils/projectValidation';
-import { clampDefaultView, getEffectivePermissions } from '../utils/shareLink';
+import { clampDefaultView, FULL_LOCAL_PERMISSIONS, getEffectivePermissions } from '../utils/shareLink';
 import { computeSmartEdgeRoutes } from '../utils/smartEdgeRouter';
 
 const uid = (prefix: string) =>
@@ -92,6 +92,7 @@ type PersistedWorkflowState = Pick<
   | 'activeProjectId'
   | 'viewMode'
   | 'darkMode'
+  | 'language'
   | 'layoutDirection'
   | 'snapToGrid'
   | 'showMiniMap'
@@ -233,6 +234,7 @@ interface SavedLocalBackup {
   activeProjectId: string;
   viewMode: ViewMode;
   darkMode: boolean;
+  language: 'en' | 'bn';
   showMiniMap: boolean;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
@@ -252,6 +254,7 @@ interface WorkflowState {
   dragBlockedIds: string[];
   viewMode: ViewMode;
   darkMode: boolean;
+  language: 'en' | 'bn';
   searchQuery: string;
   statusFilter: TaskStatus | 'all';
   priorityFilter: PriorityFilter;
@@ -389,7 +392,12 @@ interface WorkflowState {
   enterSharedSession: (session: ActiveShareSession) => void;
   exitSharedSession: () => void;
   importSharedProjectToLocal: () => string | null;
-  mergeCloudProjects: (remoteProjects: Project[]) => { added: number; updated: number };
+  mergeCloudProjects: (
+    remoteProjects: Project[],
+    options?: { forceRemote?: boolean; remoteWorkspaces?: Workspace[] }
+  ) => { added: number; updated: number };
+  setLanguage: (language: 'en' | 'bn') => void;
+  toggleLanguage: () => void;
   updateLiveSharedSession: (update: {
     project?: Project;
     permissions?: SharePermissions;
@@ -418,7 +426,25 @@ const TEXT_EDIT_FIELDS = new Set([
 export const useWorkflowStore = create<WorkflowState>()(
   persist(
     (set, get) => {
-      const getPerms = () => getEffectivePermissions(get().sharedSession);
+      const getPerms = () => {
+        const s = get();
+        if (s.sharedSession) return getEffectivePermissions(s.sharedSession);
+        const activeProj = s.projects.find((p) => p.id === s.activeProjectId);
+        if (activeProj?.lockedReadOnly) {
+          return {
+            ...FULL_LOCAL_PERMISSIONS,
+            role: 'viewer' as const,
+            allowEditCards: false,
+            allowInteractiveCheck: false,
+            allowDragAndDrop: false,
+            allowDownloadJson: false,
+            allowImportCopy: false,
+            importMode: 'none' as const,
+            allowLiveWriteBack: false,
+          };
+        }
+        return FULL_LOCAL_PERMISSIONS;
+      };
 
       const updateActiveProject = (
         updater: (proj: Project) => Project,
@@ -471,6 +497,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         dragBlockedIds: [],
         viewMode: 'diagram',
         darkMode: false,
+        language: 'en',
         searchQuery: '',
         statusFilter: 'all',
         priorityFilter: 'all',
@@ -765,7 +792,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         duplicateProject: (projectId) => {
           if (get().sharedSession) return;
           const proj = get().projects.find((p) => p.id === projectId);
-          if (!proj) return;
+          if (!proj || proj.lockedReadOnly) return;
 
           const idMap = new Map<string, string>();
           const clonedNodes: WorkflowNode[] = proj.nodes.map((n) => {
@@ -2819,6 +2846,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: current.activeProjectId,
             viewMode: current.viewMode,
             darkMode: current.darkMode,
+            language: current.language,
             showMiniMap: current.showMiniMap,
             selectedNodeId: current.selectedNodeId,
             selectedEdgeId: current.selectedEdgeId,
@@ -2836,6 +2864,10 @@ export const useWorkflowStore = create<WorkflowState>()(
               : permissions.themeMode === 'light'
               ? false
               : backup.darkMode;
+          const nextLanguage =
+            permissions.languageMode === 'en' || permissions.languageMode === 'bn'
+              ? permissions.languageMode
+              : backup.language;
 
           const sharedWorkspace: Workspace = {
             id: 'ws-shared',
@@ -2857,6 +2889,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: sharedProject.id,
             viewMode: nextViewMode,
             darkMode: nextDarkMode,
+            language: nextLanguage,
             showMiniMap: permissions.showMiniMap,
             selectedNodeId: null,
             selectedEdgeId: null,
@@ -2894,6 +2927,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: savedLocalBackup.activeProjectId,
             viewMode: savedLocalBackup.viewMode,
             darkMode: savedLocalBackup.darkMode,
+            language: savedLocalBackup.language,
             showMiniMap: savedLocalBackup.showMiniMap,
             selectedNodeId: savedLocalBackup.selectedNodeId,
             selectedEdgeId: savedLocalBackup.selectedEdgeId,
@@ -2911,9 +2945,13 @@ export const useWorkflowStore = create<WorkflowState>()(
 
         importSharedProjectToLocal: () => {
           const { sharedSession, savedLocalBackup, projects, activeProjectId } = get();
-          if (!sharedSession || !sharedSession.permissions.allowImportCopy || !savedLocalBackup) {
+          const importMode =
+            sharedSession?.permissions.importMode ??
+            (sharedSession?.permissions.allowImportCopy ? 'full_clone' : 'none');
+          if (!sharedSession || importMode === 'none' || !savedLocalBackup) {
             return null;
           }
+          const isLockedReference = importMode === 'readonly_copy';
           const currentSharedProj = projects.find((p) => p.id === activeProjectId) ?? sharedSession.project;
 
           const idMap = new Map<string, string>();
@@ -2953,8 +2991,23 @@ export const useWorkflowStore = create<WorkflowState>()(
             ...currentSharedProj,
             id: uid('proj'),
             workspaceId: targetWorkspaceId,
-            name: `${currentSharedProj.name} (Shared Copy)`,
+            name: isLockedReference
+              ? `${currentSharedProj.name} (Protected)`
+              : `${currentSharedProj.name} (Shared Copy)`,
             updatedAt: new Date().toISOString(),
+            ...(isLockedReference
+              ? {
+                  lockedReadOnly: true,
+                  lockedOriginLabel: sharedSession.meta.shareLabel?.trim() || 'Shared Reference',
+                  ...(sharedSession.livePointer
+                    ? { lockedOriginPointer: sharedSession.livePointer }
+                    : {}),
+                }
+              : {
+                  lockedReadOnly: undefined,
+                  lockedOriginLabel: undefined,
+                  lockedOriginPointer: undefined,
+                }),
             nodes: clonedNodes,
             edges: clonedEdges,
           };
@@ -2969,6 +3022,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             activeProjectId: importedProject.id,
             viewMode: savedLocalBackup.viewMode,
             darkMode: savedLocalBackup.darkMode,
+            language: savedLocalBackup.language,
             showMiniMap: savedLocalBackup.showMiniMap,
             selectedNodeId: null,
             selectedEdgeId: null,
@@ -2987,19 +3041,88 @@ export const useWorkflowStore = create<WorkflowState>()(
           return importedProject.name;
         },
 
-        mergeCloudProjects: (remoteProjects) => {
+        setLanguage: (language) => {
+          const perms = getPerms();
+          if (perms.languageMode !== 'user') return;
+          set({ language });
+        },
+        toggleLanguage: () => {
+          const perms = getPerms();
+          if (perms.languageMode !== 'user') return;
+          set((s) => ({ language: s.language === 'bn' ? 'en' : 'bn' }));
+        },
+
+        mergeCloudProjects: (remoteProjects, options) => {
           const state = get();
-          if (state.sharedSession || !Array.isArray(remoteProjects) || remoteProjects.length === 0) {
+          const remoteWorkspaces = options?.remoteWorkspaces ?? [];
+          const forceRemote = Boolean(options?.forceRemote);
+          if (
+            state.sharedSession ||
+            ((!Array.isArray(remoteProjects) || remoteProjects.length === 0) &&
+              remoteWorkspaces.length === 0)
+          ) {
             return { added: 0, updated: 0 };
           }
 
-          const fallbackWorkspaceId =
-            state.workspaces.some((w) => w.id === state.activeWorkspaceId)
-              ? state.activeWorkspaceId
-              : state.workspaces[0]?.id ?? INITIAL_WORKSPACES[0].id;
-          const validWsIds = new Set(state.workspaces.map((w) => w.id));
+          const seedProjIds = new Set(INITIAL_PROJECTS.map((p) => p.id));
+          const seedWsIds = new Set(INITIAL_WORKSPACES.map((w) => w.id));
 
-          const nextProjects = [...state.projects];
+          // 1. Merge remote workspaces first (preserve custom names, icons, colors, descriptions)
+          const wsMap = new Map<string, Workspace>();
+          for (const w of state.workspaces) {
+            wsMap.set(w.id, w);
+          }
+          for (const rw of remoteWorkspaces) {
+            if (rw && typeof rw.id === 'string' && rw.id.trim()) {
+              wsMap.set(rw.id, rw);
+            }
+          }
+
+          // Ensure every remote project's workspaceId exists so custom workspaces never vanish
+          for (const remote of remoteProjects) {
+            if (
+              remote &&
+              typeof remote.workspaceId === 'string' &&
+              remote.workspaceId.trim() &&
+              !wsMap.has(remote.workspaceId.trim())
+            ) {
+              const wsId = remote.workspaceId.trim();
+              wsMap.set(wsId, {
+                id: wsId,
+                name: 'Synced Workspace',
+                icon: 'FolderKanban',
+                color: remote.color || '#6366f1',
+                description: 'Restored from cloud storage',
+              });
+            }
+          }
+
+          let nextWorkspaces = Array.from(wsMap.values());
+          if (nextWorkspaces.length === 0) {
+            nextWorkspaces = [...INITIAL_WORKSPACES];
+          }
+          const validWsIds = new Set(nextWorkspaces.map((w) => w.id));
+          const fallbackWorkspaceId = validWsIds.has(state.activeWorkspaceId)
+            ? state.activeWorkspaceId
+            : nextWorkspaces[0].id;
+
+          // 2. Merge remote projects (forceRemote overwrites local copies & clears untouched seed demos)
+          const remoteIdSet = new Set(
+            remoteProjects
+              .filter((r) => r && typeof r.id === 'string' && r.id.trim())
+              .map((r) => r.id.trim())
+          );
+
+          const nextProjects: Project[] = forceRemote && remoteIdSet.size > 0
+            ? state.projects.filter((localProj) => {
+                if (remoteIdSet.has(localProj.id)) return true;
+                const isUntouchedSeed =
+                  seedProjIds.has(localProj.id) &&
+                  localProj.updatedAt === SEED_PROJECT_TIMESTAMP;
+                return !isUntouchedSeed;
+              })
+            : [...state.projects];
+
           let added = 0;
           let updated = 0;
 
@@ -3021,24 +3144,70 @@ export const useWorkflowStore = create<WorkflowState>()(
               const localProj = nextProjects[idx];
               const remoteTs = Date.parse(cleanRemote.updatedAt);
               const localTs = Date.parse(localProj.updatedAt);
+              const isLocalSeed =
+                seedProjIds.has(localProj.id) &&
+                localProj.updatedAt === SEED_PROJECT_TIMESTAMP;
               const isNewer =
                 Number.isFinite(remoteTs) && (!Number.isFinite(localTs) || remoteTs > localTs);
 
-              if (isNewer || (localProj.nodes.length === 0 && cleanRemote.nodes.length > 0)) {
+              if (
+                forceRemote ||
+                isLocalSeed ||
+                isNewer ||
+                (localProj.nodes.length === 0 && cleanRemote.nodes.length > 0)
+              ) {
                 nextProjects[idx] = {
                   ...cleanRemote,
-                  workspaceId: validWsIds.has(localProj.workspaceId)
-                    ? localProj.workspaceId
-                    : resolvedWsId,
+                  workspaceId: resolvedWsId,
                 };
                 updated += 1;
               }
             }
           }
 
-          if (added > 0 || updated > 0) {
+          // If remoteWorkspaces were synced, prune untouched empty seed workspaces not present in cloud
+          if (forceRemote && remoteWorkspaces.length > 0) {
+            const remoteWsIdSet = new Set(remoteWorkspaces.map((w) => w.id));
+            const usedWsIds = new Set(nextProjects.map((p) => p.workspaceId));
+            const pruned = nextWorkspaces.filter(
+              (w) => remoteWsIdSet.has(w.id) || usedWsIds.has(w.id) || !seedWsIds.has(w.id)
+            );
+            if (pruned.length > 0) {
+              nextWorkspaces = pruned;
+            }
+          }
+
+          // Choose best active project/workspace so Device 2 immediately opens the user's pulled work
+          let nextActiveWorkspaceId = state.activeWorkspaceId;
+          let nextActiveProjectId = state.activeProjectId;
+
+          const activeStillExists = nextProjects.some((p) => p.id === nextActiveProjectId);
+          const newestPulled = [...remoteProjects]
+            .filter((p) => p && typeof p.id === 'string' && p.id.trim())
+            .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
+
+          if (newestPulled && (forceRemote || !activeStillExists)) {
+            const matched = nextProjects.find((p) => p.id === newestPulled.id);
+            if (matched) {
+              nextActiveProjectId = matched.id;
+              nextActiveWorkspaceId = matched.workspaceId;
+            }
+          } else if (!nextWorkspaces.some((w) => w.id === nextActiveWorkspaceId)) {
+            nextActiveWorkspaceId = nextWorkspaces[0].id;
+            const firstInWs = nextProjects.find((p) => p.workspaceId === nextActiveWorkspaceId);
+            if (firstInWs) nextActiveProjectId = firstInWs.id;
+          }
+
+          if (added > 0 || updated > 0 || remoteWorkspaces.length > 0) {
             lastTextEdit = null;
-            set({ projects: nextProjects });
+            set({
+              workspaces: nextWorkspaces,
+              projects: nextProjects,
+              activeWorkspaceId: nextActiveWorkspaceId,
+              activeProjectId: nextActiveProjectId,
+              selectedNodeId: null,
+              selectedEdgeId: null,
+            });
           }
 
           return { added, updated };
@@ -3061,6 +3230,10 @@ export const useWorkflowStore = create<WorkflowState>()(
               : nextPerms.themeMode === 'light'
               ? false
               : current.darkMode;
+          const nextLanguage =
+            nextPerms.languageMode === 'en' || nextPerms.languageMode === 'bn'
+              ? nextPerms.languageMode
+              : current.language;
 
           const nextSession: ActiveShareSession = {
             ...current.sharedSession,
@@ -3077,6 +3250,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             projects: [nextProject],
             viewMode: nextViewMode,
             darkMode: nextDarkMode,
+            language: nextLanguage,
             showMiniMap: nextPerms.showMiniMap,
             sharedSession: nextSession,
           });
@@ -3105,6 +3279,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         activeProjectId: state.activeProjectId,
         viewMode: state.viewMode,
         darkMode: state.darkMode,
+        language: state.language,
         layoutDirection: state.layoutDirection,
         snapToGrid: state.snapToGrid,
         showMiniMap: state.showMiniMap,

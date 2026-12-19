@@ -1,4 +1,4 @@
-import type { Project, SharePayloadMeta, SharePermissions } from './workflow';
+import type { Project, SharePayloadMeta, SharePermissions, Workspace } from './workflow';
 
 export type StorageProviderType = 'local' | 'supabase' | 'firebase' | 'gdrive' | 'custom_api';
 
@@ -153,6 +153,8 @@ export interface StorageProviderAdapter {
   listProjects(config: StorageConfig): Promise<Project[]>;
   saveProject(config: StorageConfig, project: Project): Promise<void>;
   deleteProject(config: StorageConfig, projectId: string): Promise<void>;
+  listWorkspaces?(config: StorageConfig): Promise<Workspace[]>;
+  saveWorkspaces?(config: StorageConfig, workspaces: Workspace[]): Promise<void>;
   createShare(config: StorageConfig, input: CreateCloudShareInput): Promise<CloudShareRecord>;
   listShares(config: StorageConfig, projectId: string): Promise<CloudShareRecord[]>;
   updateShare(config: StorageConfig, input: UpdateCloudShareInput): Promise<CloudShareRecord>;

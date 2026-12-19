@@ -9,6 +9,7 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { Check } from 'lucide-react';
+import { useT } from '../i18n/translations';
 import { useAnimationStore } from '../store/useAnimationStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { WorkflowEdge } from '../types/workflow';
@@ -130,6 +131,7 @@ function SmartWorkflowEdgeComponent({
   const progressCtx = useContext(WorkflowProgressContext);
   const animationsActive = useAnimationStore((s) => s.animationsActive);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const { t, n } = useT();
   const route = routeMap.get(id);
   const rawUid = useId().replace(/:/g, '');
   const maskId = `mw-edge-mask-${rawUid}`;
@@ -661,7 +663,7 @@ function SmartWorkflowEdgeComponent({
                     }`}
                   />
                   <span className="max-w-full truncate font-bold">
-                    {hasUserLabel ? labelText : isComplete ? 'Ready' : 'Step'}
+                    {hasUserLabel ? labelText : isComplete ? t('ready') : t('step')}
                   </span>
                 </>
               ) : (
@@ -675,7 +677,7 @@ function SmartWorkflowEdgeComponent({
                     : 'text-indigo-600 dark:text-indigo-300'
                 }`}
               >
-                {progress}%
+                {n(progress)}%
               </span>
             ) : renderShape === 'square' ? (
               <>
@@ -697,7 +699,7 @@ function SmartWorkflowEdgeComponent({
                 )}
                 {hasProgress && !hasUserLabel && (
                   <span className="text-[9.5px] font-bold leading-none">
-                    {isComplete ? 'Ready' : 'Step'}
+                    {isComplete ? t('ready') : t('step')}
                   </span>
                 )}
                 {hasProgress && (
@@ -708,7 +710,7 @@ function SmartWorkflowEdgeComponent({
                         : 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300'
                     }`}
                   >
-                    {progress}%
+                    {n(progress)}%
                   </span>
                 )}
               </>
@@ -732,7 +734,11 @@ function SmartWorkflowEdgeComponent({
                           : 'bg-indigo-500'
                       }`}
                     />
-                    {isComplete ? (hasUserLabel ? '100%' : 'Ready 100%') : `${progress}%`}
+                    {isComplete
+                      ? hasUserLabel
+                        ? `${n(100)}%`
+                        : `${t('ready')} ${n(100)}%`
+                      : `${n(progress)}%`}
                   </span>
                 )}
               </>

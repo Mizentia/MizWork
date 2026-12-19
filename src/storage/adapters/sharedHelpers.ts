@@ -3,7 +3,7 @@ import type {
   OpenLiveShareResult,
   StorageProviderType,
 } from '../../types/storage';
-import type { Project, SharePayloadMeta, SharePermissions } from '../../types/workflow';
+import type { Project, SharePayloadMeta, SharePermissions, Workspace } from '../../types/workflow';
 import { normalizeImportedProject } from '../../utils/projectValidation';
 import { clampDefaultView, expandSharedProject, sanitizePermissions } from '../../utils/shareLink';
 
@@ -31,6 +31,39 @@ export function normalizeBaseUrl(rawUrl: string, label = 'Endpoint URL'): string
   return trimmed.replace(/\/+$/, '');
 }
 
+function coerceFirebaseArray(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>);
+  }
+  return [];
+}
+
+export function normalizeWorkspacesFromRemote(raw: unknown): Workspace[] {
+  const list = coerceFirebaseArray(raw);
+  const out: Workspace[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      icon: typeof obj.icon === 'string' && obj.icon.trim() ? obj.icon.trim() : 'FolderKanban',
+      color:
+        typeof obj.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(obj.color.trim())
+          ? obj.color.trim()
+          : '#6366f1',
+      description: typeof obj.description === 'string' ? obj.description : '',
+    });
+  }
+  return out;
+}
+
 export function normalizeProjectFromRemote(
   raw: unknown,
   fallbackWorkspaceId = 'ws-shared',
@@ -38,7 +71,20 @@ export function normalizeProjectFromRemote(
 ): Project | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const expanded = expandSharedProject(raw) ?? raw;
-  const normalized = normalizeImportedProject(expanded, fallbackWorkspaceId, remoteUid, {
+  const expandedObj =
+    expanded && typeof expanded === 'object' && !Array.isArray(expanded)
+      ? (expanded as Record<string, unknown>)
+      : null;
+  if (!expandedObj) return null;
+
+  // Firebase RTDB strips empty arrays (`[]`) on write, so restore missing/object-keyed arrays safely
+  const safeExpanded: Record<string, unknown> = {
+    ...expandedObj,
+    nodes: coerceFirebaseArray(expandedObj.nodes),
+    edges: coerceFirebaseArray(expandedObj.edges),
+  };
+
+  const normalized = normalizeImportedProject(safeExpanded, fallbackWorkspaceId, remoteUid, {
     preserveName: options?.preserveName ?? true,
     preserveId: options?.preserveId ?? true,
     preserveUpdatedAt: options?.preserveUpdatedAt ?? true,

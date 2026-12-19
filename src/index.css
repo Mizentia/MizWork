@@ -19,12 +19,30 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Inter', 'Hind Siliguri', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
     overflow: hidden;
   }
 
   h1, h2, h3, .font-display {
-    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Hind Siliguri', 'Inter', sans-serif;
+  }
+
+  html[data-lang-bn],
+  html[data-lang-bn] body,
+  html[data-lang-bn] #root {
+    font-family: 'Hind Siliguri', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    letter-spacing: 0.005em;
+  }
+
+  html[data-lang-bn] h1,
+  html[data-lang-bn] h2,
+  html[data-lang-bn] h3,
+  html[data-lang-bn] .font-display {
+    font-family: 'Hind Siliguri', 'Plus Jakarta Sans', 'Inter', sans-serif;
+    letter-spacing: 0;
   }
 }
 

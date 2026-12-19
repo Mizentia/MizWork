@@ -22,6 +22,8 @@ import {
   Image as ImageIcon,
   Kanban,
   Keyboard,
+  Languages,
+  Lock,
   Maximize,
   Menu,
   Minimize,
@@ -44,6 +46,12 @@ import {
   X,
 } from 'lucide-react';
 import { CARD_TEMPLATE_LIST, getCardTemplate } from '../config/cardTemplates';
+import {
+  CARD_TYPE_LABELS_I18N,
+  PRIORITY_LABELS_I18N,
+  STATUS_LABELS_I18N,
+  useT,
+} from '../i18n/translations';
 import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { MizWorkLogo } from './MizWorkLogo';
@@ -110,6 +118,8 @@ export function TopBar({
   const setViewMode = useWorkflowStore((s) => s.setViewMode);
   const darkMode = useWorkflowStore((s) => s.darkMode);
   const toggleDarkMode = useWorkflowStore((s) => s.toggleDarkMode);
+  const toggleLanguage = useWorkflowStore((s) => s.toggleLanguage);
+  const { language, t } = useT();
   const searchQuery = useWorkflowStore((s) => s.searchQuery);
   const setSearchQuery = useWorkflowStore((s) => s.setSearchQuery);
   const statusFilter = useWorkflowStore((s) => s.statusFilter);
@@ -415,11 +425,11 @@ export function TopBar({
             onChange={(e) => setStatusFilter(e.target.value as TaskStatus | 'all')}
             className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
-            <option value="all">All Status</option>
-            <option value="todo">To Do</option>
-            <option value="in_progress">In Progress</option>
-            <option value="review">In Review</option>
-            <option value="done">Done</option>
+            <option value="all">{t('allStatus')}</option>
+            <option value="todo">{STATUS_LABELS_I18N[language].todo}</option>
+            <option value="in_progress">{STATUS_LABELS_I18N[language].in_progress}</option>
+            <option value="review">{STATUS_LABELS_I18N[language].review}</option>
+            <option value="done">{STATUS_LABELS_I18N[language].done}</option>
           </select>
 
           <select
@@ -428,11 +438,11 @@ export function TopBar({
             onChange={(e) => setPriorityFilter(e.target.value as PriorityFilter)}
             className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
-            <option value="all">All Priority</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            <option value="all">{t('allPriority')}</option>
+            <option value="urgent">{PRIORITY_LABELS_I18N[language].urgent}</option>
+            <option value="high">{PRIORITY_LABELS_I18N[language].high}</option>
+            <option value="medium">{PRIORITY_LABELS_I18N[language].medium}</option>
+            <option value="low">{PRIORITY_LABELS_I18N[language].low}</option>
           </select>
 
           <select
@@ -441,10 +451,10 @@ export function TopBar({
             onChange={(e) => setCardTypeFilter(e.target.value as CardTypeFilter)}
             className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
-            <option value="all">All Types</option>
+            <option value="all">{t('allTypes')}</option>
             {CARD_TEMPLATE_LIST.map((tpl) => (
               <option key={tpl.type} value={tpl.type}>
-                {tpl.shortLabel}
+                {CARD_TYPE_LABELS_I18N[language][tpl.type]}
               </option>
             ))}
           </select>
@@ -522,7 +532,7 @@ export function TopBar({
                 }`}
               >
                 <Network className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Diagram</span>
+                <span className="hidden sm:inline">{t('diagram')}</span>
               </button>
               <button
                 type="button"
@@ -534,7 +544,7 @@ export function TopBar({
                 }`}
               >
                 <Kanban className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Board</span>
+                <span className="hidden sm:inline">{t('board')}</span>
               </button>
             </div>
           )}
@@ -547,8 +557,19 @@ export function TopBar({
             className="hidden"
           />
 
+          {/* Protected Reference Badge (when owner-locked project is kept in local/cloud workspace) */}
+          {!isShared && activeProject?.lockedReadOnly && (
+            <span
+              title={activeProject.lockedOriginLabel || 'Protected read-only reference'}
+              className="hidden items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700 sm:inline-flex dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300"
+            >
+              <Lock className="h-3 w-3" />
+              <span>{t('protectedBadge')}</span>
+            </span>
+          )}
+
           {/* Share Project Link Button */}
-          {!isShared && activeProject && (
+          {!isShared && activeProject && !activeProject.lockedReadOnly && (
             <button
               type="button"
               onClick={onOpenShare}
@@ -557,7 +578,7 @@ export function TopBar({
               className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
             >
               <Share2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Share</span>
+              <span className="hidden sm:inline">{t('share')}</span>
             </button>
           )}
 
@@ -681,6 +702,19 @@ export function TopBar({
             <Keyboard className="h-4 w-4" />
           </button>
 
+          {(!isShared || perms.languageMode === 'user') && (
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              title={t('languageSwitchHint')}
+              aria-label={t('languageSwitchHint')}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/70 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+            >
+              <Languages className="h-3.5 w-3.5 text-indigo-500" />
+              <span>{language === 'bn' ? 'বাংলা' : 'EN'}</span>
+            </button>
+          )}
+
           {perms.themeMode === 'user' && (
             <button
               type="button"
@@ -774,7 +808,11 @@ export function TopBar({
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700 dark:hover:bg-emerald-500"
               >
                 <BookmarkPlus className="h-3.5 w-3.5" />
-                <span>Save Copy to My MizWork</span>
+                <span>
+                  {perms.importMode === 'readonly_copy'
+                    ? t('saveProtectedBtn')
+                    : t('saveCopyBtn')}
+                </span>
               </button>
             )}
             <button

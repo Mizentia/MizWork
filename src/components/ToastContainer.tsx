@@ -1,9 +1,11 @@
 import { AlertTriangle, CheckCircle2, Sparkles, X } from 'lucide-react';
+import { translateDynamicMessage } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 
 export function ToastContainer() {
   const activeToast = useWorkflowStore((s) => s.toasts[s.toasts.length - 1]);
   const dismissToast = useWorkflowStore((s) => s.dismissToast);
+  const language = useWorkflowStore((s) => s.language);
 
   if (!activeToast) return null;
 
@@ -28,7 +30,9 @@ export function ToastContainer() {
         className="animate-toast-in pointer-events-auto flex w-full items-center gap-2.5 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 shadow-xl sm:bg-white/95 sm:backdrop-blur-md dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 sm:dark:bg-slate-900/95"
       >
         <Icon className={`h-4 w-4 shrink-0 ${iconColor}`} />
-        <span className="flex-1 truncate">{activeToast.message}</span>
+        <span className="flex-1 truncate">
+          {translateDynamicMessage(activeToast.message, language)}
+        </span>
 
         {activeToast.actionLabel && activeToast.onAction && (
           <button

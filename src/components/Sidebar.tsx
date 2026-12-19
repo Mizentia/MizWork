@@ -4,15 +4,17 @@ import {
   Copy,
   FolderKanban,
   HardDrive,
+  Languages,
   Layers,
+  Lock,
   PanelLeftClose,
   Pencil,
   Plus,
-  RotateCcw,
   Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
+import { useT } from '../i18n/translations';
 import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { PROVIDER_LABELS } from '../utils/shareLink';
@@ -57,9 +59,10 @@ export function Sidebar({
   const setActiveProject = useWorkflowStore((s) => s.setActiveProject);
   const duplicateProject = useWorkflowStore((s) => s.duplicateProject);
   const deleteProject = useWorkflowStore((s) => s.deleteProject);
-  const resetDemoData = useWorkflowStore((s) => s.resetDemoData);
+  const toggleLanguage = useWorkflowStore((s) => s.toggleLanguage);
   const addToast = useWorkflowStore((s) => s.addToast);
   const storageProvider = useStorageStore((s) => s.provider);
+  const { language, t, n } = useT();
 
   const workspaceProjects = useMemo(
     () => projects.filter((p) => p.workspaceId === activeWorkspaceId),
@@ -113,7 +116,7 @@ export function Sidebar({
           <div className="mb-5">
             <div className="mb-2 flex items-center justify-between px-1">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Workspaces
+                {t('workspaces')}
               </span>
               <button
                 type="button"
@@ -122,7 +125,7 @@ export function Sidebar({
                 className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
               >
                 <Plus className="h-3.5 w-3.5" />
-                New
+                {t('newBtn')}
               </button>
             </div>
 
@@ -217,7 +220,7 @@ export function Sidebar({
           <div>
             <div className="mb-2 flex items-center justify-between px-1">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Projects
+                {t('projects')}
               </span>
               <button
                 type="button"
@@ -226,7 +229,7 @@ export function Sidebar({
                 className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add
+                {t('addBtn')}
               </button>
             </div>
 
@@ -262,7 +265,12 @@ export function Sidebar({
                           style={isActive ? undefined : { color: proj.color }}
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate">{proj.name}</p>
+                          <div className="flex items-center gap-1">
+                            <p className="truncate">{proj.name}</p>
+                            {proj.lockedReadOnly && (
+                              <Lock className="h-3 w-3 shrink-0 text-amber-500" />
+                            )}
+                          </div>
                           <p
                             className={`text-[10px] ${
                               isActive
@@ -270,8 +278,9 @@ export function Sidebar({
                                 : 'text-slate-400'
                             }`}
                           >
-                            {totalCards} cards · {proj.edges.length} links
-                            {totalCards > 0 ? ` · ${pct}%` : ''}
+                            {n(totalCards)} {t('cardsCount')} · {n(proj.edges.length)}{' '}
+                            {language === 'bn' ? 'লিংক' : 'links'}
+                            {totalCards > 0 ? ` · ${n(pct)}%` : ''}
                           </p>
                         </div>
                       </button>
@@ -283,45 +292,49 @@ export function Sidebar({
                             : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenModal({
-                              action: 'edit',
-                              entity: 'project',
-                              targetId: proj.id,
-                              initialData: {
-                                name: proj.name,
-                                description: proj.description,
-                                color: proj.color,
-                              },
-                            })
-                          }
-                          title="Edit project"
-                          className={`rounded p-1 transition ${
-                            isActive
-                              ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
-                              : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
-                          }`}
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
+                        {!proj.lockedReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenModal({
+                                action: 'edit',
+                                entity: 'project',
+                                targetId: proj.id,
+                                initialData: {
+                                  name: proj.name,
+                                  description: proj.description,
+                                  color: proj.color,
+                                },
+                              })
+                            }
+                            title="Edit project"
+                            className={`rounded p-1 transition ${
+                              isActive
+                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
+                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
+                            }`}
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            duplicateProject(proj.id);
-                            addToast({ message: `Duplicated "${proj.name}"`, type: 'success' });
-                          }}
-                          title="Duplicate project"
-                          className={`rounded p-1 transition ${
-                            isActive
-                              ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
-                              : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
-                          }`}
-                        >
-                          <Copy className="h-3 w-3" />
-                        </button>
+                        {!proj.lockedReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              duplicateProject(proj.id);
+                              addToast({ message: `Duplicated "${proj.name}"`, type: 'success' });
+                            }}
+                            title="Duplicate project"
+                            className={`rounded p-1 transition ${
+                              isActive
+                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
+                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
+                            }`}
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -407,7 +420,7 @@ export function Sidebar({
               ) : (
                 <Cloud className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span className="truncate">Storage & Cloud Sync</span>
+              <span className="truncate">{t('storageAndSync')}</span>
             </span>
             <span className="shrink-0 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-900 dark:text-slate-300">
               {PROVIDER_LABELS[storageProvider]}
@@ -424,30 +437,30 @@ export function Sidebar({
               className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2 text-xs font-semibold text-white shadow-xs transition hover:from-indigo-500 hover:to-violet-500"
             >
               <Smartphone className="h-3.5 w-3.5" />
-              Install MizWork App
+              {t('installApp')}
             </button>
           )}
+
+          {/* Language Switcher (English / বাংলা) */}
           <button
             type="button"
-            onClick={() =>
-              onRequestConfirm({
-                title: 'Reset Demo Templates?',
-                description:
-                  'This will replace all custom workspaces, projects, and cards with the original demo templates.',
-                confirmLabel: 'Reset Data',
-                variant: 'warning',
-                onConfirm: () => {
-                  resetDemoData();
-                  onClose();
-                  window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 45 } }));
-                  addToast({ message: 'Demo templates restored', type: 'info' });
-                },
-              })
-            }
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+            onClick={() => {
+              const nextLang = language === 'bn' ? 'English' : 'বাংলা';
+              toggleLanguage();
+              addToast({ message: `Switched language to ${nextLang}`, type: 'info' });
+            }}
+            title={t('languageSwitchHint')}
+            className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200 dark:hover:border-indigo-500/70 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset Demo Templates
+            <span className="flex items-center gap-1.5">
+              <Languages className="h-3.5 w-3.5 text-indigo-500" />
+              <span>{t('languageLabel')}</span>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700 shadow-2xs ring-1 ring-slate-200/80 dark:bg-slate-900 dark:text-indigo-300 dark:ring-slate-700">
+              <span className={language === 'en' ? 'opacity-100' : 'opacity-45'}>EN</span>
+              <span className="opacity-35">/</span>
+              <span className={language === 'bn' ? 'opacity-100' : 'opacity-45'}>বাংলা</span>
+            </span>
           </button>
         </div>
       </aside>

@@ -590,6 +590,15 @@ export function normalizeImportedProject(
     color: sanitizeColor(raw.color, '#6366f1'),
     updatedAt: preservedUpdatedAt,
     boardColumnOrder,
+    ...(raw.lockedReadOnly === true ? { lockedReadOnly: true } : {}),
+    ...(typeof raw.lockedOriginLabel === 'string' && raw.lockedOriginLabel.trim()
+      ? { lockedOriginLabel: raw.lockedOriginLabel.trim() }
+      : {}),
+    ...(raw.lockedOriginPointer &&
+    typeof raw.lockedOriginPointer === 'object' &&
+    !Array.isArray(raw.lockedOriginPointer)
+      ? { lockedOriginPointer: raw.lockedOriginPointer as Project['lockedOriginPointer'] }
+      : {}),
     nodes: sanitizedNodes,
     edges: deduplicateProjectEdges(sanitizedEdges),
   };

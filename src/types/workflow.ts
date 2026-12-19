@@ -90,6 +90,16 @@ export interface Project {
   color: string;
   updatedAt: string;
   boardColumnOrder?: TaskStatus[];
+  lockedReadOnly?: boolean;
+  lockedOriginLabel?: string;
+  lockedOriginPointer?: {
+    v: 1;
+    p: 'supabase' | 'firebase' | 'gdrive' | 'custom_api';
+    url?: string;
+    key?: string;
+    fid?: string;
+    t: string;
+  };
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
 }
@@ -134,6 +144,10 @@ export type ShareAllowedViews = 'both' | 'diagram' | 'board';
 
 export type ShareThemeLock = 'user' | 'light' | 'dark';
 
+export type ShareLanguageLock = 'user' | 'en' | 'bn';
+
+export type ShareImportMode = 'none' | 'readonly_copy' | 'full_clone';
+
 export interface SharePermissions {
   role: ShareRolePreset;
   allowEditCards: boolean;
@@ -144,10 +158,12 @@ export interface SharePermissions {
   allowDownloadJson: boolean;
   allowDownloadImage: boolean;
   allowImportCopy: boolean;
+  importMode: ShareImportMode;
   allowLiveWriteBack?: boolean;
   allowedViews: ShareAllowedViews;
   defaultView: ViewMode;
   themeMode: ShareThemeLock;
+  languageMode: ShareLanguageLock;
   showSearchAndFilters: boolean;
   showMiniMap: boolean;
   showProgressStats: boolean;

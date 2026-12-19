@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { AlertCircle, ArrowLeft, Ban, Clock, Loader2, Lock, Share2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Ban, Clock, KeyRound, Loader2, Lock, Share2, Smartphone } from 'lucide-react';
 import {
   initGlobalAnimationListeners,
   releaseAnimationLock,
@@ -23,6 +23,7 @@ import { InstallAppModal } from './components/InstallAppModal';
 import { ShareProjectModal } from './components/ShareProjectModal';
 import { StorageSettingsModal } from './components/StorageSettingsModal';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import { connectDeviceFromPayload } from './storage/deviceConnect';
 import {
   formatProviderError,
   getStorageAdapter,
@@ -32,6 +33,12 @@ import {
 } from './storage/storageManager';
 import type { TaskStatus } from './types/workflow';
 import { sha256Hex } from './utils/crypto';
+import {
+  inspectDeviceSyncCode,
+  isDeviceLinkHash,
+  unlockDeviceSyncCode,
+  type RemoteStorageProvider,
+} from './utils/deviceLink';
 import {
   decodeLiveShareHash,
   decodeShareHash,
@@ -64,6 +71,17 @@ export default function App() {
   const [passcodeInput, setPasscodeInput] = useState('');
   const [unlockingShare, setUnlockingShare] = useState(false);
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
+  const [devicePinInput, setDevicePinInput] = useState('');
+  const [unlockingDevice, setUnlockingDevice] = useState(false);
+  const [devicePinError, setDevicePinError] = useState<string | null>(null);
+  const [deviceBootState, setDeviceBootState] = useState<{
+    status: 'idle' | 'prompt' | 'expired' | 'error';
+    pendingHash?: string;
+    provider?: RemoteStorageProvider;
+    expiresAt?: string;
+    message?: string;
+  }>({ status: 'idle' });
+  const prevWorkspacesSignatureRef = useRef<string | null>(null);
   const [shareBootState, setShareBootState] = useState<{
     status: 'idle' | 'loading' | 'passcode' | 'revoked' | 'expired' | 'error';
     message?: string;
@@ -86,6 +104,8 @@ export default function App() {
 
   const viewMode = useWorkflowStore((s) => s.viewMode);
   const darkMode = useWorkflowStore((s) => s.darkMode);
+  const language = useWorkflowStore((s) => s.language);
+  const workspaces = useWorkflowStore((s) => s.workspaces);
   const activeWorkspaceId = useWorkflowStore((s) => s.activeWorkspaceId);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const projects = useWorkflowStore((s) => s.projects);
@@ -160,7 +180,8 @@ export default function App() {
         shareModalOpen ||
         storageModalOpen ||
         sidebarOpen ||
-        shareBootState.status !== 'idle'
+        shareBootState.status !== 'idle' ||
+        deviceBootState.status !== 'idle'
     );
     setAnimationLock('overlay-open', hasOverlay);
   }, [
@@ -174,6 +195,7 @@ export default function App() {
     storageModalOpen,
     sidebarOpen,
     shareBootState.status,
+    deviceBootState.status,
   ]);
 
   useEffect(() => {
@@ -320,11 +342,39 @@ export default function App() {
         setShareBootState({ status: 'loading' });
 
         await openLiveSessionFromHash(hash);
+      } else if (isDeviceLinkHash(hash)) {
+        setShareModalOpen(false);
+        setStorageModalOpen(false);
+        setModalState(null);
+        setConfirmState(null);
+        setCommandPaletteOpen(false);
+        setShareBootState({ status: 'idle' });
+        setDevicePinInput('');
+        setDevicePinError(null);
+
+        const inspected = inspectDeviceSyncCode(hash);
+        if (!inspected.ok) {
+          setDeviceBootState({ status: 'error', message: inspected.message });
+        } else if (inspected.expired) {
+          setDeviceBootState({
+            status: 'expired',
+            provider: inspected.provider,
+            expiresAt: inspected.expiresAt,
+          });
+        } else {
+          setDeviceBootState({
+            status: 'prompt',
+            pendingHash: hash,
+            provider: inspected.provider,
+            expiresAt: inspected.expiresAt,
+          });
+        }
       } else {
         if (useWorkflowStore.getState().sharedSession) {
           exitSharedSession();
         }
         setShareBootState({ status: 'idle' });
+        setDeviceBootState({ status: 'idle' });
       }
     };
 
@@ -337,10 +387,51 @@ export default function App() {
   }, [enterSharedSession, exitSharedSession, openLiveSessionFromHash]);
 
   const clearShareUrlHash = useCallback(() => {
-    if (typeof window !== 'undefined' && isAnyShareHash(window.location.hash)) {
+    if (
+      typeof window !== 'undefined' &&
+      (isAnyShareHash(window.location.hash) || isDeviceLinkHash(window.location.hash))
+    ) {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
     }
   }, []);
+
+  const handleDismissDeviceBoot = useCallback(() => {
+    clearShareUrlHash();
+    setDevicePinInput('');
+    setDevicePinError(null);
+    setDeviceBootState({ status: 'idle' });
+  }, [clearShareUrlHash]);
+
+  const handleUnlockDeviceSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!deviceBootState.pendingHash || !devicePinInput.trim()) return;
+    setUnlockingDevice(true);
+    setDevicePinError(null);
+    try {
+      const unlocked = await unlockDeviceSyncCode(deviceBootState.pendingHash, devicePinInput);
+      if (!unlocked.ok) {
+        setDevicePinError(unlocked.message);
+        return;
+      }
+      const res = await connectDeviceFromPayload(unlocked.payload, handleWithSuppressedSync);
+      if (!res.ok) {
+        setDevicePinError(res.message);
+        return;
+      }
+      clearShareUrlHash();
+      setDevicePinInput('');
+      setDevicePinError(null);
+      setDeviceBootState({ status: 'idle' });
+      addToast({ message: res.message, type: 'success' });
+      if (res.needsGoogleSignIn) {
+        setStorageModalOpen(true);
+      } else {
+        window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 60 } }));
+      }
+    } finally {
+      setUnlockingDevice(false);
+    }
+  };
 
   const handleExitSharedView = useCallback(() => {
     clearShareUrlHash();
@@ -609,6 +700,51 @@ export default function App() {
     setSyncState,
   ]);
 
+  // Owner automatic cloud workspace sync (debounced 1200ms when workspaces are added, renamed, or deleted)
+  useEffect(() => {
+    if (
+      isShared ||
+      shareBootState.status !== 'idle' ||
+      storageProvider === 'local' ||
+      !autoSync
+    ) {
+      return;
+    }
+
+    const sig = JSON.stringify(workspaces);
+    if (prevWorkspacesSignatureRef.current === null) {
+      prevWorkspacesSignatureRef.current = sig;
+      return;
+    }
+    if (prevWorkspacesSignatureRef.current === sig) return;
+    prevWorkspacesSignatureRef.current = sig;
+
+    if (suppressOwnerSyncRef.current) return;
+
+    const cfg = getStorageConfig();
+    const adapter = getStorageAdapter(cfg.provider);
+    if (!adapter?.saveWorkspaces || !isProviderConfigured(cfg)) return;
+
+    const timer = setTimeout(async () => {
+      const latestCfg = useStorageStore.getState().getConfig();
+      const latestAdapter = getStorageAdapter(latestCfg.provider);
+      if (
+        !latestAdapter?.saveWorkspaces ||
+        !isProviderConfigured(latestCfg) ||
+        useWorkflowStore.getState().sharedSession
+      ) {
+        return;
+      }
+      try {
+        await latestAdapter.saveWorkspaces(latestCfg, useWorkflowStore.getState().workspaces);
+      } catch {
+        // Non-fatal background workspace sync error
+      }
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [isShared, shareBootState.status, storageProvider, autoSync, workspaces, getStorageConfig]);
+
   const handleSaveSharedCopy = useCallback(() => {
     const savedName = importSharedProjectToLocal();
     clearShareUrlHash();
@@ -617,6 +753,11 @@ export default function App() {
       addToast({ message: `Saved "${savedName}" to your MizWork projects`, type: 'success' });
     }
   }, [importSharedProjectToLocal, clearShareUrlHash, addToast]);
+
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-lang-bn', language === 'bn');
+    document.documentElement.lang = language;
+  }, [language]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -1136,6 +1277,118 @@ export default function App() {
       },
     });
   };
+
+  if (deviceBootState.status !== 'idle') {
+    const providerLabel = deviceBootState.provider
+      ? PROVIDER_LABELS[deviceBootState.provider]
+      : 'Cloud Storage';
+
+    return (
+      <div className="flex h-dvh w-screen items-center justify-center bg-slate-50 p-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-2xl dark:border-slate-700/80 dark:bg-slate-900 dark:ring-1 dark:ring-white/5">
+          {deviceBootState.status === 'prompt' && (
+            <form onSubmit={handleUnlockDeviceSubmit} className="text-left">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
+                <Smartphone className="h-6 w-6" />
+              </div>
+              <h2 className="font-display text-center text-base font-bold text-slate-900 dark:text-white">
+                Connect This Device to MizWork
+              </h2>
+              <p className="mt-1 text-center text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Enter the security PIN from your first device to unlock your{' '}
+                <strong className="text-slate-700 dark:text-slate-200">{providerLabel}</strong>{' '}
+                storage and automatically sync your workspaces &amp; projects.
+              </p>
+              <input
+                type="password"
+                autoFocus
+                value={devicePinInput}
+                onChange={(e) => {
+                  setDevicePinInput(e.target.value);
+                  setDevicePinError(null);
+                }}
+                placeholder="Enter security PIN / passcode..."
+                className="mt-4 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
+              />
+              {devicePinError && (
+                <p className="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  {devicePinError}
+                </p>
+              )}
+              <div className="mt-4 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={handleDismissDeviceBoot}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={unlockingDevice || !devicePinInput.trim()}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
+                >
+                  {unlockingDevice ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="h-3.5 w-3.5" />
+                  )}
+                  Unlock &amp; Sync Workspace
+                </button>
+              </div>
+            </form>
+          )}
+
+          {deviceBootState.status === 'expired' && (
+            <>
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+                <Clock className="h-6 w-6" />
+              </div>
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Device Login Link Expired
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                This {providerLabel} device login kit has expired. Open{' '}
+                <strong>Storage Settings → Link Another Device</strong> on your connected device to
+                generate a fresh QR code or link.
+              </p>
+              <button
+                type="button"
+                onClick={handleDismissDeviceBoot}
+                className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Open MizWork
+              </button>
+            </>
+          )}
+
+          {deviceBootState.status === 'error' && (
+            <>
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+                <AlertCircle className="h-6 w-6" />
+              </div>
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Invalid Device Login Link
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {deviceBootState.message || 'This device sync link appears incomplete or damaged.'}
+              </p>
+              <button
+                type="button"
+                onClick={handleDismissDeviceBoot}
+                className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Open MizWork
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (shareBootState.status !== 'idle') {
     return (

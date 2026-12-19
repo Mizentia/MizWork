@@ -48,6 +48,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { CARD_TEMPLATE_LIST, cloneCardData } from '../config/cardTemplates';
+import { CARD_TYPE_LABELS_I18N, useT } from '../i18n/translations';
 import {
   acquireAnimationLock,
   notifyUserActivity,
@@ -150,6 +151,7 @@ export function DiagramCanvas() {
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
   const snapToGrid = useWorkflowStore((s) => s.snapToGrid);
   const showMiniMap = useWorkflowStore((s) => s.showMiniMap);
+  const { language, t, n } = useT();
   const preventOverlap = useWorkflowStore((s) => s.preventOverlap);
   const toggleSnapToGrid = useWorkflowStore((s) => s.toggleSnapToGrid);
   const toggleShowMiniMap = useWorkflowStore((s) => s.toggleShowMiniMap);
@@ -1472,15 +1474,16 @@ export function DiagramCanvas() {
           <Panel position="bottom-center" className="!mb-4 max-w-[calc(100vw-24px)]">
             <div className="flex items-center gap-2 rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-lg sm:bg-white/95 sm:backdrop-blur-md dark:border-indigo-900/60 dark:bg-slate-900 dark:text-slate-200 sm:dark:bg-slate-900/95">
               <span>
-                Showing <strong className="text-indigo-600 dark:text-indigo-400">{matchCount}</strong>{' '}
-                of {activeProject.nodes.length} cards
+                {t('showing')}{' '}
+                <strong className="text-indigo-600 dark:text-indigo-400">{n(matchCount)}</strong>{' '}
+                {t('of')} {n(activeProject.nodes.length)} {t('cardsCount')}
               </span>
               <button
                 type="button"
                 onClick={clearFilters}
                 className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/75"
               >
-                Clear
+                {t('clearFilters')}
               </button>
             </div>
           </Panel>
@@ -1649,13 +1652,11 @@ export function DiagramCanvas() {
               {perms.allowEditCards ? `Start mapping "${activeProject.name}"` : `"${activeProject.name}" is empty`}
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              {perms.allowEditCards
-                ? 'Right-click anywhere on the canvas or add your first card below to start diagramming.'
-                : 'No workflow cards were included in this shared snapshot.'}
+              {perms.allowEditCards ? t('emptyCanvasHint') : t('emptySharedHint')}
             </p>
             {perms.allowEditCards && (
               <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {CARD_TEMPLATE_LIST.map(({ type, shortLabel, defaultColor, Icon }) => (
+                {CARD_TEMPLATE_LIST.map(({ type, defaultColor, Icon }) => (
                   <button
                     key={type}
                     type="button"
@@ -1663,7 +1664,7 @@ export function DiagramCanvas() {
                     className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: defaultColor }} />
-                    <span>{shortLabel}</span>
+                    <span>{CARD_TYPE_LABELS_I18N[language][type]}</span>
                   </button>
                 ))}
               </div>

@@ -1,6 +1,8 @@
 import { MarkerType } from '@xyflow/react';
 import type { Project, Workspace } from '../types/workflow';
 
+export const SEED_PROJECT_TIMESTAMP = '2026-01-01T00:00:00.000Z';
+
 export const INITIAL_WORKSPACES: Workspace[] = [
   {
     id: 'ws-product',
@@ -41,7 +43,7 @@ export const INITIAL_PROJECTS: Project[] = [
     name: 'SaaS Platform Launch',
     description: 'End-to-end release workflow from discovery to production deployment',
     color: '#6366f1',
-    updatedAt: new Date().toISOString(),
+    updatedAt: SEED_PROJECT_TIMESTAMP,
     nodes: [
       {
         id: 'n-1',
@@ -222,7 +224,7 @@ export const INITIAL_PROJECTS: Project[] = [
     name: 'Mobile Companion Sprint',
     description: 'Touch-first gestures, offline mode, and quick task capture',
     color: '#0ea5e9',
-    updatedAt: new Date().toISOString(),
+    updatedAt: SEED_PROJECT_TIMESTAMP,
     nodes: [
       {
         id: 'm-1',
@@ -270,7 +272,7 @@ export const INITIAL_PROJECTS: Project[] = [
     name: 'Q1 Brand & Launch Campaign',
     description: 'Content creation, landing page, and social launch sequence',
     color: '#ec4899',
-    updatedAt: new Date().toISOString(),
+    updatedAt: SEED_PROJECT_TIMESTAMP,
     nodes: [
       {
         id: 'mk-1',
@@ -318,7 +320,7 @@ export const INITIAL_PROJECTS: Project[] = [
     name: 'Client Onboarding Blueprint',
     description: 'Standard operating workflow for onboarding new enterprise clients',
     color: '#10b981',
-    updatedAt: new Date().toISOString(),
+    updatedAt: SEED_PROJECT_TIMESTAMP,
     nodes: [
       {
         id: 'op-1',

@@ -3,6 +3,8 @@ import type {
   ActiveShareSession,
   Project,
   ShareAllowedViews,
+  ShareImportMode,
+  ShareLanguageLock,
   SharePayloadMeta,
   SharePermissions,
   ShareRolePreset,
@@ -35,10 +37,12 @@ export const FULL_LOCAL_PERMISSIONS: SharePermissions = {
   allowDownloadJson: true,
   allowDownloadImage: true,
   allowImportCopy: true,
+  importMode: 'full_clone',
   allowLiveWriteBack: true,
   allowedViews: 'both',
   defaultView: 'diagram',
   themeMode: 'user',
+  languageMode: 'user',
   showSearchAndFilters: true,
   showMiniMap: true,
   showProgressStats: true,
@@ -58,10 +62,12 @@ export const ROLE_PRESET_PERMISSIONS: Record<
     allowDownloadJson: false,
     allowDownloadImage: false,
     allowImportCopy: false,
+    importMode: 'none',
     allowLiveWriteBack: false,
     allowedViews: 'both',
     defaultView: 'diagram',
     themeMode: 'user',
+    languageMode: 'user',
     showSearchAndFilters: true,
     showMiniMap: false,
     showProgressStats: true,
@@ -76,10 +82,12 @@ export const ROLE_PRESET_PERMISSIONS: Record<
     allowDownloadJson: false,
     allowDownloadImage: true,
     allowImportCopy: false,
+    importMode: 'none',
     allowLiveWriteBack: true,
     allowedViews: 'both',
     defaultView: 'diagram',
     themeMode: 'user',
+    languageMode: 'user',
     showSearchAndFilters: true,
     showMiniMap: true,
     showProgressStats: true,
@@ -94,10 +102,12 @@ export const ROLE_PRESET_PERMISSIONS: Record<
     allowDownloadJson: true,
     allowDownloadImage: true,
     allowImportCopy: true,
+    importMode: 'full_clone',
     allowLiveWriteBack: true,
     allowedViews: 'both',
     defaultView: 'diagram',
     themeMode: 'user',
+    languageMode: 'user',
     showSearchAndFilters: true,
     showMiniMap: true,
     showProgressStats: true,
@@ -306,6 +316,22 @@ export function sanitizePermissions(raw: unknown): SharePermissions {
       ? obj.themeMode
       : 'user';
 
+  const languageMode: ShareLanguageLock =
+    obj.languageMode === 'en' || obj.languageMode === 'bn' || obj.languageMode === 'user'
+      ? obj.languageMode
+      : 'user';
+
+  const rawAllowImportCopy = bool('allowImportCopy', false);
+  const importMode: ShareImportMode =
+    obj.importMode === 'none' ||
+    obj.importMode === 'readonly_copy' ||
+    obj.importMode === 'full_clone'
+      ? obj.importMode
+      : rawAllowImportCopy
+      ? 'full_clone'
+      : 'none';
+  const allowImportCopy = importMode !== 'none';
+
   const allowEditCards = bool('allowEditCards', false);
   const allowInteractiveCheck = bool('allowInteractiveCheck', false);
   const allowDragAndDrop = bool('allowDragAndDrop', false);
@@ -319,7 +345,8 @@ export function sanitizePermissions(raw: unknown): SharePermissions {
     allowPanAndZoom: bool('allowPanAndZoom', true),
     allowDownloadJson: bool('allowDownloadJson', false),
     allowDownloadImage: bool('allowDownloadImage', false),
-    allowImportCopy: bool('allowImportCopy', false),
+    allowImportCopy,
+    importMode,
     allowLiveWriteBack: bool(
       'allowLiveWriteBack',
       allowEditCards || allowInteractiveCheck || allowDragAndDrop
@@ -327,6 +354,7 @@ export function sanitizePermissions(raw: unknown): SharePermissions {
     allowedViews,
     defaultView,
     themeMode,
+    languageMode,
     showSearchAndFilters: bool('showSearchAndFilters', true),
     showMiniMap: bool('showMiniMap', false),
     showProgressStats: bool('showProgressStats', true),
