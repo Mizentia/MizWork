@@ -23,6 +23,10 @@ import { InstallAppModal } from './components/InstallAppModal';
 import { ShareProjectModal } from './components/ShareProjectModal';
 import { StorageSettingsModal } from './components/StorageSettingsModal';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import {
+  applyAttributeLocalization,
+  startAttributeLocalizationObserver,
+} from './i18n/attributeLocalizer';
 import { connectDeviceFromPayload } from './storage/deviceConnect';
 import {
   formatProviderError,
@@ -790,7 +794,18 @@ export default function App() {
   useEffect(() => {
     document.documentElement.toggleAttribute('data-lang-bn', language === 'bn');
     document.documentElement.lang = language;
+    if (typeof document !== 'undefined' && document.body) {
+      applyAttributeLocalization(document.body, language);
+    }
   }, [language]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.body) return;
+    return startAttributeLocalizationObserver(
+      document.body,
+      () => useWorkflowStore.getState().language
+    );
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);

@@ -11,6 +11,8 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { translateUiString } from '../i18n/bnDictionary';
+import { useT } from '../i18n/translations';
 
 const COLORS = ['#6366f1', '#ec4899', '#10b981', '#0ea5e9', '#f59e0b', '#8b5cf6', '#ef4444'];
 
@@ -72,6 +74,9 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
     return () => window.removeEventListener('keydown', handleKey);
   }, [state, onClose]);
 
+  const { language } = useT();
+  const tr = (text: string) => translateUiString(text, language);
+
   if (!state) return null;
 
   const isWorkspace = state.entity === 'workspace';
@@ -108,11 +113,11 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
           >
             {isEdit
               ? isWorkspace
-                ? 'Edit Workspace'
-                : 'Edit Project'
+                ? tr('Edit Workspace')
+                : tr('Edit Project')
               : isWorkspace
-              ? 'Create New Workspace'
-              : 'Create New Project'}
+              ? tr('Create New Workspace')
+              : tr('Create New Project')}
           </h3>
           <button
             type="button"
@@ -127,7 +132,7 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {isWorkspace ? 'Workspace Name' : 'Project Name'}
+              {isWorkspace ? tr('Workspace Name') : tr('Project Name')}
             </label>
             <input
               type="text"
@@ -144,7 +149,7 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Description (Optional)
+              {tr('Description (Optional)')}
             </label>
             <textarea
               rows={2}
@@ -158,7 +163,7 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
           {isWorkspace && (
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Workspace Icon
+                {tr('Workspace Icon')}
               </label>
               <div className="flex flex-wrap gap-2">
                 {WORKSPACE_ICON_KEYS.map((iconKey) => {
@@ -187,7 +192,7 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Accent Color
+              {tr('Accent Color')}
             </label>
             <div className="flex gap-2">
               {COLORS.map((c) => (
@@ -211,17 +216,17 @@ export function CreateModal({ state, onClose, onSubmit }: CreateModalProps) {
               onClick={onClose}
               className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              Cancel
+              {tr('Cancel')}
             </button>
             <button
               type="submit"
               className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
             >
               {isEdit
-                ? 'Save Changes'
+                ? tr('Save Changes')
                 : isWorkspace
-                ? 'Create Workspace'
-                : 'Create Project'}
+                ? tr('Create Workspace')
+                : tr('Create Project')}
             </button>
           </div>
         </form>

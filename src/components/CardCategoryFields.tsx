@@ -21,6 +21,8 @@ import {
   NOTE_TONE_META,
   normalizeExternalUrl,
 } from '../config/cardTemplates';
+import { translateUiString } from '../i18n/bnDictionary';
+import { PRIORITY_LABELS_I18N, STATUS_LABELS_I18N, useT } from '../i18n/translations';
 import type {
   CardLink,
   LevelScale,
@@ -73,6 +75,8 @@ export function CardCategoryFields({
   onDeleteSubtask,
 }: CardCategoryFieldsProps) {
   const tpl = getCardTemplate(data.cardType);
+  const { language, n } = useT();
+  const tr = (text: string) => translateUiString(text, language);
 
   const [newSubtask, setNewSubtask] = useState('');
   const [newTag, setNewTag] = useState('');
@@ -222,7 +226,7 @@ export function CardCategoryFields({
   const statusSelect = (label: string) => (
     <div className="min-w-0">
       <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-        {label}
+        {tr(label)}
       </label>
       <select
         value={data.status}
@@ -231,7 +235,7 @@ export function CardCategoryFields({
       >
         {STATUS_KEYS.map((statusKey) => (
           <option key={statusKey} value={statusKey}>
-            {tpl.statusLabels[statusKey]}
+            {language === 'bn' ? STATUS_LABELS_I18N.bn[statusKey] : tpl.statusLabels[statusKey]}
           </option>
         ))}
       </select>
@@ -241,17 +245,17 @@ export function CardCategoryFields({
   const prioritySelect = (
     <div className="min-w-0">
       <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-        Priority
+        {tr('Priority')}
       </label>
       <select
         value={data.priority}
         onChange={(e) => onPatch({ priority: e.target.value as TaskPriority })}
         className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400"
       >
-        <option value="low">Low</option>
-        <option value="medium">Medium</option>
-        <option value="high">High</option>
-        <option value="urgent">Urgent</option>
+        <option value="low">{PRIORITY_LABELS_I18N[language].low}</option>
+        <option value="medium">{PRIORITY_LABELS_I18N[language].medium}</option>
+        <option value="high">{PRIORITY_LABELS_I18N[language].high}</option>
+        <option value="urgent">{PRIORITY_LABELS_I18N[language].urgent}</option>
       </select>
     </div>
   );
@@ -503,7 +507,7 @@ export function CardCategoryFields({
               }`}
             >
               <Pin className="h-3.5 w-3.5" />
-              <span>{data.pinned ? 'Pinned' : 'Pin'}</span>
+              <span>{data.pinned ? tr('Pinned') : tr('Pin')}</span>
             </button>
           </div>
           {descriptionField(5)}
@@ -522,7 +526,7 @@ export function CardCategoryFields({
             {dueDateInput}
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Time Estimate
+                {tr('Time Estimate')}
               </label>
               <input
                 type="text"
@@ -716,7 +720,7 @@ export function CardCategoryFields({
                 className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/75"
               >
                 <Sparkles className="h-2.5 w-2.5" />
-                Mark Decided
+                {tr('Mark Decided')}
               </button>
             )}
           </div>
@@ -801,12 +805,12 @@ export function CardCategoryFields({
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {tpl.subtasksLabel} ({subtasks.filter((s) => s.done).length}/{subtasks.length}
-              {subtasks.length > 0 ? ` · ${completion.percent}%` : ''})
+              {tr(tpl.subtasksLabel)} ({n(subtasks.filter((s) => s.done).length)}/{n(subtasks.length)}
+              {subtasks.length > 0 ? ` · ${n(completion.percent)}%` : ''})
             </label>
             {completion.hasSubtasks && completion.isComplete && (
               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                100% Complete
+                {tr('100% Complete')}
               </span>
             )}
           </div>
@@ -871,7 +875,7 @@ export function CardCategoryFields({
         <div>
           <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
             <Link2 className="h-3.5 w-3.5" />
-            Reference Links ({links.length})
+            {tr('Reference Links')} ({n(links.length)})
           </label>
           {links.length > 0 && (
             <div className="mb-2 space-y-1.5">
@@ -948,7 +952,7 @@ export function CardCategoryFields({
       {/* Tags */}
       <div>
         <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-          Tags
+          {tr('Tags')}
         </label>
         {tags.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5">

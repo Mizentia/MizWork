@@ -119,7 +119,7 @@ export function TopBar({
   const darkMode = useWorkflowStore((s) => s.darkMode);
   const toggleDarkMode = useWorkflowStore((s) => s.toggleDarkMode);
   const toggleLanguage = useWorkflowStore((s) => s.toggleLanguage);
-  const { language, t } = useT();
+  const { language, t, n } = useT();
   const searchQuery = useWorkflowStore((s) => s.searchQuery);
   const setSearchQuery = useWorkflowStore((s) => s.setSearchQuery);
   const statusFilter = useWorkflowStore((s) => s.statusFilter);
@@ -341,7 +341,8 @@ export function TopBar({
           {activeProject && perms.showProgressStats && projectStats.total > 0 && (
             <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap 2xl:flex">
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                {projectStats.done}/{projectStats.total} done · {projectStats.pct}%
+                {n(projectStats.done)}/{n(projectStats.total)}{' '}
+                {language === 'bn' ? 'সম্পন্ন' : 'done'} · {n(projectStats.pct)}%
               </span>
               {projectStats.overdue > 0 && (
                 <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-600 dark:bg-rose-950/60 dark:text-rose-300">
@@ -634,7 +635,7 @@ export function TopBar({
                       className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <FileJson className="h-4 w-4 text-indigo-500" />
-                      Export Project JSON
+                      {language === 'bn' ? 'প্রজেক্ট JSON এক্সপোর্ট' : 'Export Project JSON'}
                     </button>
                   )}
                   {perms.allowDownloadImage && (
@@ -645,7 +646,7 @@ export function TopBar({
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <FileCode2 className="h-4 w-4 text-emerald-500" />
-                        Export Diagram SVG
+                        {language === 'bn' ? 'ডায়াগ্রাম SVG এক্সপোর্ট' : 'Export Diagram SVG'}
                       </button>
                       <button
                         type="button"
@@ -653,7 +654,7 @@ export function TopBar({
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <ImageIcon className="h-4 w-4 text-sky-500" />
-                        Export Diagram PNG
+                        {language === 'bn' ? 'ডায়াগ্রাম PNG এক্সপোর্ট' : 'Export Diagram PNG'}
                       </button>
                     </>
                   )}
@@ -821,7 +822,7 @@ export function TopBar({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Exit Shared View</span>
+              <span>{language === 'bn' ? 'শেয়ার ভিউ থেকে বের হন' : 'Exit Shared View'}</span>
             </button>
           </div>
         </div>
@@ -858,11 +859,11 @@ export function TopBar({
               onChange={(e) => setStatusFilter(e.target.value as TaskStatus | 'all')}
               className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              <option value="all">All Status</option>
-              <option value="todo">To Do</option>
-              <option value="in_progress">In Progress</option>
-              <option value="review">In Review</option>
-              <option value="done">Done</option>
+              <option value="all">{t('allStatus')}</option>
+              <option value="todo">{STATUS_LABELS_I18N[language].todo}</option>
+              <option value="in_progress">{STATUS_LABELS_I18N[language].in_progress}</option>
+              <option value="review">{STATUS_LABELS_I18N[language].review}</option>
+              <option value="done">{STATUS_LABELS_I18N[language].done}</option>
             </select>
 
             <select
@@ -871,11 +872,11 @@ export function TopBar({
               onChange={(e) => setPriorityFilter(e.target.value as PriorityFilter)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              <option value="all">All Priority</option>
-              <option value="urgent">Urgent</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
+              <option value="all">{t('allPriority')}</option>
+              <option value="urgent">{PRIORITY_LABELS_I18N[language].urgent}</option>
+              <option value="high">{PRIORITY_LABELS_I18N[language].high}</option>
+              <option value="medium">{PRIORITY_LABELS_I18N[language].medium}</option>
+              <option value="low">{PRIORITY_LABELS_I18N[language].low}</option>
             </select>
 
             <select
@@ -884,10 +885,10 @@ export function TopBar({
               onChange={(e) => setCardTypeFilter(e.target.value as CardTypeFilter)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              <option value="all">All Types</option>
+              <option value="all">{t('allTypes')}</option>
               {CARD_TEMPLATE_LIST.map((tpl) => (
                 <option key={tpl.type} value={tpl.type}>
-                  {tpl.shortLabel}
+                  {CARD_TYPE_LABELS_I18N[language][tpl.type]}
                 </option>
               ))}
             </select>
@@ -900,7 +901,7 @@ export function TopBar({
                 onClick={clearFilters}
                 className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400"
               >
-                Reset all filters
+                {language === 'bn' ? 'সব ফিল্টার রিসেট করুন' : 'Reset all filters'}
               </button>
             </div>
           )}

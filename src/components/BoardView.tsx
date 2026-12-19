@@ -22,6 +22,7 @@ import {
   Target,
 } from 'lucide-react';
 import { getCardTemplate, NOTE_TONE_META } from '../config/cardTemplates';
+import { STATUS_LABELS_I18N, useT } from '../i18n/translations';
 import { releaseAnimationLock, setAnimationLock } from '../store/useAnimationStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { getEffectivePermissions } from '../utils/shareLink';
@@ -84,6 +85,7 @@ export function BoardView() {
   const justDraggedRef = useRef(false);
 
   const projects = useWorkflowStore((s) => s.projects);
+  const { language, n } = useT();
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const searchQuery = useWorkflowStore((s) => s.searchQuery);
   const statusFilter = useWorkflowStore((s) => s.statusFilter);
@@ -850,10 +852,10 @@ export function BoardView() {
                     )}
                     <span className={`h-2.5 w-2.5 rounded-full ${col.dot}`} />
                     <h3 className="font-display text-sm font-bold text-slate-800 dark:text-slate-100">
-                      {col.title}
+                      {STATUS_LABELS_I18N[language][col.id]}
                     </h3>
                     <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {cards.length}
+                      {n(cards.length)}
                     </span>
                   </div>
                   {perms.allowEditCards && (

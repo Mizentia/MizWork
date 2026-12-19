@@ -6,6 +6,8 @@ import {
   getDefaultCardData,
   getTypeSpecificDefaults,
 } from '../config/cardTemplates';
+import { translateUiString } from '../i18n/bnDictionary';
+import { CARD_TYPE_LABELS_I18N, useT } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { CardType, WorkflowCardData } from '../types/workflow';
 import { CardCategoryFields } from './CardCategoryFields';
@@ -13,6 +15,8 @@ import { CardCategoryFields } from './CardCategoryFields';
 export function CreateCardModal() {
   const createCardModal = useWorkflowStore((s) => s.createCardModal);
   const closeCreateCardModal = useWorkflowStore((s) => s.closeCreateCardModal);
+  const { language } = useT();
+  const tr = (text: string) => translateUiString(text, language);
   const addCard = useWorkflowStore((s) => s.addCard);
   const addConnectedCard = useWorkflowStore((s) => s.addConnectedCard);
   const addToast = useWorkflowStore((s) => s.addToast);
@@ -137,7 +141,7 @@ export function CreateCardModal() {
                 id="create-card-modal-title"
                 className="font-display text-base font-bold text-slate-900 dark:text-white"
               >
-                {sourceNode ? 'Add Connected Next Card' : 'Create Workflow Card'}
+                {sourceNode ? tr('Add Connected Next Card') : tr('Create Workflow Card')}
               </h3>
               {sourceNode && (
                 <span className="inline-flex max-w-[200px] items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
@@ -163,10 +167,10 @@ export function CreateCardModal() {
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  Card Category & Style
+                  {tr('Card Category & Style')}
                 </label>
                 <span className="text-[11px] font-medium text-slate-400">
-                  Tailors fields & card layout
+                  {tr('Tailors fields & card layout')}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -193,14 +197,14 @@ export function CreateCardModal() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                            {tpl.shortLabel}
+                            {CARD_TYPE_LABELS_I18N[language][tpl.type]}
                           </span>
                           <kbd className="hidden rounded bg-white/80 px-1 text-[9px] font-semibold text-slate-400 sm:inline dark:bg-slate-900 dark:text-slate-400">
                             {tpl.shortcut}
                           </kbd>
                         </div>
                         <span className="block truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                          {tpl.categoryBadge}
+                          {tr(tpl.categoryBadge)}
                         </span>
                       </div>
                     </button>
@@ -238,7 +242,7 @@ export function CreateCardModal() {
               onClick={closeCreateCardModal}
               className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              Cancel
+              {tr('Cancel')}
             </button>
             <button
               type="submit"
@@ -246,7 +250,7 @@ export function CreateCardModal() {
               style={{ backgroundColor: draft.color || activeTpl.defaultColor }}
             >
               <activeTpl.Icon className="h-3.5 w-3.5" />
-              <span>Create {activeTpl.shortLabel}</span>
+              <span>{tr(`Create ${activeTpl.shortLabel}`)}</span>
             </button>
           </div>
         </form>

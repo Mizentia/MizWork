@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { Keyboard, X } from 'lucide-react';
+import { translateUiString } from '../i18n/bnDictionary';
+import { useT } from '../i18n/translations';
 
 interface ShortcutsModalProps {
   open: boolean;
@@ -63,6 +65,8 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     return () => window.removeEventListener('keydown', handleKey);
   }, [open, onClose]);
 
+  const { language } = useT();
+  const tr = (text: string) => translateUiString(text, language);
   if (!open) return null;
 
   return (
@@ -86,7 +90,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
               id="shortcuts-modal-title"
               className="font-display text-base font-bold text-slate-900 dark:text-white"
             >
-              Keyboard Shortcuts & Gestures
+              {tr('Keyboard Shortcuts & Gestures')}
             </h3>
           </div>
           <button

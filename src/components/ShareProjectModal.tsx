@@ -29,6 +29,8 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { translateUiString } from '../i18n/bnDictionary';
+import { useT } from '../i18n/translations';
 import { formatProviderError, getStorageAdapter, isProviderConfigured } from '../storage/storageManager';
 import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
@@ -591,6 +593,8 @@ export function ShareProjectModal({
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const addToast = useWorkflowStore((s) => s.addToast);
+  const { language, t, n } = useT();
+  const tr = (text: string) => translateUiString(text, language);
 
   const storageProvider = useStorageStore((s) => s.provider);
   const getStorageConfig = useStorageStore((s) => s.getConfig);
@@ -889,7 +893,7 @@ export function ShareProjectModal({
                 Share &ldquo;{activeProject.name}&rdquo;
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Create decentralized revocable live links or offline static snapshot URLs
+                {t('shareModalSubtitle')}
               </p>
             </div>
           </div>
@@ -916,7 +920,7 @@ export function ShareProjectModal({
               }`}
             >
               <Radio className="h-3.5 w-3.5" />
-              Live Revocable Link
+              {t('liveRevocableLink')}
             </button>
             <button
               type="button"
@@ -928,7 +932,7 @@ export function ShareProjectModal({
               }`}
             >
               <Link2 className="h-3.5 w-3.5" />
-              Static Snapshot
+              {t('staticSnapshot')}
             </button>
           </div>
 
@@ -943,7 +947,7 @@ export function ShareProjectModal({
                     : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100'
                 }`}
               >
-                Create Link
+                {t('createLink')}
               </button>
               <button
                 type="button"
@@ -954,7 +958,7 @@ export function ShareProjectModal({
                     : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100'
                 }`}
               >
-                Manage Links ({managedShares.length})
+                {t('manageLinks')} ({n(managedShares.length)})
               </button>
             </div>
           )}
@@ -987,14 +991,14 @@ export function ShareProjectModal({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                 >
                   <Cloud className="h-3.5 w-3.5" />
-                  Connect Your Storage (BYOD)
+                  {t('connectStorageByod')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setModeTab('snapshot')}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
                 >
-                  Use Static Snapshot Instead
+                  {t('useStaticSnapshotInstead')}
                 </button>
               </div>
             </div>
@@ -1077,7 +1081,7 @@ export function ShareProjectModal({
                   ) : (
                     <Radio className="h-4 w-4" />
                   )}
-                  Publish & Create Live Link
+                  {t('publishLiveLink')}
                 </button>
               </div>
             </>
@@ -1302,7 +1306,7 @@ export function ShareProjectModal({
                                 onClick={() => setEditingToken(null)}
                                 className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800"
                               >
-                                Cancel
+                                {tr('Cancel')}
                               </button>
                               <button
                                 type="button"
@@ -1311,7 +1315,7 @@ export function ShareProjectModal({
                                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
                               >
                                 {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                Save Live Changes
+                                {tr('Save Live Changes')}
                               </button>
                             </div>
                           </div>
@@ -1380,7 +1384,7 @@ export function ShareProjectModal({
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
-                  <span>{copiedId === 'footer-url' ? 'Copied!' : 'Copy Link'}</span>
+                  <span>{copiedId === 'footer-url' ? t('copied') : t('copyLink')}</span>
                 </button>
                 <button
                   type="button"
@@ -1390,7 +1394,7 @@ export function ShareProjectModal({
                   className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span>Preview</span>
+                  <span>{t('preview')}</span>
                 </button>
               </div>
             </div>
