@@ -189,6 +189,7 @@ export function StorageSettingsModal({
   const workspaces = useWorkflowStore((s) => s.workspaces);
   const projects = useWorkflowStore((s) => s.projects);
   const mergeCloudProjects = useWorkflowStore((s) => s.mergeCloudProjects);
+  const markSyncedToCloud = useWorkflowStore((s) => s.markSyncedToCloud);
   const addToast = useWorkflowStore((s) => s.addToast);
   const { t, n } = useT();
 
@@ -340,6 +341,7 @@ export function StorageSettingsModal({
             summary = mergeCloudProjects(remoteProjects, {
               forceRemote: true,
               remoteWorkspaces,
+              provider: selectedTab,
             });
           };
           if (onWithSuppressedSync) {
@@ -415,9 +417,24 @@ export function StorageSettingsModal({
       if (adapter.saveWorkspaces) {
         await adapter.saveWorkspaces(cfg, workspaces);
       }
+      const wsById = new Map(workspaces.map((w) => [w.id, w]));
       for (const proj of projects) {
-        await adapter.saveProject(cfg, proj);
+        const ws = wsById.get(proj.workspaceId);
+        const enriched = ws
+          ? {
+              ...proj,
+              workspaceMeta: {
+                id: ws.id,
+                name: ws.name,
+                icon: ws.icon,
+                color: ws.color,
+                description: ws.description,
+              },
+            }
+          : proj;
+        await adapter.saveProject(cfg, enriched);
       }
+      markSyncedToCloud(selectedTab);
       setProvider(selectedTab);
       setConnectionVerified(true);
       setSyncState('synced', null);
@@ -457,6 +474,7 @@ export function StorageSettingsModal({
         summary = mergeCloudProjects(remoteProjects, {
           forceRemote: true,
           remoteWorkspaces,
+          provider: selectedTab,
         });
       };
       if (onWithSuppressedSync) {

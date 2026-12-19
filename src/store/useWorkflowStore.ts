@@ -394,8 +394,18 @@ interface WorkflowState {
   importSharedProjectToLocal: () => string | null;
   mergeCloudProjects: (
     remoteProjects: Project[],
-    options?: { forceRemote?: boolean; remoteWorkspaces?: Workspace[] }
+    options?: {
+      forceRemote?: boolean;
+      remoteWorkspaces?: Workspace[];
+      provider?: 'local' | 'supabase' | 'firebase' | 'gdrive' | 'custom_api';
+    }
   ) => { added: number; updated: number };
+  markSyncedToCloud: (
+    provider: 'supabase' | 'firebase' | 'gdrive' | 'custom_api',
+    scope?: { projectIds?: string[]; workspaceIds?: string[] }
+  ) => void;
+  saveCloudProjectAsLocal: (projectId: string) => string | null;
+  saveCloudWorkspaceAsLocal: (workspaceId: string) => string | null;
   setLanguage: (language: 'en' | 'bn') => void;
   toggleLanguage: () => void;
   updateLiveSharedSession: (update: {
@@ -3052,10 +3062,150 @@ export const useWorkflowStore = create<WorkflowState>()(
           set((s) => ({ language: s.language === 'bn' ? 'en' : 'bn' }));
         },
 
+        markSyncedToCloud: (provider, scope) => {
+          const projSet = scope?.projectIds ? new Set(scope.projectIds) : null;
+          const wsSet = scope?.workspaceIds ? new Set(scope.workspaceIds) : null;
+          set((s) => ({
+            workspaces: s.workspaces.map((w) =>
+              !wsSet || wsSet.has(w.id)
+                ? { ...w, syncOrigin: 'cloud', syncProvider: provider }
+                : w
+            ),
+            projects: s.projects.map((p) =>
+              !projSet || projSet.has(p.id)
+                ? { ...p, syncOrigin: 'cloud', syncProvider: provider }
+                : p
+            ),
+          }));
+        },
+
+        saveCloudProjectAsLocal: (projectId) => {
+          const state = get();
+          if (state.sharedSession) return null;
+          const proj = state.projects.find((p) => p.id === projectId);
+          if (!proj || proj.lockedReadOnly) return null;
+
+          const idMap = new Map<string, string>();
+          const clonedNodes: WorkflowNode[] = proj.nodes.map((n) => {
+            const nextId = uid('node');
+            idMap.set(n.id, nextId);
+            return {
+              ...n,
+              id: nextId,
+              selected: false,
+              position: { ...n.position },
+              data: cloneCardData(n.data, uid),
+            };
+          });
+          const clonedEdges: WorkflowEdge[] = proj.edges
+            .filter((e) => idMap.has(e.source) && idMap.has(e.target))
+            .map((e) => ({
+              ...e,
+              id: uid('edge'),
+              source: idMap.get(e.source)!,
+              target: idMap.get(e.target)!,
+              selected: false,
+              style: e.style ? { ...e.style } : undefined,
+              markerEnd:
+                typeof e.markerEnd === 'object' && e.markerEnd !== null
+                  ? { ...e.markerEnd }
+                  : e.markerEnd,
+            }));
+
+          const localCopy: Project = {
+            ...proj,
+            id: uid('proj'),
+            name: `${proj.name} (Local)`,
+            updatedAt: new Date().toISOString(),
+            syncOrigin: 'local',
+            syncProvider: 'local',
+            nodes: clonedNodes,
+            edges: clonedEdges,
+          };
+
+          set({
+            projects: [...state.projects, localCopy],
+            activeWorkspaceId: localCopy.workspaceId,
+            activeProjectId: localCopy.id,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+          });
+          return localCopy.name;
+        },
+
+        saveCloudWorkspaceAsLocal: (workspaceId) => {
+          const state = get();
+          if (state.sharedSession) return null;
+          const ws = state.workspaces.find((w) => w.id === workspaceId);
+          if (!ws) return null;
+
+          const newWsId = uid('ws');
+          const localWs: Workspace = {
+            ...ws,
+            id: newWsId,
+            name: `${ws.name} (Local)`,
+            syncOrigin: 'local',
+            syncProvider: 'local',
+          };
+
+          const sourceProjects = state.projects.filter(
+            (p) => p.workspaceId === workspaceId && !p.lockedReadOnly
+          );
+          const clonedProjects: Project[] = sourceProjects.map((proj) => {
+            const idMap = new Map<string, string>();
+            const clonedNodes: WorkflowNode[] = proj.nodes.map((n) => {
+              const nextId = uid('node');
+              idMap.set(n.id, nextId);
+              return {
+                ...n,
+                id: nextId,
+                selected: false,
+                position: { ...n.position },
+                data: cloneCardData(n.data, uid),
+              };
+            });
+            const clonedEdges: WorkflowEdge[] = proj.edges
+              .filter((e) => idMap.has(e.source) && idMap.has(e.target))
+              .map((e) => ({
+                ...e,
+                id: uid('edge'),
+                source: idMap.get(e.source)!,
+                target: idMap.get(e.target)!,
+                selected: false,
+                style: e.style ? { ...e.style } : undefined,
+                markerEnd:
+                  typeof e.markerEnd === 'object' && e.markerEnd !== null
+                    ? { ...e.markerEnd }
+                    : e.markerEnd,
+              }));
+            return {
+              ...proj,
+              id: uid('proj'),
+              workspaceId: newWsId,
+              updatedAt: new Date().toISOString(),
+              syncOrigin: 'local',
+              syncProvider: 'local',
+              nodes: clonedNodes,
+              edges: clonedEdges,
+            };
+          });
+
+          set({
+            workspaces: [...state.workspaces, localWs],
+            projects: [...state.projects, ...clonedProjects],
+            activeWorkspaceId: newWsId,
+            activeProjectId: clonedProjects[0]?.id ?? state.activeProjectId,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+          });
+          return localWs.name;
+        },
+
         mergeCloudProjects: (remoteProjects, options) => {
           const state = get();
           const remoteWorkspaces = options?.remoteWorkspaces ?? [];
           const forceRemote = Boolean(options?.forceRemote);
+          const provider = options?.provider;
           if (
             state.sharedSession ||
             ((!Array.isArray(remoteProjects) || remoteProjects.length === 0) &&
@@ -3067,32 +3217,61 @@ export const useWorkflowStore = create<WorkflowState>()(
           const seedProjIds = new Set(INITIAL_PROJECTS.map((p) => p.id));
           const seedWsIds = new Set(INITIAL_WORKSPACES.map((w) => w.id));
 
-          // 1. Merge remote workspaces first (preserve custom names, icons, colors, descriptions)
+          // 1. Merge remote workspaces first (preserve real names, icons, colors, descriptions + cloud origin badge)
           const wsMap = new Map<string, Workspace>();
           for (const w of state.workspaces) {
             wsMap.set(w.id, w);
           }
           for (const rw of remoteWorkspaces) {
             if (rw && typeof rw.id === 'string' && rw.id.trim()) {
-              wsMap.set(rw.id, rw);
+              wsMap.set(rw.id, {
+                ...rw,
+                syncOrigin: 'cloud',
+                ...(provider ? { syncProvider: provider } : {}),
+              });
             }
           }
 
-          // Ensure every remote project's workspaceId exists so custom workspaces never vanish
+          // Restore real workspace names from embedded project.workspaceMeta whenever /workspaces wasn't pushed yet
           for (const remote of remoteProjects) {
-            if (
-              remote &&
-              typeof remote.workspaceId === 'string' &&
-              remote.workspaceId.trim() &&
-              !wsMap.has(remote.workspaceId.trim())
-            ) {
-              const wsId = remote.workspaceId.trim();
+            if (!remote || typeof remote.workspaceId !== 'string' || !remote.workspaceId.trim()) {
+              continue;
+            }
+            const wsId = remote.workspaceId.trim();
+            const existing = wsMap.get(wsId);
+            if (remote.workspaceMeta && remote.workspaceMeta.name.trim()) {
+              if (!existing || existing.name === 'Synced Workspace') {
+                wsMap.set(wsId, {
+                  id: wsId,
+                  name: remote.workspaceMeta.name.trim(),
+                  icon: remote.workspaceMeta.icon || 'FolderKanban',
+                  color: remote.workspaceMeta.color || remote.color || '#6366f1',
+                  description: remote.workspaceMeta.description || '',
+                  syncOrigin: 'cloud',
+                  ...(provider ? { syncProvider: provider } : {}),
+                });
+              } else {
+                wsMap.set(wsId, {
+                  ...existing,
+                  syncOrigin: 'cloud',
+                  ...(provider ? { syncProvider: provider } : {}),
+                });
+              }
+            } else if (!existing) {
               wsMap.set(wsId, {
                 id: wsId,
-                name: 'Synced Workspace',
+                name: remote.name ? `${remote.name} Workspace` : 'Cloud Workspace',
                 icon: 'FolderKanban',
                 color: remote.color || '#6366f1',
                 description: 'Restored from cloud storage',
+                syncOrigin: 'cloud',
+                ...(provider ? { syncProvider: provider } : {}),
+              });
+            } else {
+              wsMap.set(wsId, {
+                ...existing,
+                syncOrigin: 'cloud',
+                ...(provider ? { syncProvider: provider } : {}),
               });
             }
           }
@@ -3106,7 +3285,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             ? state.activeWorkspaceId
             : nextWorkspaces[0].id;
 
-          // 2. Merge remote projects (forceRemote overwrites local copies & clears untouched seed demos)
+          // 2. Merge remote projects (keep user's local-only projects intact, only prune untouched seed demos)
           const remoteIdSet = new Set(
             remoteProjects
               .filter((r) => r && typeof r.id === 'string' && r.id.trim())
@@ -3134,6 +3313,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             const cleanRemote: Project = {
               ...remote,
               workspaceId: resolvedWsId,
+              syncOrigin: 'cloud',
+              ...(provider ? { syncProvider: provider } : {}),
             };
 
             const idx = nextProjects.findIndex((p) => p.id === cleanRemote.id);

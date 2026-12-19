@@ -682,7 +682,31 @@ export default function App() {
       }
 
       try {
-        await latestAdapter.saveProject(latestCfg, latestProj);
+        const ws = useWorkflowStore
+          .getState()
+          .workspaces.find((w) => w.id === latestProj.workspaceId);
+        const enrichedProj = ws
+          ? {
+              ...latestProj,
+              workspaceMeta: {
+                id: ws.id,
+                name: ws.name,
+                icon: ws.icon,
+                color: ws.color,
+                description: ws.description,
+              },
+            }
+          : latestProj;
+        await latestAdapter.saveProject(latestCfg, enrichedProj);
+        if (latestAdapter.saveWorkspaces) {
+          await latestAdapter
+            .saveWorkspaces(latestCfg, useWorkflowStore.getState().workspaces)
+            .catch(() => {});
+        }
+        useWorkflowStore.getState().markSyncedToCloud(latestCfg.provider as Exclude<typeof latestCfg.provider, 'local'>, {
+          projectIds: [latestProj.id],
+          workspaceIds: [latestProj.workspaceId],
+        });
         setSyncState('synced', null);
       } catch (err) {
         setSyncState('error', formatProviderError(err, 'Cloud auto-sync failed.'));
@@ -714,6 +738,15 @@ export default function App() {
     const sig = JSON.stringify(workspaces);
     if (prevWorkspacesSignatureRef.current === null) {
       prevWorkspacesSignatureRef.current = sig;
+      // On initial startup while connected, ensure cloud has latest real workspace names (fixes legacy "Synced Workspace")
+      const initCfg = getStorageConfig();
+      const initAdapter = getStorageAdapter(initCfg.provider);
+      if (initAdapter?.saveWorkspaces && isProviderConfigured(initCfg)) {
+        const hasRealWorkspaces = workspaces.some((w) => w.name !== 'Synced Workspace');
+        if (hasRealWorkspaces) {
+          void initAdapter.saveWorkspaces(initCfg, workspaces).catch(() => {});
+        }
+      }
       return;
     }
     if (prevWorkspacesSignatureRef.current === sig) return;

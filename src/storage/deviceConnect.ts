@@ -108,6 +108,7 @@ export async function connectDeviceFromPayload(
       summary = useWorkflowStore.getState().mergeCloudProjects(remoteProjects, {
         forceRemote: true,
         remoteWorkspaces,
+        provider: payload.provider,
       });
     };
     if (onWithSuppressedSync) {

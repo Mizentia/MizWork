@@ -1,20 +1,28 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Cloud,
   Copy,
+  DownloadCloud,
   FolderKanban,
   HardDrive,
   Languages,
   Layers,
+  Loader2,
   Lock,
   PanelLeftClose,
   Pencil,
   Plus,
   Smartphone,
   Trash2,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { useT } from '../i18n/translations';
+import {
+  formatProviderError,
+  getStorageAdapter,
+  isProviderConfigured,
+} from '../storage/storageManager';
 import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { PROVIDER_LABELS } from '../utils/shareLink';
@@ -59,10 +67,121 @@ export function Sidebar({
   const setActiveProject = useWorkflowStore((s) => s.setActiveProject);
   const duplicateProject = useWorkflowStore((s) => s.duplicateProject);
   const deleteProject = useWorkflowStore((s) => s.deleteProject);
+  const markSyncedToCloud = useWorkflowStore((s) => s.markSyncedToCloud);
+  const saveCloudProjectAsLocal = useWorkflowStore((s) => s.saveCloudProjectAsLocal);
+  const saveCloudWorkspaceAsLocal = useWorkflowStore((s) => s.saveCloudWorkspaceAsLocal);
   const toggleLanguage = useWorkflowStore((s) => s.toggleLanguage);
   const addToast = useWorkflowStore((s) => s.addToast);
   const storageProvider = useStorageStore((s) => s.provider);
+  const getStorageConfig = useStorageStore((s) => s.getConfig);
+  const setSyncState = useStorageStore((s) => s.setSyncState);
   const { language, t, n } = useT();
+  const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
+
+  const storageConfig = getStorageConfig();
+  const isRemoteConnected = storageProvider !== 'local' && isProviderConfigured(storageConfig);
+
+  const handleSyncWorkspaceToCloud = async (workspaceId: string) => {
+    const cfg = getStorageConfig();
+    const adapter = getStorageAdapter(cfg.provider);
+    if (!adapter || !isProviderConfigured(cfg)) {
+      onOpenStorageSettings();
+      return;
+    }
+    const ws = workspaces.find((w) => w.id === workspaceId);
+    if (!ws) return;
+    const wsProjs = projects.filter((p) => p.workspaceId === workspaceId);
+
+    setSyncingItemId(workspaceId);
+    setSyncState('syncing', null);
+    try {
+      if (adapter.saveWorkspaces) {
+        await adapter.saveWorkspaces(cfg, workspaces);
+      }
+      for (const proj of wsProjs) {
+        await adapter.saveProject(cfg, {
+          ...proj,
+          workspaceMeta: {
+            id: ws.id,
+            name: ws.name,
+            icon: ws.icon,
+            color: ws.color,
+            description: ws.description,
+          },
+        });
+      }
+      markSyncedToCloud(cfg.provider as Exclude<typeof cfg.provider, 'local'>, {
+        workspaceIds: [workspaceId],
+        projectIds: wsProjs.map((p) => p.id),
+      });
+      setSyncState('synced', null);
+      addToast({
+        message:
+          language === 'bn'
+            ? `"${ws.name}" ও এর ${n(wsProjs.length)}টি প্রজেক্ট ${PROVIDER_LABELS[cfg.provider]}-এ সিঙ্ক হয়েছে`
+            : `Synced "${ws.name}" (${wsProjs.length} project(s)) to ${PROVIDER_LABELS[cfg.provider]}`,
+        type: 'success',
+      });
+    } catch (err) {
+      const msg = formatProviderError(err, 'Workspace sync failed.');
+      setSyncState('error', msg);
+      addToast({ message: msg, type: 'error' });
+    } finally {
+      setSyncingItemId(null);
+    }
+  };
+
+  const handleSyncProjectToCloud = async (projectId: string) => {
+    const cfg = getStorageConfig();
+    const adapter = getStorageAdapter(cfg.provider);
+    if (!adapter || !isProviderConfigured(cfg)) {
+      onOpenStorageSettings();
+      return;
+    }
+    const proj = projects.find((p) => p.id === projectId);
+    if (!proj) return;
+    const ws = workspaces.find((w) => w.id === proj.workspaceId);
+
+    setSyncingItemId(projectId);
+    setSyncState('syncing', null);
+    try {
+      if (adapter.saveWorkspaces) {
+        await adapter.saveWorkspaces(cfg, workspaces);
+      }
+      await adapter.saveProject(cfg, {
+        ...proj,
+        ...(ws
+          ? {
+              workspaceMeta: {
+                id: ws.id,
+                name: ws.name,
+                icon: ws.icon,
+                color: ws.color,
+                description: ws.description,
+              },
+            }
+          : {}),
+      });
+      markSyncedToCloud(cfg.provider as Exclude<typeof cfg.provider, 'local'>, {
+        workspaceIds: ws ? [ws.id] : [],
+        projectIds: [proj.id],
+      });
+      setSyncState('synced', null);
+      addToast({
+        message:
+          language === 'bn'
+            ? `"${proj.name}" ${PROVIDER_LABELS[cfg.provider]}-এ সিঙ্ক হয়েছে`
+            : `Synced "${proj.name}" to ${PROVIDER_LABELS[cfg.provider]}`,
+        type: 'success',
+      });
+    } catch (err) {
+      const msg = formatProviderError(err, 'Project sync failed.');
+      setSyncState('error', msg);
+      addToast({ message: msg, type: 'error' });
+    } finally {
+      setSyncingItemId(null);
+    }
+  };
 
   const workspaceProjects = useMemo(
     () => projects.filter((p) => p.workspaceId === activeWorkspaceId),
@@ -157,8 +276,30 @@ export function Sidebar({
                         <Icon className="h-3.5 w-3.5" />
                       </span>
                       <span className="flex-1 truncate">{ws.name}</span>
+                      <span
+                        title={
+                          ws.syncOrigin === 'cloud'
+                            ? language === 'bn'
+                              ? `ক্লাউডে সিঙ্ক করা (${PROVIDER_LABELS[ws.syncProvider ?? storageProvider]})`
+                              : `Synced with ${PROVIDER_LABELS[ws.syncProvider ?? storageProvider]}`
+                            : language === 'bn'
+                            ? 'লোকাল স্টোরেজে সংরক্ষিত'
+                            : 'Local browser only'
+                        }
+                        className={`inline-flex shrink-0 items-center rounded-md px-1 py-0.5 ${
+                          ws.syncOrigin === 'cloud'
+                            ? 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {ws.syncOrigin === 'cloud' ? (
+                          <Cloud className="h-2.5 w-2.5" />
+                        ) : (
+                          <HardDrive className="h-2.5 w-2.5" />
+                        )}
+                      </span>
                       <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                        {count}
+                        {n(count)}
                       </span>
                     </button>
 
@@ -167,6 +308,51 @@ export function Sidebar({
                         isActive ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
                       }`}
                     >
+                      {ws.syncOrigin === 'cloud' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const name = saveCloudWorkspaceAsLocal(ws.id);
+                            if (name) {
+                              addToast({
+                                message:
+                                  language === 'bn'
+                                    ? `"${name}" লোকাল স্টোরেজে সেভ হয়েছে`
+                                    : `Saved local copy "${name}"`,
+                                type: 'success',
+                              });
+                            }
+                          }}
+                          title={
+                            language === 'bn'
+                              ? 'লোকাল স্টোরেজে কপি রাখুন'
+                              : 'Save a local copy of this workspace'
+                          }
+                          className="rounded p-1 text-slate-400 transition hover:bg-white/70 hover:text-emerald-600 dark:hover:bg-slate-800 dark:hover:text-emerald-300"
+                        >
+                          <DownloadCloud className="h-3 w-3" />
+                        </button>
+                      ) : (
+                        isRemoteConnected && (
+                          <button
+                            type="button"
+                            disabled={syncingItemId === ws.id}
+                            onClick={() => void handleSyncWorkspaceToCloud(ws.id)}
+                            title={
+                              language === 'bn'
+                                ? `${PROVIDER_LABELS[storageProvider]}-এ সিঙ্ক করুন`
+                                : `Sync workspace to ${PROVIDER_LABELS[storageProvider]}`
+                            }
+                            className="rounded p-1 text-slate-400 transition hover:bg-white/70 hover:text-indigo-600 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
+                          >
+                            {syncingItemId === ws.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <UploadCloud className="h-3 w-3" />
+                            )}
+                          </button>
+                        )
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -267,6 +453,32 @@ export function Sidebar({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1">
                             <p className="truncate">{proj.name}</p>
+                            <span
+                              title={
+                                proj.syncOrigin === 'cloud'
+                                  ? language === 'bn'
+                                    ? `ক্লাউডে সিঙ্ক করা (${PROVIDER_LABELS[proj.syncProvider ?? storageProvider]})`
+                                    : `Synced with ${PROVIDER_LABELS[proj.syncProvider ?? storageProvider]}`
+                                  : language === 'bn'
+                                  ? 'লোকাল স্টোরেজে সংরক্ষিত'
+                                  : 'Local browser only'
+                              }
+                              className={`inline-flex shrink-0 items-center rounded px-1 py-0.5 ${
+                                proj.syncOrigin === 'cloud'
+                                  ? isActive
+                                    ? 'bg-emerald-500/20 text-emerald-700 dark:bg-white/15 dark:text-emerald-200'
+                                    : 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : isActive
+                                  ? 'bg-indigo-200/70 text-indigo-700 dark:bg-white/15 dark:text-indigo-100'
+                                  : 'bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                              }`}
+                            >
+                              {proj.syncOrigin === 'cloud' ? (
+                                <Cloud className="h-2.5 w-2.5" />
+                              ) : (
+                                <HardDrive className="h-2.5 w-2.5" />
+                              )}
+                            </span>
                             {proj.lockedReadOnly && (
                               <Lock className="h-3 w-3 shrink-0 text-amber-500" />
                             )}
@@ -292,6 +504,60 @@ export function Sidebar({
                             : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
                         }`}
                       >
+                        {!proj.lockedReadOnly && proj.syncOrigin === 'cloud' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const name = saveCloudProjectAsLocal(proj.id);
+                              if (name) {
+                                addToast({
+                                  message:
+                                    language === 'bn'
+                                      ? `"${name}" লোকাল স্টোরেজে সেভ হয়েছে`
+                                      : `Saved local copy "${name}"`,
+                                  type: 'success',
+                                });
+                              }
+                            }}
+                            title={
+                              language === 'bn'
+                                ? 'লোকাল স্টোরেজে কপি রাখুন'
+                                : 'Save local copy'
+                            }
+                            className={`rounded p-1 transition ${
+                              isActive
+                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-emerald-700 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-emerald-200'
+                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-emerald-600 dark:hover:bg-slate-800 dark:hover:text-emerald-300'
+                            }`}
+                          >
+                            <DownloadCloud className="h-3 w-3" />
+                          </button>
+                        )}
+
+                        {proj.syncOrigin !== 'cloud' && isRemoteConnected && (
+                          <button
+                            type="button"
+                            disabled={syncingItemId === proj.id}
+                            onClick={() => void handleSyncProjectToCloud(proj.id)}
+                            title={
+                              language === 'bn'
+                                ? `${PROVIDER_LABELS[storageProvider]}-এ সিঙ্ক করুন`
+                                : `Sync to ${PROVIDER_LABELS[storageProvider]}`
+                            }
+                            className={`rounded p-1 transition disabled:opacity-50 ${
+                              isActive
+                                ? 'text-indigo-600/75 hover:bg-indigo-100 hover:text-indigo-800 dark:text-white/80 dark:hover:bg-white/20 dark:hover:text-white'
+                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-300'
+                            }`}
+                          >
+                            {syncingItemId === proj.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <UploadCloud className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+
                         {!proj.lockedReadOnly && (
                           <button
                             type="button"

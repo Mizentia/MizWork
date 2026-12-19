@@ -582,9 +582,31 @@ export function normalizeImportedProject(
       ? raw.updatedAt
       : new Date().toISOString();
 
+  const rawWsMeta =
+    raw.workspaceMeta && typeof raw.workspaceMeta === 'object' && !Array.isArray(raw.workspaceMeta)
+      ? (raw.workspaceMeta as Record<string, unknown>)
+      : null;
+  const workspaceMeta =
+    rawWsMeta && typeof rawWsMeta.name === 'string' && rawWsMeta.name.trim()
+      ? {
+          id:
+            typeof rawWsMeta.id === 'string' && rawWsMeta.id.trim()
+              ? rawWsMeta.id.trim()
+              : workspaceId,
+          name: rawWsMeta.name.trim(),
+          icon:
+            typeof rawWsMeta.icon === 'string' && rawWsMeta.icon.trim()
+              ? rawWsMeta.icon.trim()
+              : 'FolderKanban',
+          color: sanitizeColor(rawWsMeta.color, '#6366f1'),
+          description: typeof rawWsMeta.description === 'string' ? rawWsMeta.description : '',
+        }
+      : undefined;
+
   const project: Project = {
     id: preservedId,
     workspaceId,
+    ...(workspaceMeta ? { workspaceMeta } : {}),
     name: options?.preserveName ? raw.name.trim() : `${raw.name.trim()} (Imported)`,
     description: typeof raw.description === 'string' ? raw.description : '',
     color: sanitizeColor(raw.color, '#6366f1'),

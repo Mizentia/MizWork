@@ -82,13 +82,18 @@ export interface WorkflowCardData extends Record<string, unknown> {
 export type WorkflowNode = Node<WorkflowCardData, 'workflowCard'>;
 export type WorkflowEdge = Edge;
 
+export type SyncOrigin = 'local' | 'cloud';
+
 export interface Project {
   id: string;
   workspaceId: string;
+  workspaceMeta?: Pick<Workspace, 'id' | 'name' | 'icon' | 'color' | 'description'>;
   name: string;
   description: string;
   color: string;
   updatedAt: string;
+  syncOrigin?: SyncOrigin;
+  syncProvider?: 'local' | 'supabase' | 'firebase' | 'gdrive' | 'custom_api';
   boardColumnOrder?: TaskStatus[];
   lockedReadOnly?: boolean;
   lockedOriginLabel?: string;
@@ -110,6 +115,8 @@ export interface Workspace {
   icon: string;
   color: string;
   description: string;
+  syncOrigin?: SyncOrigin;
+  syncProvider?: 'local' | 'supabase' | 'firebase' | 'gdrive' | 'custom_api';
 }
 
 export type ViewMode = 'diagram' | 'board';
