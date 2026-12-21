@@ -17,10 +17,36 @@ import {
   type RemoteStorageProvider,
 } from '../utils/deviceLink';
 
-const DEFAULT_RENDEZVOUS_RELAYS = ['https://ntfy.sh'];
+const DEFAULT_RENDEZVOUS_RELAYS = ['https://ntfy.sh', 'https://ntfy.envs.net'];
 const APPROVAL_TTL_MS = 3 * 60 * 1000; // 3 minutes
 const POLL_INTERVAL_MS = 2200;
 const HKDF_INFO = 'mizwork-device-approval-v2';
+const LOCAL_BUS_PREFIX = 'mizwork-pair-bus:';
+
+function writeLocalBusMessage(topic: string, msg: WireMessage): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = `${LOCAL_BUS_PREFIX}${topic}`;
+    const raw = window.localStorage.getItem(key);
+    const list: WireMessage[] = raw ? (JSON.parse(raw) as WireMessage[]) : [];
+    list.push(msg);
+    window.localStorage.setItem(key, JSON.stringify(list.slice(-10)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readLocalBusMessages(topic: string): WireMessage[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_BUS_PREFIX}${topic}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as WireMessage[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 function resolveRelayBases(customRelayUrl?: string): string[] {
   const bases: string[] = [];
@@ -73,6 +99,7 @@ export interface PendingApprovalRequest {
   createdAt: string;
   expiresAt: string;
   verificationCode: string;
+  relayBase?: string;
 }
 
 export type ApprovalWaitResult =
@@ -151,20 +178,25 @@ async function computeVerificationCode(
   return `${padded.slice(0, 3)} ${padded.slice(3)}`;
 }
 
+/**
+ * Uses a CORS-safelisted simple POST (text/plain, NO custom headers) so browsers never
+ * send a preflight OPTIONS request that can fail with "Failed to fetch".
+ */
 async function publishWireMessage(
   topic: string,
   msg: WireMessage,
   customRelayUrl?: string
 ): Promise<string> {
+  writeLocalBusMessage(topic, msg);
   const relays = resolveRelayBases(customRelayUrl);
   let lastErr = 'Could not reach approval relay.';
   for (const base of relays) {
     try {
       const res = await fetch(`${base}/${encodeURIComponent(topic)}`, {
         method: 'POST',
+        mode: 'cors',
         headers: {
-          'Content-Type': 'text/plain; charset=utf-8',
-          'X-Title': 'MizWork E2E Auth',
+          'Content-Type': 'text/plain',
         },
         body: JSON.stringify(msg),
       });
@@ -175,50 +207,65 @@ async function publishWireMessage(
     }
   }
   throw new Error(
-    `${lastErr} Set a custom relay URL or use Offline QR / Sync Code / .mizkey instead.`
+    `${lastErr} Set a custom relay URL in Security tab or use Offline QR / Sync Code / .mizkey instead.`
   );
+}
+
+async function fetchWireMessagesFromBase(topic: string, base: string): Promise<WireMessage[]> {
+  const res = await fetch(
+    `${base}/${encodeURIComponent(topic)}/json?poll=1&since=5m`,
+    { method: 'GET', mode: 'cors', cache: 'no-store' }
+  );
+  if (!res.ok) {
+    throw new Error(`Relay (${base}) returned HTTP ${res.status}.`);
+  }
+  const text = await res.text();
+  if (!text.trim()) return [];
+
+  const out: WireMessage[] = [];
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const envelope = JSON.parse(trimmed) as { event?: string; message?: string };
+      if (envelope.event !== 'message' || typeof envelope.message !== 'string') continue;
+      const inner = JSON.parse(envelope.message) as Partial<WireMessage>;
+      if (inner && inner.v === 2 && typeof inner.reqId === 'string') {
+        out.push(inner as WireMessage);
+      }
+    } catch {
+      // ignore malformed lines
+    }
+  }
+  return out;
 }
 
 async function fetchWireMessages(
   topic: string,
   customRelayUrl?: string
-): Promise<WireMessage[]> {
+): Promise<{ messages: WireMessage[]; relayBase?: string }> {
+  const localMsgs = readLocalBusMessages(topic);
   const relays = resolveRelayBases(customRelayUrl);
-  let lastErr = 'Could not reach approval relay.';
+  let lastErr: Error | null = null;
+
   for (const base of relays) {
     try {
-      const res = await fetch(
-        `${base}/${encodeURIComponent(topic)}/json?poll=1&since=5m`,
-        { method: 'GET', cache: 'no-store' }
-      );
-      if (!res.ok) {
-        lastErr = `Relay (${base}) returned HTTP ${res.status}.`;
-        continue;
+      const remoteMsgs = await fetchWireMessagesFromBase(topic, base);
+      if (remoteMsgs.length > 0) {
+        return { messages: [...localMsgs, ...remoteMsgs], relayBase: base };
       }
-      const text = await res.text();
-      if (!text.trim()) return [];
-
-      const out: WireMessage[] = [];
-      for (const line of text.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const envelope = JSON.parse(trimmed) as { event?: string; message?: string };
-          if (envelope.event !== 'message' || typeof envelope.message !== 'string') continue;
-          const inner = JSON.parse(envelope.message) as Partial<WireMessage>;
-          if (inner && inner.v === 2 && typeof inner.reqId === 'string') {
-            out.push(inner as WireMessage);
-          }
-        } catch {
-          // ignore malformed lines
-        }
-      }
-      return out;
     } catch (err) {
-      lastErr = err instanceof Error ? err.message : `Relay (${base}) unreachable.`;
+      lastErr = err instanceof Error ? err : new Error(`Relay (${base}) unreachable.`);
     }
   }
-  throw new Error(lastErr);
+
+  if (localMsgs.length > 0) {
+    return { messages: localMsgs };
+  }
+  if (lastErr) {
+    throw lastErr;
+  }
+  return { messages: [] };
 }
 
 /**
@@ -290,7 +337,7 @@ export async function startLiveApprovalSession(
         }
 
         try {
-          const messages = await fetchWireMessages(topic, activeRelay);
+          const { messages } = await fetchWireMessages(topic, activeRelay);
           for (let i = messages.length - 1; i >= 0; i -= 1) {
             const msg = messages[i];
             if (msg.reqId !== reqId) continue;
@@ -371,7 +418,7 @@ export async function lookupDeviceApprovalRequest(
 
   try {
     const topic = await deriveRendezvousTopic(normalizedCode);
-    const messages = await fetchWireMessages(topic, customRelayUrl);
+    const { messages, relayBase } = await fetchWireMessages(topic, customRelayUrl);
 
     let latestReq: RequestWireMessage | null = null;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -423,6 +470,7 @@ export async function lookupDeviceApprovalRequest(
         createdAt: latestReq.createdAt,
         expiresAt: latestReq.expiresAt,
         verificationCode,
+        ...(relayBase ? { relayBase } : {}),
       },
     };
   } catch (err) {
@@ -476,7 +524,7 @@ export async function approveDeviceLoginRequest(
     provider,
   };
 
-  await publishWireMessage(topic, msg, config.approvalRelayUrl);
+  await publishWireMessage(topic, msg, request.relayBase || config.approvalRelayUrl);
 }
 
 /**
@@ -492,5 +540,5 @@ export async function denyDeviceLoginRequest(
     type: 'denied',
     reqId: request.reqId,
   };
-  await publishWireMessage(topic, msg, customRelayUrl);
+  await publishWireMessage(topic, msg, request.relayBase || customRelayUrl);
 }
