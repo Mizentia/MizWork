@@ -24,6 +24,7 @@ import {
   Keyboard,
   Languages,
   Lock,
+  LogIn,
   Maximize,
   Menu,
   Minimize,
@@ -43,6 +44,7 @@ import {
   Sun,
   Undo2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { CARD_TEMPLATE_LIST, getCardTemplate } from '../config/cardTemplates';
@@ -52,6 +54,7 @@ import {
   STATUS_LABELS_I18N,
   useT,
 } from '../i18n/translations';
+import { needsSessionReauth } from '../storage/storageManager';
 import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import { MizWorkLogo } from './MizWorkLogo';
@@ -73,6 +76,7 @@ interface TopBarProps {
   onEditActiveProject: () => void;
   onOpenShare: () => void;
   onOpenStorageSettings: () => void;
+  onOpenAccountLogin: () => void;
   onRefreshLiveShare?: () => void;
   onExitSharedView: () => void;
   onSaveSharedCopy: () => void;
@@ -90,6 +94,7 @@ export function TopBar({
   onEditActiveProject,
   onOpenShare,
   onOpenStorageSettings,
+  onOpenAccountLogin,
   onRefreshLiveShare,
   onExitSharedView,
   onSaveSharedCopy,
@@ -138,6 +143,8 @@ export function TopBar({
 
   const storageProvider = useStorageStore((s) => s.provider);
   const syncStatus = useStorageStore((s) => s.syncStatus);
+  const getStorageConfig = useStorageStore((s) => s.getConfig);
+  const sessionReauthRequired = needsSessionReauth(getStorageConfig());
 
   const activeWorkspace = useMemo(
     () => workspaces.find((w) => w.id === activeWorkspaceId),
@@ -567,6 +574,49 @@ export function TopBar({
               <Lock className="h-3 w-3" />
               <span>{t('protectedBadge')}</span>
             </span>
+          )}
+
+          {/* Account / Cloud Login & Device Approval Button */}
+          {!isShared && (
+            <button
+              type="button"
+              onClick={onOpenAccountLogin}
+              title={
+                sessionReauthRequired
+                  ? 'Session expired — click to re-authenticate'
+                  : storageProvider === 'local'
+                  ? 'Login with Cloud Storage or Another Device'
+                  : `Signed in (${PROVIDER_LABELS[storageProvider]}) — Approve another device or manage login`
+              }
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                sessionReauthRequired
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                  : storageProvider !== 'local'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/70 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300'
+              }`}
+            >
+              {sessionReauthRequired ? (
+                <AlertTriangle className="h-3.5 w-3.5" />
+              ) : storageProvider !== 'local' ? (
+                <UserCheck className="h-3.5 w-3.5" />
+              ) : (
+                <LogIn className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {sessionReauthRequired
+                  ? language === 'bn'
+                    ? 'রিলগইন'
+                    : 'Re-login'
+                  : storageProvider !== 'local'
+                  ? language === 'bn'
+                    ? 'অ্যাকাউন্ট'
+                    : 'Account'
+                  : language === 'bn'
+                  ? 'লগইন'
+                  : 'Login'}
+              </span>
+            </button>
           )}
 
           {/* Share Project Link Button */}

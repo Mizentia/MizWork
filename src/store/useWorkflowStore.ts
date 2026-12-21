@@ -398,8 +398,11 @@ interface WorkflowState {
       forceRemote?: boolean;
       remoteWorkspaces?: Workspace[];
       provider?: 'local' | 'supabase' | 'firebase' | 'gdrive' | 'custom_api';
+      isLivePoll?: boolean;
+      dirtyProjectIds?: Set<string>;
+      pruneDeletedCloud?: boolean;
     }
-  ) => { added: number; updated: number };
+  ) => { added: number; updated: number; removed?: number };
   markSyncedToCloud: (
     provider: 'supabase' | 'firebase' | 'gdrive' | 'custom_api',
     scope?: { projectIds?: string[]; workspaceIds?: string[] }
@@ -3205,13 +3208,17 @@ export const useWorkflowStore = create<WorkflowState>()(
           const state = get();
           const remoteWorkspaces = options?.remoteWorkspaces ?? [];
           const forceRemote = Boolean(options?.forceRemote);
+          const isLivePoll = Boolean(options?.isLivePoll);
+          const pruneDeletedCloud = Boolean(options?.pruneDeletedCloud || forceRemote);
+          const dirtyProjectIds = options?.dirtyProjectIds;
           const provider = options?.provider;
           if (
             state.sharedSession ||
-            ((!Array.isArray(remoteProjects) || remoteProjects.length === 0) &&
+            (!isLivePoll &&
+              (!Array.isArray(remoteProjects) || remoteProjects.length === 0) &&
               remoteWorkspaces.length === 0)
           ) {
-            return { added: 0, updated: 0 };
+            return { added: 0, updated: 0, removed: 0 };
           }
 
           const seedProjIds = new Set(INITIAL_PROJECTS.map((p) => p.id));
@@ -3232,7 +3239,10 @@ export const useWorkflowStore = create<WorkflowState>()(
             }
           }
 
-          // Restore real workspace names from embedded project.workspaceMeta whenever /workspaces wasn't pushed yet
+          // Restore/update workspace metadata from embedded project.workspaceMeta (works on ALL 4 providers)
+          const remoteWsIdSetFromList = new Set(
+            remoteWorkspaces.filter((w) => w?.id).map((w) => w.id)
+          );
           for (const remote of remoteProjects) {
             if (!remote || typeof remote.workspaceId !== 'string' || !remote.workspaceId.trim()) {
               continue;
@@ -3240,19 +3250,14 @@ export const useWorkflowStore = create<WorkflowState>()(
             const wsId = remote.workspaceId.trim();
             const existing = wsMap.get(wsId);
             if (remote.workspaceMeta && remote.workspaceMeta.name.trim()) {
-              if (!existing || existing.name === 'Synced Workspace') {
+              // If remoteWorkspaces didn't explicitly provide this workspace, trust embedded workspaceMeta
+              if (!remoteWsIdSetFromList.has(wsId)) {
                 wsMap.set(wsId, {
                   id: wsId,
                   name: remote.workspaceMeta.name.trim(),
-                  icon: remote.workspaceMeta.icon || 'FolderKanban',
-                  color: remote.workspaceMeta.color || remote.color || '#6366f1',
-                  description: remote.workspaceMeta.description || '',
-                  syncOrigin: 'cloud',
-                  ...(provider ? { syncProvider: provider } : {}),
-                });
-              } else {
-                wsMap.set(wsId, {
-                  ...existing,
+                  icon: remote.workspaceMeta.icon || existing?.icon || 'FolderKanban',
+                  color: remote.workspaceMeta.color || remote.color || existing?.color || '#6366f1',
+                  description: remote.workspaceMeta.description ?? existing?.description ?? '',
                   syncOrigin: 'cloud',
                   ...(provider ? { syncProvider: provider } : {}),
                 });
@@ -3285,28 +3290,46 @@ export const useWorkflowStore = create<WorkflowState>()(
             ? state.activeWorkspaceId
             : nextWorkspaces[0].id;
 
-          // 2. Merge remote projects (keep user's local-only projects intact, only prune untouched seed demos)
+          // 2. Merge remote projects (keep local-only projects & dirty projects intact; prune deleted cloud projects)
           const remoteIdSet = new Set(
             remoteProjects
               .filter((r) => r && typeof r.id === 'string' && r.id.trim())
               .map((r) => r.id.trim())
           );
 
-          const nextProjects: Project[] = forceRemote && remoteIdSet.size > 0
-            ? state.projects.filter((localProj) => {
-                if (remoteIdSet.has(localProj.id)) return true;
-                const isUntouchedSeed =
-                  seedProjIds.has(localProj.id) &&
-                  localProj.updatedAt === SEED_PROJECT_TIMESTAMP;
-                return !isUntouchedSeed;
-              })
-            : [...state.projects];
+          let removed = 0;
+          const nextProjects: Project[] = state.projects.filter((localProj) => {
+            if (remoteIdSet.has(localProj.id)) return true;
+            if (dirtyProjectIds?.has(localProj.id)) return true;
+
+            if (forceRemote && remoteIdSet.size > 0) {
+              const isUntouchedSeed =
+                seedProjIds.has(localProj.id) &&
+                localProj.updatedAt === SEED_PROJECT_TIMESTAMP;
+              if (isUntouchedSeed) {
+                removed += 1;
+                return false;
+              }
+            }
+
+            if (
+              pruneDeletedCloud &&
+              localProj.syncOrigin === 'cloud' &&
+              (!provider || !localProj.syncProvider || localProj.syncProvider === provider)
+            ) {
+              removed += 1;
+              return false;
+            }
+            return true;
+          });
 
           let added = 0;
           let updated = 0;
 
           for (const remote of remoteProjects) {
             if (!remote || typeof remote.id !== 'string' || !remote.id.trim()) continue;
+            if (dirtyProjectIds?.has(remote.id)) continue;
+
             const resolvedWsId = validWsIds.has(remote.workspaceId)
               ? remote.workspaceId
               : fallbackWorkspaceId;
@@ -3346,19 +3369,42 @@ export const useWorkflowStore = create<WorkflowState>()(
             }
           }
 
-          // If remoteWorkspaces were synced, prune untouched empty seed workspaces not present in cloud
-          if (forceRemote && remoteWorkspaces.length > 0) {
+          // Prune deleted cloud workspaces & untouched empty seed workspaces
+          if (remoteWorkspaces.length > 0) {
             const remoteWsIdSet = new Set(remoteWorkspaces.map((w) => w.id));
             const usedWsIds = new Set(nextProjects.map((p) => p.workspaceId));
-            const pruned = nextWorkspaces.filter(
-              (w) => remoteWsIdSet.has(w.id) || usedWsIds.has(w.id) || !seedWsIds.has(w.id)
-            );
+            const pruned = nextWorkspaces.filter((w) => {
+              if (remoteWsIdSet.has(w.id) || usedWsIds.has(w.id)) return true;
+              if (forceRemote && seedWsIds.has(w.id)) return false;
+              if (
+                pruneDeletedCloud &&
+                w.syncOrigin === 'cloud' &&
+                (!provider || !w.syncProvider || w.syncProvider === provider)
+              ) {
+                return false;
+              }
+              return true;
+            });
             if (pruned.length > 0) {
               nextWorkspaces = pruned;
             }
           }
 
-          // Choose best active project/workspace so Device 2 immediately opens the user's pulled work
+          const workspacesChanged =
+            nextWorkspaces.length !== state.workspaces.length ||
+            nextWorkspaces.some((w, i) => {
+              const prev = state.workspaces[i];
+              return (
+                !prev ||
+                prev.id !== w.id ||
+                prev.name !== w.name ||
+                prev.icon !== w.icon ||
+                prev.color !== w.color ||
+                prev.description !== w.description
+              );
+            });
+
+          // Choose best active project/workspace
           let nextActiveWorkspaceId = state.activeWorkspaceId;
           let nextActiveProjectId = state.activeProjectId;
 
@@ -3367,31 +3413,37 @@ export const useWorkflowStore = create<WorkflowState>()(
             .filter((p) => p && typeof p.id === 'string' && p.id.trim())
             .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
 
-          if (newestPulled && (forceRemote || !activeStillExists)) {
+          if (!isLivePoll && newestPulled && (forceRemote || !activeStillExists)) {
             const matched = nextProjects.find((p) => p.id === newestPulled.id);
             if (matched) {
               nextActiveProjectId = matched.id;
               nextActiveWorkspaceId = matched.workspaceId;
             }
+          } else if (!activeStillExists && nextProjects.length > 0) {
+            const inSameWs = nextProjects.find((p) => p.workspaceId === nextActiveWorkspaceId);
+            const fallbackProj = inSameWs ?? nextProjects[0];
+            nextActiveProjectId = fallbackProj.id;
+            nextActiveWorkspaceId = fallbackProj.workspaceId;
           } else if (!nextWorkspaces.some((w) => w.id === nextActiveWorkspaceId)) {
             nextActiveWorkspaceId = nextWorkspaces[0].id;
             const firstInWs = nextProjects.find((p) => p.workspaceId === nextActiveWorkspaceId);
             if (firstInWs) nextActiveProjectId = firstInWs.id;
           }
 
-          if (added > 0 || updated > 0 || remoteWorkspaces.length > 0) {
+          if (added > 0 || updated > 0 || removed > 0 || workspacesChanged) {
             lastTextEdit = null;
             set({
               workspaces: nextWorkspaces,
               projects: nextProjects,
               activeWorkspaceId: nextActiveWorkspaceId,
               activeProjectId: nextActiveProjectId,
-              selectedNodeId: null,
-              selectedEdgeId: null,
+              ...(!isLivePoll || !activeStillExists
+                ? { selectedNodeId: null, selectedEdgeId: null }
+                : {}),
             });
           }
 
-          return { added, updated };
+          return { added, updated, removed };
         },
 
         updateLiveSharedSession: (update) => {

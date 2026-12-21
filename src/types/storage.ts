@@ -28,10 +28,32 @@ export interface CustomApiConfig {
   apiKey: string;
 }
 
+export interface DeviceSessionRecord {
+  deviceId: string;
+  deviceName: string;
+  provider: Exclude<StorageProviderType, 'local'>;
+  createdAt: string;
+  lastSeenAt: string;
+  revoked?: boolean;
+}
+
+export interface SavedAccountProfile {
+  id: string;
+  label: string;
+  provider: Exclude<StorageProviderType, 'local'>;
+  addedAt: string;
+  lastUsedAt: string;
+  supabase?: SupabaseConfig;
+  firebase?: FirebaseConfig;
+  gdrive?: GoogleDriveConfig;
+  customApi?: CustomApiConfig;
+}
+
 export interface StorageConfig {
   provider: StorageProviderType;
   autoSync: boolean;
   rememberCredentials: boolean;
+  approvalRelayUrl?: string;
   supabase: SupabaseConfig;
   firebase: FirebaseConfig;
   gdrive: GoogleDriveConfig;
@@ -93,6 +115,7 @@ export interface CreateCloudShareInput {
   shareLabel?: string;
   expiresAt?: string;
   passcodeHash?: string;
+  rawPasscode?: string;
 }
 
 export interface UpdateCloudShareInput {
@@ -101,6 +124,7 @@ export interface UpdateCloudShareInput {
   shareLabel?: string;
   permissions?: SharePermissions;
   passcodeHash?: string;
+  rawPasscode?: string;
   clearPasscode?: boolean;
   expiresAt?: string;
   clearExpiry?: boolean;
@@ -155,14 +179,22 @@ export interface StorageProviderAdapter {
   deleteProject(config: StorageConfig, projectId: string): Promise<void>;
   listWorkspaces?(config: StorageConfig): Promise<Workspace[]>;
   saveWorkspaces?(config: StorageConfig, workspaces: Workspace[]): Promise<void>;
+  listDevices?(config: StorageConfig): Promise<DeviceSessionRecord[]>;
+  upsertDevice?(config: StorageConfig, device: DeviceSessionRecord): Promise<void>;
+  revokeDevice?(config: StorageConfig, deviceId: string): Promise<void>;
   createShare(config: StorageConfig, input: CreateCloudShareInput): Promise<CloudShareRecord>;
   listShares(config: StorageConfig, projectId: string): Promise<CloudShareRecord[]>;
   updateShare(config: StorageConfig, input: UpdateCloudShareInput): Promise<CloudShareRecord>;
   deleteShare(config: StorageConfig, token: string, projectId: string): Promise<void>;
-  openShare(pointer: LiveSharePointer, passcodeHash?: string): Promise<OpenLiveShareResult>;
+  openShare(
+    pointer: LiveSharePointer,
+    passcodeHash?: string,
+    rawPasscode?: string
+  ): Promise<OpenLiveShareResult>;
   saveSharedProject(
     pointer: LiveSharePointer,
     project: Project,
-    passcodeHash?: string
+    passcodeHash?: string,
+    rawPasscode?: string
   ): Promise<SaveSharedProjectResult>;
 }

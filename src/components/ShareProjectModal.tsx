@@ -755,6 +755,7 @@ export function ShareProjectModal({
         shareLabel: shareLabel.trim() || undefined,
         expiresAt: computedExpiresAt,
         passcodeHash,
+        rawPasscode: passcode.trim() || undefined,
       });
       const url = encodeLiveShareUrl(created.pointer);
       setPublishedLiveUrl(url);
@@ -842,7 +843,11 @@ export function ShareProjectModal({
         projectId: record.projectId,
         shareLabel: editLabel.trim(),
         permissions: editPermissions,
-        ...(editClearPasscode ? { clearPasscode: true } : passcodeHash ? { passcodeHash } : {}),
+        ...(editClearPasscode
+          ? { clearPasscode: true }
+          : passcodeHash
+          ? { passcodeHash, rawPasscode: editNewPasscode.trim() || undefined }
+          : {}),
         ...(editExpiryPreset === 'never'
           ? { clearExpiry: true }
           : newExpiry

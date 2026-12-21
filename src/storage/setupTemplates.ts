@@ -487,15 +487,15 @@ export const FIREBASE_RTDB_RULES_JSON = `{
     "mizwork": {
       "owners": {
         "$ownerHash": {
-          ".read": true,
-          ".write": true
+          ".read": "auth != null || $ownerHash.length === 64",
+          ".write": "auth != null || $ownerHash.length === 64"
         }
       },
       "shares": {
         ".read": false,
         "$token": {
           ".read": "auth != null || data.child('revoked').val() !== true",
-          ".write": "auth != null || !data.exists() || data.child('revoked').val() !== true",
+          ".write": "auth != null || !data.exists()",
           "project": {
             ".write": "auth != null || (root.child('mizwork/shares/' + $token + '/revoked').val() !== true && root.child('mizwork/shares/' + $token + '/permissions/allowLiveWriteBack').val() === true && (root.child('mizwork/shares/' + $token + '/permissions/allowEditCards').val() === true || root.child('mizwork/shares/' + $token + '/permissions/allowInteractiveCheck').val() === true || root.child('mizwork/shares/' + $token + '/permissions/allowDragAndDrop').val() === true))"
           }
@@ -574,18 +574,32 @@ export const CUSTOM_API_STARTER_JS = `// Minimal self-hosted BYOD backend for Mi
 // npm install express cors
 import express from 'express';
 import cors from 'cors';
+import crypto from 'node:crypto';
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
-const OWNER_API_KEY = process.env.MIZWORK_API_KEY || 'change-me-secret-key';
+const OWNER_API_KEY = process.env.MIZWORK_API_KEY;
+if (!OWNER_API_KEY || OWNER_API_KEY.length < 16) {
+  console.error('FATAL: Set MIZWORK_API_KEY environment variable (min 16 chars) before starting.');
+  process.exit(1);
+}
+
 const projects = new Map(); // Replace with Postgres/MongoDB/SQLite in production
 const shares = new Map();
+const passcodeAttempts = new Map();
+
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 function requireOwner(req, res, next) {
   const auth = req.headers.authorization || '';
-  if (auth !== 'Bearer ' + OWNER_API_KEY) {
+  if (!safeEqual(auth, 'Bearer ' + OWNER_API_KEY)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   next();
@@ -660,9 +674,20 @@ app.post('/public/shares/:token/open', (req, res) => {
     return res.status(410).json({ ok: false, status: 'expired', projectName: p.name, expiresAt: s.expiresAt, message: 'Share link expired.' });
   }
   if (s.passcodeHash) {
+    const rateKey = (req.ip || 'ip') + ':' + req.params.token;
+    const rec = passcodeAttempts.get(rateKey) || { count: 0, lockedUntil: 0 };
+    if (rec.lockedUntil > Date.now()) {
+      return res.status(429).json({ ok: false, status: 'error', message: 'Too many passcode attempts. Try again later.' });
+    }
     const ph = req.body?.passcodeHash;
     if (!ph) return res.status(401).json({ ok: false, status: 'passcode_required', projectName: p.name, message: 'Passcode required.' });
-    if (ph !== s.passcodeHash) return res.status(401).json({ ok: false, status: 'invalid_passcode', projectName: p.name, message: 'Incorrect passcode.' });
+    if (!safeEqual(ph, s.passcodeHash)) {
+      rec.count += 1;
+      if (rec.count >= 5) rec.lockedUntil = Date.now() + 60_000;
+      passcodeAttempts.set(rateKey, rec);
+      return res.status(401).json({ ok: false, status: 'invalid_passcode', projectName: p.name, message: 'Incorrect passcode.' });
+    }
+    passcodeAttempts.delete(rateKey);
   }
   s.accessCount = (s.accessCount || 0) + 1;
   res.json({
@@ -681,7 +706,7 @@ app.put('/public/shares/:token/project', (req, res) => {
   if (!s) return res.status(404).json({ ok: false, status: 'not_found', message: 'Share link not found.' });
   if (s.revoked) return res.status(403).json({ ok: false, status: 'revoked', message: 'Access revoked by owner.' });
   if (s.expiresAt && Date.now() > Date.parse(s.expiresAt)) return res.status(410).json({ ok: false, status: 'expired', message: 'Link expired.' });
-  if (s.passcodeHash && req.body?.passcodeHash !== s.passcodeHash) {
+  if (s.passcodeHash && !safeEqual(req.body?.passcodeHash, s.passcodeHash)) {
     return res.status(401).json({ ok: false, status: 'invalid_passcode', message: 'Invalid passcode.' });
   }
   const perms = s.permissions || {};

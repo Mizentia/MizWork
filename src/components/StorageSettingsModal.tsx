@@ -29,7 +29,10 @@ import {
   X,
 } from 'lucide-react';
 import { useT } from '../i18n/translations';
-import { requestGoogleDriveOAuthToken } from '../storage/adapters/googleDriveAdapter';
+import {
+  requestGoogleDriveOAuthToken,
+  revokeGoogleDriveToken,
+} from '../storage/adapters/googleDriveAdapter';
 import {
   CUSTOM_API_CONTRACT_SUMMARY,
   CUSTOM_API_STARTER_JS,
@@ -51,6 +54,7 @@ import { DeviceLinkPanel } from './DeviceLinkPanel';
 
 interface StorageSettingsModalProps {
   open: boolean;
+  initialTab?: StorageProviderType;
   onClose: () => void;
   onWithSuppressedSync?: (fn: () => void) => void;
 }
@@ -159,6 +163,7 @@ function SecretField({
 
 export function StorageSettingsModal({
   open,
+  initialTab,
   onClose,
   onWithSuppressedSync,
 }: StorageSettingsModalProps) {
@@ -182,6 +187,7 @@ export function StorageSettingsModal({
   const updateCustomApiConfig = useStorageStore((s) => s.updateCustomApiConfig);
   const disconnectToLocal = useStorageStore((s) => s.disconnectToLocal);
   const clearAllCredentials = useStorageStore((s) => s.clearAllCredentials);
+  const saveCurrentAccountToProfiles = useStorageStore((s) => s.saveCurrentAccountToProfiles);
   const setSyncState = useStorageStore((s) => s.setSyncState);
   const setConnectionVerified = useStorageStore((s) => s.setConnectionVerified);
   const getConfig = useStorageStore((s) => s.getConfig);
@@ -203,10 +209,10 @@ export function StorageSettingsModal({
 
   useEffect(() => {
     if (!open) return;
-    setSelectedTab(activeProvider);
+    setSelectedTab(initialTab ?? activeProvider);
     setTestResult(null);
     setCopiedKey(null);
-  }, [open, activeProvider]);
+  }, [open, initialTab, activeProvider]);
 
   useEffect(() => {
     if (!open) return;
@@ -325,6 +331,7 @@ export function StorageSettingsModal({
       }
 
       setProvider(selectedTab);
+      saveCurrentAccountToProfiles(selectedTab);
       setConnectionVerified(true);
 
       // Automatically pull & merge any existing cloud workspaces/projects on activate
@@ -379,7 +386,9 @@ export function StorageSettingsModal({
     setSyncingAction('oauth');
     setTestResult(null);
     try {
-      const auth = await requestGoogleDriveOAuthToken(gdriveCfg.clientId);
+      const auth = await requestGoogleDriveOAuthToken(gdriveCfg.clientId, {
+        loginHint: gdriveCfg.userEmail || undefined,
+      });
       updateGoogleDriveConfig({
         accessToken: auth.accessToken,
         tokenExpiresAt: auth.expiresAt,
@@ -436,6 +445,7 @@ export function StorageSettingsModal({
       }
       markSyncedToCloud(selectedTab);
       setProvider(selectedTab);
+      saveCurrentAccountToProfiles(selectedTab);
       setConnectionVerified(true);
       setSyncState('synced', null);
       addToast({
@@ -483,6 +493,7 @@ export function StorageSettingsModal({
         applyMerge();
       }
       setProvider(selectedTab);
+      saveCurrentAccountToProfiles(selectedTab);
       setConnectionVerified(true);
       setSyncState('synced', null);
       if (remoteProjects.length > 0) {
@@ -554,7 +565,7 @@ export function StorageSettingsModal({
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {/* Active Connection Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-100/85 px-4 py-3 shadow-2xs dark:border-slate-700/80 dark:bg-slate-800/75">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-bold text-slate-700 dark:text-slate-200">{t('activeStorage')}</span>
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
@@ -612,20 +623,29 @@ export function StorageSettingsModal({
           </div>
 
           {deviceLinkOpen && (
-            <DeviceLinkPanel
-              selectedProvider={selectedTab}
-              activeProvider={activeProvider}
-              buildConfigForProvider={buildConfigForTab}
-              onWithSuppressedSync={onWithSuppressedSync}
-              onDeviceConnected={(provider, needsGoogleSignIn) => {
-                setSelectedTab(provider);
-                if (needsGoogleSignIn) {
-                  setDeviceLinkOpen(false);
-                } else {
-                  window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 60 } }));
-                }
-              }}
-            />
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 px-1">
+                <span className="h-2 w-2 rounded-full bg-violet-500" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                  {t('multiDeviceTitle')}
+                </span>
+                <span className="h-px flex-1 bg-violet-200/80 dark:bg-violet-800/60" />
+              </div>
+              <DeviceLinkPanel
+                selectedProvider={selectedTab}
+                activeProvider={activeProvider}
+                buildConfigForProvider={buildConfigForTab}
+                onWithSuppressedSync={onWithSuppressedSync}
+                onDeviceConnected={(provider, needsGoogleSignIn) => {
+                  setSelectedTab(provider);
+                  if (needsGoogleSignIn) {
+                    setDeviceLinkOpen(false);
+                  } else {
+                    window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 60 } }));
+                  }
+                }}
+              />
+            </div>
           )}
 
           {lastSyncError && activeProvider !== 'local' && (
@@ -635,11 +655,15 @@ export function StorageSettingsModal({
             </div>
           )}
 
-          {/* Provider Cards */}
-          <div>
-            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {t('chooseBackend')}
-            </h4>
+          {/* Distinct Cloud Storage Backend Section */}
+          <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-700/80 dark:bg-slate-900/75">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                {t('chooseBackend')}
+              </h4>
+              <span className="h-px flex-1 bg-slate-200/80 dark:bg-slate-800" />
+            </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
               {PROVIDER_CARDS.map(({ id, label, tagline, badge, Icon }) => {
                 const isSelected = selectedTab === id;
@@ -951,13 +975,21 @@ export function StorageSettingsModal({
                   {gdriveSignedIn && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        void revokeGoogleDriveToken(gdriveCfg.accessToken);
                         updateGoogleDriveConfig({
                           accessToken: '',
                           tokenExpiresAt: '',
                           userEmail: '',
-                        })
-                      }
+                        });
+                        if (activeProvider === 'gdrive') {
+                          disconnectToLocal();
+                        }
+                        addToast({
+                          message: 'Signed out of Google Drive & revoked token',
+                          type: 'info',
+                        });
+                      }}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
                       Sign Out

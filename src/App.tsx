@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { AlertCircle, ArrowLeft, Ban, Clock, KeyRound, Loader2, Lock, Share2, Smartphone } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Ban,
+  Clock,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  Share2,
+  Smartphone,
+} from 'lucide-react';
 import {
   initGlobalAnimationListeners,
   releaseAnimationLock,
@@ -22,20 +34,35 @@ import { CommandPalette } from './components/CommandPalette';
 import { InstallAppModal } from './components/InstallAppModal';
 import { ShareProjectModal } from './components/ShareProjectModal';
 import { StorageSettingsModal } from './components/StorageSettingsModal';
+import { AccountLoginModal, type AccountModalTab } from './components/AccountLoginModal';
+import { AppLockOverlay } from './components/AppLockOverlay';
+import {
+  isOnboardingCompleted,
+  WelcomeOnboardingModal,
+} from './components/WelcomeOnboardingModal';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import {
   applyAttributeLocalization,
   startAttributeLocalizationObserver,
 } from './i18n/attributeLocalizer';
+import {
+  requestGoogleDriveOAuthToken,
+  revokeGoogleDriveToken,
+} from './storage/adapters/googleDriveAdapter';
+import { isApproveLinkHash, normalizeApprovalCode } from './storage/deviceApproval';
 import { connectDeviceFromPayload } from './storage/deviceConnect';
+import { syncCurrentDeviceHeartbeat } from './storage/deviceRegistry';
 import {
   formatProviderError,
   getStorageAdapter,
   isProviderConfigured,
+  needsSessionReauth,
   openLiveShareByPointer,
   saveLiveSharedProject,
 } from './storage/storageManager';
+import type { StorageProviderType } from './types/storage';
 import type { TaskStatus } from './types/workflow';
+import { isAppLockedRightNow } from './utils/appLock';
 import { sha256Hex } from './utils/crypto';
 import {
   inspectDeviceSyncCode,
@@ -72,10 +99,29 @@ export default function App() {
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [storageModalOpen, setStorageModalOpen] = useState(false);
+  const [storageInitialTab, setStorageInitialTab] = useState<StorageProviderType | undefined>(
+    undefined
+  );
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountInitialTab, setAccountInitialTab] = useState<AccountModalTab | undefined>(
+    undefined
+  );
+  const [pendingApproveCode, setPendingApproveCode] = useState<string | undefined>(undefined);
+  const [appLocked, setAppLocked] = useState<boolean>(() => isAppLockedRightNow());
+  const [welcomeOpen, setWelcomeOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (isOnboardingCompleted()) return false;
+    const h = window.location.hash;
+    if (isAnyShareHash(h) || isDeviceLinkHash(h) || isApproveLinkHash(h)) return false;
+    return useStorageStore.getState().provider === 'local';
+  });
   const [passcodeInput, setPasscodeInput] = useState('');
   const [unlockingShare, setUnlockingShare] = useState(false);
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
+  const liveRawPasscodeRef = useRef<string | undefined>(undefined);
   const [devicePinInput, setDevicePinInput] = useState('');
+  const [showDevicePin, setShowDevicePin] = useState(false);
+  const [deviceRemember, setDeviceRemember] = useState(true);
   const [unlockingDevice, setUnlockingDevice] = useState(false);
   const [devicePinError, setDevicePinError] = useState<string | null>(null);
   const [deviceBootState, setDeviceBootState] = useState<{
@@ -101,7 +147,16 @@ export default function App() {
   const suppressOwnerSyncRef = useRef(false);
   const suppressVisitorWriteRef = useRef(false);
   const visitorDirtyUntilRef = useRef(0);
-  const prevProjectTimestampsRef = useRef<Map<string, string>>(new Map());
+  const syncedProjectsMetaRef = useRef<Map<string, { updatedAt: string; syncOrigin?: 'local' | 'cloud' }>>(
+    new Map()
+  );
+  const syncBaselineReadyRef = useRef(false);
+  const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
+  const deletedProjectIdsRef = useRef<Set<string>>(new Set());
+  const workspacesDirtyRef = useRef(false);
+  const ownerFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ownerFlushingRef = useRef(false);
+  const ownerPullingRef = useRef(false);
   const lastWrittenVisitorTsRef = useRef<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
   const { isIos, showInstallAction, promptInstall } = usePwaInstall();
@@ -155,6 +210,11 @@ export default function App() {
 
   const storageProvider = useStorageStore((s) => s.provider);
   const autoSync = useStorageStore((s) => s.autoSync);
+  const gdriveClientId = useStorageStore((s) => s.gdrive.clientId);
+  const gdriveTokenExpiresAt = useStorageStore((s) => s.gdrive.tokenExpiresAt);
+  const gdriveUserEmail = useStorageStore((s) => s.gdrive.userEmail);
+  const updateGoogleDriveConfig = useStorageStore((s) => s.updateGoogleDriveConfig);
+  const clearAllCredentials = useStorageStore((s) => s.clearAllCredentials);
   const setSyncState = useStorageStore((s) => s.setSyncState);
   const getStorageConfig = useStorageStore((s) => s.getConfig);
 
@@ -183,6 +243,7 @@ export default function App() {
         installModalOpen ||
         shareModalOpen ||
         storageModalOpen ||
+        accountModalOpen ||
         sidebarOpen ||
         shareBootState.status !== 'idle' ||
         deviceBootState.status !== 'idle'
@@ -197,6 +258,7 @@ export default function App() {
     installModalOpen,
     shareModalOpen,
     storageModalOpen,
+    accountModalOpen,
     sidebarOpen,
     shareBootState.status,
     deviceBootState.status,
@@ -209,19 +271,43 @@ export default function App() {
     };
   }, []);
 
-  const handleWithSuppressedSync = useCallback((fn: () => void) => {
-    suppressOwnerSyncRef.current = true;
-    try {
-      fn();
-    } finally {
-      setTimeout(() => {
-        suppressOwnerSyncRef.current = false;
-      }, 150);
+  const refreshOwnerSyncBaseline = useCallback(() => {
+    const state = useWorkflowStore.getState();
+    const nextMap = new Map<string, { updatedAt: string; syncOrigin?: 'local' | 'cloud' }>();
+    for (const p of state.projects) {
+      nextMap.set(p.id, { updatedAt: p.updatedAt, syncOrigin: p.syncOrigin });
     }
+    syncedProjectsMetaRef.current = nextMap;
+    prevWorkspacesSignatureRef.current = JSON.stringify(
+      state.workspaces.map((w) => ({
+        id: w.id,
+        name: w.name,
+        icon: w.icon,
+        color: w.color,
+        description: w.description,
+      }))
+    );
+    syncBaselineReadyRef.current = true;
   }, []);
 
+  const handleWithSuppressedSync = useCallback(
+    (fn: () => void) => {
+      suppressOwnerSyncRef.current = true;
+      try {
+        fn();
+        refreshOwnerSyncBaseline();
+      } finally {
+        setTimeout(() => {
+          refreshOwnerSyncBaseline();
+          suppressOwnerSyncRef.current = false;
+        }, 150);
+      }
+    },
+    [refreshOwnerSyncBaseline]
+  );
+
   const openLiveSessionFromHash = useCallback(
-    async (hash: string, passcodeHash?: string) => {
+    async (hash: string, passcodeHash?: string, rawPasscode?: string) => {
       const decoded = decodeLiveShareHash(hash);
       if (!decoded.ok) {
         setShareBootState({ status: 'error', message: decoded.error });
@@ -229,7 +315,7 @@ export default function App() {
       }
 
       const providerName = PROVIDER_LABELS[decoded.pointer.p];
-      const res = await openLiveShareByPointer(decoded.pointer, passcodeHash);
+      const res = await openLiveShareByPointer(decoded.pointer, passcodeHash, rawPasscode);
 
       if (!res.ok) {
         if (res.status === 'passcode_required' || res.status === 'invalid_passcode') {
@@ -278,6 +364,9 @@ export default function App() {
 
       setPasscodeError(null);
       setPasscodeInput('');
+      if (rawPasscode) {
+        liveRawPasscodeRef.current = rawPasscode;
+      }
       lastWrittenVisitorTsRef.current = res.project.updatedAt;
       visitorDirtyUntilRef.current = 0;
 
@@ -373,6 +462,14 @@ export default function App() {
             expiresAt: inspected.expiresAt,
           });
         }
+      } else if (isApproveLinkHash(hash)) {
+        const code = normalizeApprovalCode(hash);
+        if (code.length >= 6) {
+          setPendingApproveCode(code);
+          setAccountInitialTab('device_approve');
+          setAccountModalOpen(true);
+        }
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
       } else {
         if (useWorkflowStore.getState().sharedSession) {
           exitSharedSession();
@@ -417,7 +514,9 @@ export default function App() {
         setDevicePinError(unlocked.message);
         return;
       }
-      const res = await connectDeviceFromPayload(unlocked.payload, handleWithSuppressedSync);
+      const res = await connectDeviceFromPayload(unlocked.payload, handleWithSuppressedSync, {
+        rememberCredentials: deviceRemember,
+      });
       if (!res.ok) {
         setDevicePinError(res.message);
         return;
@@ -428,6 +527,7 @@ export default function App() {
       setDeviceBootState({ status: 'idle' });
       addToast({ message: res.message, type: 'success' });
       if (res.needsGoogleSignIn) {
+        setStorageInitialTab('gdrive');
         setStorageModalOpen(true);
       } else {
         window.dispatchEvent(new CustomEvent('flowgrid:fit-view', { detail: { delay: 60 } }));
@@ -440,6 +540,7 @@ export default function App() {
   const handleExitSharedView = useCallback(() => {
     clearShareUrlHash();
     exitSharedSession();
+    liveRawPasscodeRef.current = undefined;
     setPasscodeInput('');
     setPasscodeError(null);
     setShareBootState({ status: 'idle' });
@@ -452,8 +553,9 @@ export default function App() {
     setUnlockingShare(true);
     setPasscodeError(null);
     try {
-      const hash = await sha256Hex(passcodeInput.trim());
-      await openLiveSessionFromHash(shareBootState.pendingHash, hash);
+      const trimmed = passcodeInput.trim();
+      const hash = await sha256Hex(trimmed);
+      await openLiveSessionFromHash(shareBootState.pendingHash, hash, trimmed);
     } finally {
       setUnlockingShare(false);
     }
@@ -464,7 +566,11 @@ export default function App() {
       const cur = useWorkflowStore.getState().sharedSession;
       if (!cur || cur.mode !== 'live' || !cur.livePointer) return;
 
-      const res = await openLiveShareByPointer(cur.livePointer, cur.livePasscodeHash);
+      const res = await openLiveShareByPointer(
+        cur.livePointer,
+        cur.livePasscodeHash,
+        liveRawPasscodeRef.current
+      );
       const stillSame =
         useWorkflowStore.getState().sharedSession?.sourceHash === cur.sourceHash;
       if (!stillSame) return;
@@ -584,7 +690,12 @@ export default function App() {
         return;
       }
 
-      const res = await saveLiveSharedProject(pointer, latestProj, passcodeHash);
+      const res = await saveLiveSharedProject(
+        pointer,
+        latestProj,
+        passcodeHash,
+        liveRawPasscodeRef.current
+      );
       if (res.ok) {
         lastWrittenVisitorTsRef.current = latestProj.updatedAt;
         visitorDirtyUntilRef.current = 0;
@@ -635,63 +746,53 @@ export default function App() {
     addToast,
   ]);
 
-  // Owner automatic cloud sync (debounced 1200ms on actual local project modifications)
-  useEffect(() => {
+  // Bulletproof Owner Auto-Push Flush (persistent queue — NEVER cancelled by hover/select/dimension changes)
+  const flushPendingOwnerChanges = useCallback(async () => {
+    if (ownerFlushingRef.current) return;
+    if (ownerFlushTimerRef.current !== null) {
+      clearTimeout(ownerFlushTimerRef.current);
+      ownerFlushTimerRef.current = null;
+    }
+
+    const latestCfg = useStorageStore.getState().getConfig();
+    const latestAdapter = getStorageAdapter(latestCfg.provider);
     if (
-      isShared ||
-      shareBootState.status !== 'idle' ||
-      storageProvider === 'local' ||
-      !autoSync ||
-      !activeProject
+      latestCfg.provider === 'local' ||
+      !latestCfg.autoSync ||
+      !latestAdapter ||
+      !isProviderConfigured(latestCfg) ||
+      useWorkflowStore.getState().sharedSession
     ) {
       return;
     }
 
-    const prevTs = prevProjectTimestampsRef.current.get(activeProject.id);
-    if (prevTs === undefined) {
-      prevProjectTimestampsRef.current.set(activeProject.id, activeProject.updatedAt);
-      return;
-    }
-    if (prevTs === activeProject.updatedAt) {
+    const dirtyIds = Array.from(dirtyProjectIdsRef.current);
+    const deleteIds = Array.from(deletedProjectIdsRef.current);
+    const wsDirty = workspacesDirtyRef.current;
+
+    if (dirtyIds.length === 0 && deleteIds.length === 0 && !wsDirty) {
       return;
     }
 
-    prevProjectTimestampsRef.current.set(activeProject.id, activeProject.updatedAt);
-    if (suppressOwnerSyncRef.current) {
-      return;
-    }
-
-    const cfg = getStorageConfig();
-    const adapter = getStorageAdapter(cfg.provider);
-    if (!adapter || !isProviderConfigured(cfg)) {
-      return;
-    }
-
-    const projectIdToSync = activeProject.id;
+    ownerFlushingRef.current = true;
+    dirtyProjectIdsRef.current.clear();
+    deletedProjectIdsRef.current.clear();
+    workspacesDirtyRef.current = false;
     setSyncState('syncing', null);
 
-    const timer = setTimeout(async () => {
-      const latestProj = useWorkflowStore
-        .getState()
-        .projects.find((p) => p.id === projectIdToSync);
-      const latestCfg = useStorageStore.getState().getConfig();
-      const latestAdapter = getStorageAdapter(latestCfg.provider);
-      if (
-        !latestProj ||
-        !latestAdapter ||
-        !isProviderConfigured(latestCfg) ||
-        useWorkflowStore.getState().sharedSession
-      ) {
-        return;
-      }
+    try {
+      const wfState = useWorkflowStore.getState();
+      const wsById = new Map(wfState.workspaces.map((w) => [w.id, w]));
+      const pushedProjectIds: string[] = [];
+      const pushedWorkspaceIds = new Set<string>();
 
-      try {
-        const ws = useWorkflowStore
-          .getState()
-          .workspaces.find((w) => w.id === latestProj.workspaceId);
+      for (const projId of dirtyIds) {
+        const proj = wfState.projects.find((p) => p.id === projId);
+        if (!proj || proj.lockedReadOnly) continue;
+        const ws = wsById.get(proj.workspaceId);
         const enrichedProj = ws
           ? {
-              ...latestProj,
+              ...proj,
               workspaceMeta: {
                 id: ws.id,
                 name: ws.name,
@@ -700,35 +801,90 @@ export default function App() {
                 description: ws.description,
               },
             }
-          : latestProj;
+          : proj;
         await latestAdapter.saveProject(latestCfg, enrichedProj);
-        if (latestAdapter.saveWorkspaces) {
-          await latestAdapter
-            .saveWorkspaces(latestCfg, useWorkflowStore.getState().workspaces)
-            .catch(() => {});
-        }
-        useWorkflowStore.getState().markSyncedToCloud(latestCfg.provider as Exclude<typeof latestCfg.provider, 'local'>, {
-          projectIds: [latestProj.id],
-          workspaceIds: [latestProj.workspaceId],
+        syncedProjectsMetaRef.current.set(proj.id, {
+          updatedAt: proj.updatedAt,
+          syncOrigin: 'cloud',
         });
-        setSyncState('synced', null);
-      } catch (err) {
-        setSyncState('error', formatProviderError(err, 'Cloud auto-sync failed.'));
+        pushedProjectIds.push(proj.id);
+        pushedWorkspaceIds.add(proj.workspaceId);
       }
-    }, 1200);
 
-    return () => clearTimeout(timer);
-  }, [
-    isShared,
-    shareBootState.status,
-    storageProvider,
-    autoSync,
-    activeProject,
-    getStorageConfig,
-    setSyncState,
-  ]);
+      for (const delId of deleteIds) {
+        await latestAdapter.deleteProject(latestCfg, delId);
+        syncedProjectsMetaRef.current.delete(delId);
+      }
 
-  // Owner automatic cloud workspace sync (debounced 1200ms when workspaces are added, renamed, or deleted)
+      if ((wsDirty || pushedProjectIds.length > 0 || deleteIds.length > 0) && latestAdapter.saveWorkspaces) {
+        await latestAdapter.saveWorkspaces(latestCfg, useWorkflowStore.getState().workspaces);
+      }
+
+      if (pushedProjectIds.length > 0) {
+        suppressOwnerSyncRef.current = true;
+        useWorkflowStore
+          .getState()
+          .markSyncedToCloud(
+            latestCfg.provider as Exclude<typeof latestCfg.provider, 'local'>,
+            {
+              projectIds: pushedProjectIds,
+              workspaceIds: Array.from(pushedWorkspaceIds),
+            }
+          );
+        setTimeout(() => {
+          suppressOwnerSyncRef.current = false;
+        }, 80);
+      }
+
+      setSyncState('synced', null);
+    } catch (err) {
+      // Re-queue failed items so they retry on next edit/reconnect
+      dirtyIds.forEach((id) => dirtyProjectIdsRef.current.add(id));
+      deleteIds.forEach((id) => deletedProjectIdsRef.current.add(id));
+      if (wsDirty) workspacesDirtyRef.current = true;
+      setSyncState('error', formatProviderError(err, 'Cloud auto-sync failed.'));
+    } finally {
+      ownerFlushingRef.current = false;
+      // If more edits arrived while flushing, schedule an immediate follow-up flush
+      if (
+        dirtyProjectIdsRef.current.size > 0 ||
+        deletedProjectIdsRef.current.size > 0 ||
+        workspacesDirtyRef.current
+      ) {
+        ownerFlushTimerRef.current = setTimeout(() => {
+          ownerFlushTimerRef.current = null;
+          void flushPendingOwnerChanges();
+        }, 350);
+      }
+    }
+  }, [setSyncState]);
+
+  const scheduleOwnerFlush = useCallback(
+    (delayMs = 500) => {
+      if (ownerFlushingRef.current) return;
+      if (ownerFlushTimerRef.current !== null) return;
+      setSyncState('syncing', null);
+      ownerFlushTimerRef.current = setTimeout(() => {
+        ownerFlushTimerRef.current = null;
+        void flushPendingOwnerChanges();
+      }, delayMs);
+    },
+    [flushPendingOwnerChanges, setSyncState]
+  );
+
+  // Reset baseline whenever switching cloud providers
+  useEffect(() => {
+    dirtyProjectIdsRef.current.clear();
+    deletedProjectIdsRef.current.clear();
+    workspacesDirtyRef.current = false;
+    if (ownerFlushTimerRef.current !== null) {
+      clearTimeout(ownerFlushTimerRef.current);
+      ownerFlushTimerRef.current = null;
+    }
+    refreshOwnerSyncBaseline();
+  }, [storageProvider, refreshOwnerSyncBaseline]);
+
+  // Detect ANY project additions, edits, moves, or deletions across ALL projects (not just activeProject)
   useEffect(() => {
     if (
       isShared ||
@@ -739,48 +895,314 @@ export default function App() {
       return;
     }
 
-    const sig = JSON.stringify(workspaces);
-    if (prevWorkspacesSignatureRef.current === null) {
-      prevWorkspacesSignatureRef.current = sig;
-      // On initial startup while connected, ensure cloud has latest real workspace names (fixes legacy "Synced Workspace")
-      const initCfg = getStorageConfig();
-      const initAdapter = getStorageAdapter(initCfg.provider);
-      if (initAdapter?.saveWorkspaces && isProviderConfigured(initCfg)) {
-        const hasRealWorkspaces = workspaces.some((w) => w.name !== 'Synced Workspace');
-        if (hasRealWorkspaces) {
-          void initAdapter.saveWorkspaces(initCfg, workspaces).catch(() => {});
+    if (!syncBaselineReadyRef.current || suppressOwnerSyncRef.current) {
+      refreshOwnerSyncBaseline();
+      return;
+    }
+
+    const cfg = getStorageConfig();
+    const adapter = getStorageAdapter(cfg.provider);
+    if (!adapter || !isProviderConfigured(cfg)) {
+      return;
+    }
+
+    const prevMap = syncedProjectsMetaRef.current;
+    const currentIds = new Set<string>();
+    let hasChanges = false;
+
+    for (const proj of projects) {
+      currentIds.add(proj.id);
+      const prev = prevMap.get(proj.id);
+      if (!prev) {
+        // Brand-new project (created via addProject / addWorkspace / duplicateProject)
+        prevMap.set(proj.id, { updatedAt: proj.updatedAt, syncOrigin: proj.syncOrigin });
+        if (!proj.lockedReadOnly) {
+          dirtyProjectIdsRef.current.add(proj.id);
+          deletedProjectIdsRef.current.delete(proj.id);
+          hasChanges = true;
+        }
+      } else if (prev.updatedAt !== proj.updatedAt) {
+        // Existing project was modified (cards added/edited/dragged/connected/deleted, renamed, etc.)
+        prevMap.set(proj.id, { updatedAt: proj.updatedAt, syncOrigin: proj.syncOrigin });
+        if (!proj.lockedReadOnly) {
+          dirtyProjectIdsRef.current.add(proj.id);
+          hasChanges = true;
         }
       }
+    }
+
+    for (const [prevId, prevMeta] of Array.from(prevMap.entries())) {
+      if (!currentIds.has(prevId)) {
+        prevMap.delete(prevId);
+        dirtyProjectIdsRef.current.delete(prevId);
+        if (prevMeta.syncOrigin === 'cloud') {
+          deletedProjectIdsRef.current.add(prevId);
+          hasChanges = true;
+        }
+      }
+    }
+
+    if (hasChanges) {
+      scheduleOwnerFlush(500);
+    }
+  }, [
+    isShared,
+    shareBootState.status,
+    storageProvider,
+    autoSync,
+    projects,
+    getStorageConfig,
+    refreshOwnerSyncBaseline,
+    scheduleOwnerFlush,
+  ]);
+
+  // Detect workspace additions, renames, color/icon edits, or deletions
+  useEffect(() => {
+    if (
+      isShared ||
+      shareBootState.status !== 'idle' ||
+      storageProvider === 'local' ||
+      !autoSync
+    ) {
+      return;
+    }
+
+    const sig = JSON.stringify(
+      workspaces.map((w) => ({
+        id: w.id,
+        name: w.name,
+        icon: w.icon,
+        color: w.color,
+        description: w.description,
+      }))
+    );
+
+    if (prevWorkspacesSignatureRef.current === null || suppressOwnerSyncRef.current) {
+      prevWorkspacesSignatureRef.current = sig;
       return;
     }
     if (prevWorkspacesSignatureRef.current === sig) return;
     prevWorkspacesSignatureRef.current = sig;
 
-    if (suppressOwnerSyncRef.current) return;
-
     const cfg = getStorageConfig();
     const adapter = getStorageAdapter(cfg.provider);
-    if (!adapter?.saveWorkspaces || !isProviderConfigured(cfg)) return;
+    if (!adapter || !isProviderConfigured(cfg)) return;
 
-    const timer = setTimeout(async () => {
-      const latestCfg = useStorageStore.getState().getConfig();
-      const latestAdapter = getStorageAdapter(latestCfg.provider);
+    workspacesDirtyRef.current = true;
+    // For adapters without a dedicated workspaces table (Supabase/Custom API), re-push affected projects so workspaceMeta stays synced
+    if (!adapter.saveWorkspaces) {
+      for (const p of useWorkflowStore.getState().projects) {
+        if (!p.lockedReadOnly) {
+          dirtyProjectIdsRef.current.add(p.id);
+        }
+      }
+    }
+    scheduleOwnerFlush(500);
+  }, [
+    isShared,
+    shareBootState.status,
+    storageProvider,
+    autoSync,
+    workspaces,
+    getStorageConfig,
+    scheduleOwnerFlush,
+  ]);
+
+  // Real-time Multi-Device Live Pull (every 3.5s while visible + instant sync on tab focus/online + flush on hide)
+  useEffect(() => {
+    if (
+      isShared ||
+      shareBootState.status !== 'idle' ||
+      storageProvider === 'local' ||
+      !autoSync
+    ) {
+      return;
+    }
+
+    const pullCloudUpdates = async () => {
       if (
-        !latestAdapter?.saveWorkspaces ||
-        !isProviderConfigured(latestCfg) ||
+        ownerPullingRef.current ||
+        ownerFlushingRef.current ||
+        dirtyProjectIdsRef.current.size > 0 ||
+        deletedProjectIdsRef.current.size > 0 ||
+        workspacesDirtyRef.current ||
         useWorkflowStore.getState().sharedSession
       ) {
         return;
       }
-      try {
-        await latestAdapter.saveWorkspaces(latestCfg, useWorkflowStore.getState().workspaces);
-      } catch {
-        // Non-fatal background workspace sync error
-      }
-    }, 1200);
 
-    return () => clearTimeout(timer);
-  }, [isShared, shareBootState.status, storageProvider, autoSync, workspaces, getStorageConfig]);
+      const latestCfg = useStorageStore.getState().getConfig();
+      const latestAdapter = getStorageAdapter(latestCfg.provider);
+      if (
+        latestCfg.provider === 'local' ||
+        !latestCfg.autoSync ||
+        !latestAdapter ||
+        !isProviderConfigured(latestCfg)
+      ) {
+        return;
+      }
+
+      ownerPullingRef.current = true;
+      try {
+        const [remoteProjects, remoteWorkspaces] = await Promise.all([
+          latestAdapter.listProjects(latestCfg),
+          latestAdapter.listWorkspaces
+            ? latestAdapter.listWorkspaces(latestCfg).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+
+        // Re-check dirty state after async fetch so we never clobber edits made during the fetch
+        if (
+          ownerFlushingRef.current ||
+          dirtyProjectIdsRef.current.size > 0 ||
+          deletedProjectIdsRef.current.size > 0 ||
+          workspacesDirtyRef.current ||
+          useWorkflowStore.getState().sharedSession
+        ) {
+          return;
+        }
+
+        handleWithSuppressedSync(() => {
+          useWorkflowStore.getState().mergeCloudProjects(remoteProjects, {
+            forceRemote: false,
+            isLivePoll: true,
+            pruneDeletedCloud: true,
+            dirtyProjectIds: dirtyProjectIdsRef.current,
+            remoteWorkspaces,
+            provider: latestCfg.provider as Exclude<typeof latestCfg.provider, 'local'>,
+          });
+        });
+      } catch {
+        // Non-fatal background pull hiccup (will retry on next tick)
+      } finally {
+        ownerPullingRef.current = false;
+      }
+    };
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pullCloudUpdates();
+      }
+    }, 3500);
+
+    // Periodic device heartbeat + remote logout check (every 30s + immediately on connect)
+    const runDeviceHeartbeat = async () => {
+      const latestCfg = useStorageStore.getState().getConfig();
+      const hb = await syncCurrentDeviceHeartbeat(latestCfg);
+      if (hb.revoked) {
+        if (latestCfg.provider === 'gdrive' && latestCfg.gdrive.accessToken) {
+          void revokeGoogleDriveToken(latestCfg.gdrive.accessToken);
+        }
+        clearAllCredentials();
+        addToast({
+          message: 'This device was remotely signed out from another device.',
+          type: 'error',
+        });
+      }
+    };
+    void runDeviceHeartbeat();
+    const heartbeatInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runDeviceHeartbeat();
+      }
+    }, 30_000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingOwnerChanges();
+      } else if (document.visibilityState === 'visible') {
+        void pullCloudUpdates();
+        void runDeviceHeartbeat();
+      }
+    };
+
+    const onFocusOrOnline = () => {
+      void flushPendingOwnerChanges();
+      void pullCloudUpdates();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+
+    return () => {
+      clearInterval(interval);
+      clearInterval(heartbeatInterval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+    };
+  }, [
+    isShared,
+    shareBootState.status,
+    storageProvider,
+    autoSync,
+    flushPendingOwnerChanges,
+    handleWithSuppressedSync,
+    clearAllCredentials,
+    addToast,
+  ]);
+
+  // Automatic Google Drive silent OAuth token refresh (3 minutes before expiry)
+  useEffect(() => {
+    if (isShared || storageProvider !== 'gdrive' || !gdriveClientId.trim()) return;
+    let cancelled = false;
+
+    const attemptSilentRefresh = async () => {
+      try {
+        const refreshed = await requestGoogleDriveOAuthToken(gdriveClientId, {
+          silent: true,
+          loginHint: gdriveUserEmail || undefined,
+        });
+        if (cancelled) return;
+        updateGoogleDriveConfig({
+          accessToken: refreshed.accessToken,
+          tokenExpiresAt: refreshed.expiresAt,
+          ...(refreshed.userEmail ? { userEmail: refreshed.userEmail } : {}),
+        });
+      } catch {
+        // Silent refresh blocked/unavailable — re-auth banner will prompt manual 1-click reconnect
+      }
+    };
+
+    const expMs = gdriveTokenExpiresAt ? Date.parse(gdriveTokenExpiresAt) : NaN;
+    if (!Number.isFinite(expMs)) return;
+    const delayMs = expMs - Date.now() - 3 * 60 * 1000;
+    if (delayMs <= 0) {
+      void attemptSilentRefresh();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = setTimeout(() => {
+      if (document.visibilityState === 'visible') {
+        void attemptSilentRefresh();
+      }
+    }, Math.min(delayMs, 2_147_000_000));
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    isShared,
+    storageProvider,
+    gdriveClientId,
+    gdriveTokenExpiresAt,
+    gdriveUserEmail,
+    updateGoogleDriveConfig,
+  ]);
+
+  // Cleanup flush timer on unmount
+  useEffect(() => {
+    return () => {
+      if (ownerFlushTimerRef.current !== null) {
+        clearTimeout(ownerFlushTimerRef.current);
+        ownerFlushTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleSaveSharedCopy = useCallback(() => {
     const savedName = importSharedProjectToLocal();
@@ -1347,17 +1769,36 @@ export default function App() {
                 <strong className="text-slate-700 dark:text-slate-200">{providerLabel}</strong>{' '}
                 storage and automatically sync your workspaces &amp; projects.
               </p>
-              <input
-                type="password"
-                autoFocus
-                value={devicePinInput}
-                onChange={(e) => {
-                  setDevicePinInput(e.target.value);
-                  setDevicePinError(null);
-                }}
-                placeholder="Enter security PIN / passcode..."
-                className="mt-4 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
-              />
+              <div className="relative mt-4 flex items-center">
+                <input
+                  type={showDevicePin ? 'text' : 'password'}
+                  autoFocus
+                  value={devicePinInput}
+                  onChange={(e) => {
+                    setDevicePinInput(e.target.value);
+                    setDevicePinError(null);
+                  }}
+                  placeholder="Enter security PIN / passcode..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-3.5 font-mono text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowDevicePin((v) => !v)}
+                  aria-label={showDevicePin ? 'Hide PIN' : 'Show PIN'}
+                  className="absolute right-2.5 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  {showDevicePin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={deviceRemember}
+                  onChange={(e) => setDeviceRemember(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Remember login on this device (uncheck on public computers)</span>
+              </label>
               {devicePinError && (
                 <p className="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-400">
                   {devicePinError}
@@ -1606,7 +2047,15 @@ export default function App() {
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onEditActiveProject={handleEditActiveProject}
           onOpenShare={() => setShareModalOpen(true)}
-          onOpenStorageSettings={() => setStorageModalOpen(true)}
+          onOpenStorageSettings={() => {
+            setStorageInitialTab(undefined);
+            setStorageModalOpen(true);
+          }}
+          onOpenAccountLogin={() => {
+            setPendingApproveCode(undefined);
+            setAccountInitialTab(undefined);
+            setAccountModalOpen(true);
+          }}
           onRefreshLiveShare={() => void syncLiveSessionFromOrigin(true)}
           onExitSharedView={handleExitSharedView}
           onSaveSharedCopy={handleSaveSharedCopy}
@@ -1618,6 +2067,27 @@ export default function App() {
           showInstallAction={showInstallAction}
           onInstallApp={handleInstallApp}
         />
+
+        {!isShared && needsSessionReauth(getStorageConfig()) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
+            <span className="font-medium">
+              {language === 'bn'
+                ? `${PROVIDER_LABELS[storageProvider]} সেশনের মেয়াদ শেষ বা ক্রেডেনশিয়াল পাওয়া যায়নি। অটো-সিঙ্ক চালু রাখতে আবার লগইন করুন।`
+                : `Your ${PROVIDER_LABELS[storageProvider]} session expired or credentials were not saved. Re-login to resume cloud sync.`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingApproveCode(undefined);
+                setAccountInitialTab('cloud_login');
+                setAccountModalOpen(true);
+              }}
+              className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-amber-700"
+            >
+              {language === 'bn' ? 'আবার লগইন করুন' : 'Re-authenticate'}
+            </button>
+          </div>
+        )}
 
         <main className="relative flex min-h-0 flex-1 overflow-hidden">
           {viewMode === 'diagram' ? (
@@ -1648,9 +2118,47 @@ export default function App() {
 
       <StorageSettingsModal
         open={storageModalOpen && !isShared}
-        onClose={() => setStorageModalOpen(false)}
+        initialTab={storageInitialTab}
+        onClose={() => {
+          setStorageModalOpen(false);
+          setStorageInitialTab(undefined);
+        }}
         onWithSuppressedSync={handleWithSuppressedSync}
       />
+
+      <AccountLoginModal
+        open={accountModalOpen && !isShared}
+        initialTab={accountInitialTab}
+        initialApproveCode={pendingApproveCode}
+        onClose={() => {
+          setAccountModalOpen(false);
+          setPendingApproveCode(undefined);
+          setAccountInitialTab(undefined);
+        }}
+        onOpenStorageSettings={(tab) => {
+          setStorageInitialTab(tab);
+          setStorageModalOpen(true);
+        }}
+        onWithSuppressedSync={handleWithSuppressedSync}
+        onLockAppNow={() => setAppLocked(true)}
+      />
+
+      <WelcomeOnboardingModal
+        open={welcomeOpen && !isShared && !appLocked}
+        onChooseCloudLogin={() => {
+          setWelcomeOpen(false);
+          setAccountInitialTab('cloud_login');
+          setAccountModalOpen(true);
+        }}
+        onChooseDeviceLogin={() => {
+          setWelcomeOpen(false);
+          setAccountInitialTab('device_request');
+          setAccountModalOpen(true);
+        }}
+        onContinueLocal={() => setWelcomeOpen(false)}
+      />
+
+      {appLocked && <AppLockOverlay onUnlocked={() => setAppLocked(false)} />}
 
       <ConfirmDialog
         open={Boolean(confirmState)}

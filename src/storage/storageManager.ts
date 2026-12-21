@@ -27,6 +27,13 @@ export function getStorageAdapter(
   return ADAPTERS[provider] ?? null;
 }
 
+export function isGoogleDriveTokenExpired(config: StorageConfig): boolean {
+  if (!config.gdrive.accessToken?.trim()) return true;
+  if (!config.gdrive.tokenExpiresAt) return false;
+  const exp = Date.parse(config.gdrive.tokenExpiresAt);
+  return Number.isFinite(exp) && Date.now() > exp - 15_000;
+}
+
 export function isProviderConfigured(config: StorageConfig): boolean {
   switch (config.provider) {
     case 'local':
@@ -43,7 +50,9 @@ export function isProviderConfigured(config: StorageConfig): boolean {
       );
     case 'gdrive':
       return Boolean(
-        config.gdrive.clientId.trim() && config.gdrive.accessToken?.trim()
+        config.gdrive.clientId.trim() &&
+          config.gdrive.accessToken?.trim() &&
+          !isGoogleDriveTokenExpired(config)
       );
     case 'custom_api':
       return Boolean(config.customApi.baseUrl.trim() && config.customApi.apiKey.trim());
@@ -52,38 +61,50 @@ export function isProviderConfigured(config: StorageConfig): boolean {
   }
 }
 
+/**
+ * Returns true when the user had a remote provider active, but session credentials are missing
+ * (e.g. rememberCredentials was OFF and the browser restarted) or Google Drive OAuth token expired.
+ */
+export function needsSessionReauth(config: StorageConfig): boolean {
+  if (config.provider === 'local') return false;
+  return !isProviderConfigured(config);
+}
+
 export async function openLiveShareByPointer(
   pointer: LiveSharePointer,
-  passcodeHash?: string
+  passcodeHash?: string,
+  rawPasscode?: string
 ): Promise<OpenLiveShareResult> {
   const adapter = getStorageAdapter(pointer.p);
   if (!adapter) {
     return { ok: false, status: 'error', message: 'Unsupported live share provider.' };
   }
-  return adapter.openShare(pointer, passcodeHash);
+  return adapter.openShare(pointer, passcodeHash, rawPasscode);
 }
 
 export async function openLiveShareByHash(
   rawHash: string,
-  passcodeHash?: string
+  passcodeHash?: string,
+  rawPasscode?: string
 ): Promise<OpenLiveShareResult> {
   const decoded = decodeLiveShareHash(rawHash);
   if (!decoded.ok) {
     return { ok: false, status: 'error', message: decoded.error };
   }
-  return openLiveShareByPointer(decoded.pointer, passcodeHash);
+  return openLiveShareByPointer(decoded.pointer, passcodeHash, rawPasscode);
 }
 
 export async function saveLiveSharedProject(
   pointer: LiveSharePointer,
   project: Project,
-  passcodeHash?: string
+  passcodeHash?: string,
+  rawPasscode?: string
 ): Promise<SaveSharedProjectResult> {
   const adapter = getStorageAdapter(pointer.p);
   if (!adapter) {
     return { ok: false, status: 'error', message: 'Unsupported live share provider.' };
   }
-  return adapter.saveSharedProject(pointer, project, passcodeHash);
+  return adapter.saveSharedProject(pointer, project, passcodeHash, rawPasscode);
 }
 
 export function formatProviderError(err: unknown, fallback = 'Storage operation failed.'): string {

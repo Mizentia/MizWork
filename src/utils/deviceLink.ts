@@ -6,7 +6,13 @@ import type {
   StorageProviderType,
   SupabaseConfig,
 } from '../types/storage';
-import { base64UrlToBytes, bytesToBase64Url, sha256HexFallback } from './crypto';
+import {
+  base64UrlToBytes,
+  bytesToBase64Url,
+  constantTimeEqual,
+  randomBytesSecure,
+  sha256HexFallback,
+} from './crypto';
 
 export type RemoteStorageProvider = Exclude<StorageProviderType, 'local'>;
 
@@ -25,6 +31,8 @@ interface EncryptedEnvelope {
   alg: 'aes-gcm' | 'sha256-ctr';
   p: RemoteStorageProvider;
   exp?: string;
+  it?: number;
+  mv?: 2;
   s: string;
   iv: string;
   ct: string;
@@ -60,13 +68,21 @@ export type UnlockDeviceCodeResult =
     }
   | {
       ok: false;
-      status: 'invalid_format' | 'expired' | 'invalid_passcode';
+      status: 'invalid_format' | 'expired' | 'invalid_passcode' | 'rate_limited';
+      retryAfterSec?: number;
       message: string;
     };
 
 export const DEVICE_LINK_PREFIX = '#device=';
 export const DEVICE_CODE_PREFIX = 'MIZDEV1-';
-const PBKDF2_ITERATIONS = 120_000;
+const LEGACY_PBKDF2_ITERATIONS = 120_000;
+const PBKDF2_ITERATIONS = 210_000;
+const MIN_PIN_LENGTH = 6;
+const PIN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PIN_ATTEMPTS_STORAGE_KEY = 'mizwork-pin-attempts-v1';
+const MAX_FAILED_ATTEMPTS = 5;
+const BASE_LOCKOUT_MS = 30_000;
+
 const VALID_REMOTE_PROVIDERS = new Set<RemoteStorageProvider>([
   'supabase',
   'firebase',
@@ -74,25 +90,106 @@ const VALID_REMOTE_PROVIDERS = new Set<RemoteStorageProvider>([
   'custom_api',
 ]);
 
-function randomBytes(length: number): Uint8Array {
-  const out = new Uint8Array(length);
-  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
-    globalThis.crypto.getRandomValues(out);
-  } else {
-    for (let i = 0; i < length; i += 1) {
-      out[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  return out;
+interface PinAttemptRecord {
+  failures: number;
+  lockedUntil: number;
 }
 
-export function generateDevicePin(digits = 6): string {
-  const bytes = randomBytes(digits);
-  let out = '';
-  for (let i = 0; i < digits; i += 1) {
-    out += String(bytes[i] % 10);
+function readPinAttemptMap(): Record<string, PinAttemptRecord> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(PIN_ATTEMPTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, PinAttemptRecord>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
   }
-  return out;
+}
+
+function writePinAttemptMap(map: Record<string, PinAttemptRecord>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(PIN_ATTEMPTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function pinAttemptKey(code: string): string {
+  return sha256HexFallback(code.slice(0, 128)).slice(0, 16);
+}
+
+export function checkPinRateLimit(code: string): { allowed: true } | { allowed: false; retryAfterSec: number } {
+  const key = pinAttemptKey(code);
+  const map = readPinAttemptMap();
+  const rec = map[key];
+  if (!rec) return { allowed: true };
+  if (rec.lockedUntil > Date.now()) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((rec.lockedUntil - Date.now()) / 1000)),
+    };
+  }
+  return { allowed: true };
+}
+
+function recordPinFailure(code: string): { locked: boolean; retryAfterSec?: number; remainingAttempts: number } {
+  const key = pinAttemptKey(code);
+  const map = readPinAttemptMap();
+  const prev = map[key] ?? { failures: 0, lockedUntil: 0 };
+  const failures = prev.failures + 1;
+  let lockedUntil = 0;
+  if (failures >= MAX_FAILED_ATTEMPTS) {
+    const escalation = Math.min(4, failures - MAX_FAILED_ATTEMPTS + 1);
+    lockedUntil = Date.now() + BASE_LOCKOUT_MS * escalation;
+  }
+  map[key] = { failures, lockedUntil };
+  writePinAttemptMap(map);
+
+  if (lockedUntil > Date.now()) {
+    return {
+      locked: true,
+      retryAfterSec: Math.max(1, Math.ceil((lockedUntil - Date.now()) / 1000)),
+      remainingAttempts: 0,
+    };
+  }
+  return {
+    locked: false,
+    remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - failures),
+  };
+}
+
+function clearPinFailures(code: string): void {
+  const key = pinAttemptKey(code);
+  const map = readPinAttemptMap();
+  if (key in map) {
+    delete map[key];
+    writePinAttemptMap(map);
+  }
+}
+
+/**
+ * Generates a high-entropy 8-character alphanumeric passcode (e.g., "K7M9-P4X2", ~40 bits)
+ * using unambiguous characters and CSPRNG rejection sampling.
+ */
+export function generateDevicePin(length = 8): string {
+  const targetLen = Math.max(MIN_PIN_LENGTH, length);
+  const chars: string[] = [];
+  const alphabetLen = PIN_ALPHABET.length;
+  const maxValid = 256 - (256 % alphabetLen);
+
+  while (chars.length < targetLen) {
+    const buf = randomBytesSecure(targetLen * 2);
+    for (let i = 0; i < buf.length && chars.length < targetLen; i += 1) {
+      if (buf[i] < maxValid) {
+        chars.push(PIN_ALPHABET[buf[i] % alphabetLen]);
+      }
+    }
+  }
+
+  const raw = chars.join('');
+  return raw.length === 8 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
 }
 
 export function isDeviceLinkHash(hash: string): boolean {
@@ -111,24 +208,18 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff === 0;
-}
-
 /**
- * Fallback stream cipher + MAC for non-HTTPS local LAN dev contexts where Web Crypto subtle is unavailable.
+ * Stretched key derivation for non-HTTPS local LAN fallback mode (4096 iterated SHA-256 rounds).
  */
-function fallbackKeystream(passcode: string, saltHex: string, ivHex: string, length: number): Uint8Array {
-  // Stretch key with 2048 iterated SHA-256 rounds so fallback remains fast yet resistant to casual guessing
+function stretchFallbackKey(passcode: string, saltHex: string, rounds = 4096): string {
   let derived = sha256HexFallback(`mizdev-kdf:${saltHex}:${passcode}`);
-  for (let i = 0; i < 2048; i += 1) {
+  for (let i = 0; i < rounds; i += 1) {
     derived = sha256HexFallback(`${derived}:${saltHex}:${i}`);
   }
+  return derived;
+}
+
+function fallbackKeystreamFromDerived(derived: string, ivHex: string, length: number): Uint8Array {
   const stream = new Uint8Array(length);
   let offset = 0;
   let block = 0;
@@ -142,12 +233,27 @@ function fallbackKeystream(passcode: string, saltHex: string, ivHex: string, len
   return stream;
 }
 
-function fallbackMac(passcode: string, saltHex: string, ivHex: string, ctB64: string): string {
+/**
+ * Hardened MAC (v2): derives MAC key from the stretched key so offline brute-force cannot bypass KDF.
+ */
+function fallbackMacV2(derived: string, saltHex: string, ivHex: string, ctB64: string): string {
+  const macKey = sha256HexFallback(`mizdev-mac-v2:${derived}:${saltHex}`);
+  return sha256HexFallback(`${macKey}:${ivHex}:${ctB64}`);
+}
+
+/**
+ * Legacy MAC (v1): kept strictly for decrypting older v1 envelopes generated before hardening.
+ */
+function fallbackMacLegacy(passcode: string, saltHex: string, ivHex: string, ctB64: string): string {
   const macKey = sha256HexFallback(`mizdev-mac:${saltHex}:${passcode}`);
   return sha256HexFallback(`${macKey}:${ivHex}:${ctB64}`);
 }
 
-async function deriveAesKey(passcode: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveAesKey(
+  passcode: string,
+  salt: Uint8Array,
+  iterations = PBKDF2_ITERATIONS
+): Promise<CryptoKey> {
   const subtle = globalThis.crypto.subtle;
   const baseKey = await subtle.importKey(
     'raw',
@@ -160,7 +266,7 @@ async function deriveAesKey(passcode: string, salt: Uint8Array): Promise<CryptoK
     {
       name: 'PBKDF2',
       salt: salt as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: 'SHA-256',
     },
     baseKey,
@@ -170,7 +276,7 @@ async function deriveAesKey(passcode: string, salt: Uint8Array): Promise<CryptoK
   );
 }
 
-function buildPayloadForProvider(
+export function buildPayloadForProvider(
   config: StorageConfig,
   provider: RemoteStorageProvider,
   expiresAt?: string
@@ -257,8 +363,8 @@ export async function createDeviceSyncBundle(
   expiresInMinutes: number | null = 24 * 60
 ): Promise<DeviceSyncBundle> {
   const cleanPass = passcode.trim();
-  if (cleanPass.length < 4) {
-    throw new Error('Use a security PIN or passcode of at least 4 characters.');
+  if (cleanPass.length < MIN_PIN_LENGTH) {
+    throw new Error(`Use a security PIN or passcode of at least ${MIN_PIN_LENGTH} characters.`);
   }
 
   const expiresAt =
@@ -268,13 +374,13 @@ export async function createDeviceSyncBundle(
 
   const payload = buildPayloadForProvider(config, provider, expiresAt);
   const plainBytes = new TextEncoder().encode(JSON.stringify(payload));
-  const salt = randomBytes(16);
-  const iv = randomBytes(12);
+  const salt = randomBytesSecure(16);
+  const iv = randomBytesSecure(12);
 
   let envelope: EncryptedEnvelope;
 
   if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
-    const key = await deriveAesKey(cleanPass, salt);
+    const key = await deriveAesKey(cleanPass, salt, PBKDF2_ITERATIONS);
     const cipherBuf = await globalThis.crypto.subtle.encrypt(
       { name: 'AES-GCM', iv: iv as BufferSource },
       key,
@@ -284,6 +390,7 @@ export async function createDeviceSyncBundle(
       v: 1,
       alg: 'aes-gcm',
       p: provider,
+      it: PBKDF2_ITERATIONS,
       ...(expiresAt ? { exp: expiresAt } : {}),
       s: bytesToBase64Url(salt),
       iv: bytesToBase64Url(iv),
@@ -292,7 +399,8 @@ export async function createDeviceSyncBundle(
   } else {
     const saltHex = bytesToBase64Url(salt);
     const ivHex = bytesToBase64Url(iv);
-    const ks = fallbackKeystream(cleanPass, saltHex, ivHex, plainBytes.length);
+    const derived = stretchFallbackKey(cleanPass, saltHex, 4096);
+    const ks = fallbackKeystreamFromDerived(derived, ivHex, plainBytes.length);
     const ctBytes = new Uint8Array(plainBytes.length);
     for (let i = 0; i < plainBytes.length; i += 1) {
       ctBytes[i] = plainBytes[i] ^ ks[i];
@@ -302,11 +410,13 @@ export async function createDeviceSyncBundle(
       v: 1,
       alg: 'sha256-ctr',
       p: provider,
+      it: 4096,
+      mv: 2,
       ...(expiresAt ? { exp: expiresAt } : {}),
       s: saltHex,
       iv: ivHex,
       ct: ctB64,
-      mac: fallbackMac(cleanPass, saltHex, ivHex, ctB64),
+      mac: fallbackMacV2(derived, saltHex, ivHex, ctB64),
     };
   }
 
@@ -451,6 +561,16 @@ export async function unlockDeviceSyncCode(
     };
   }
 
+  const limit = checkPinRateLimit(inspected.code);
+  if (!limit.allowed) {
+    return {
+      ok: false,
+      status: 'rate_limited',
+      retryAfterSec: limit.retryAfterSec,
+      message: `Too many incorrect attempts. Please wait ${limit.retryAfterSec}s before trying again.`,
+    };
+  }
+
   const env = parseEnvelope(inspected.code);
   if (!env) {
     return {
@@ -474,7 +594,9 @@ export async function unlockDeviceSyncCode(
       const salt = base64UrlToBytes(env.s);
       const iv = base64UrlToBytes(env.iv);
       const ct = base64UrlToBytes(env.ct);
-      const key = await deriveAesKey(cleanPass, salt);
+      const iterations =
+        typeof env.it === 'number' && env.it >= 50_000 ? env.it : LEGACY_PBKDF2_ITERATIONS;
+      const key = await deriveAesKey(cleanPass, salt, iterations);
       const plainBuf = await globalThis.crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: iv as BufferSource },
         key,
@@ -482,14 +604,28 @@ export async function unlockDeviceSyncCode(
       );
       plainJson = new TextDecoder().decode(plainBuf);
     } catch {
+      const fail = recordPinFailure(inspected.code);
+      if (fail.locked) {
+        return {
+          ok: false,
+          status: 'rate_limited',
+          retryAfterSec: fail.retryAfterSec,
+          message: `Too many incorrect PIN attempts. Locked for ${fail.retryAfterSec}s.`,
+        };
+      }
       return {
         ok: false,
         status: 'invalid_passcode',
-        message: 'Incorrect PIN or passcode. Please try again.',
+        message: `Incorrect PIN or passcode (${fail.remainingAttempts} attempt(s) left before cooldown).`,
       };
     }
   } else {
-    const expectedMac = fallbackMac(cleanPass, env.s, env.iv, env.ct);
+    const rounds = typeof env.it === 'number' && env.it >= 2048 ? env.it : 2048;
+    const derived = stretchFallbackKey(cleanPass, env.s, rounds);
+    const expectedMac =
+      env.mv === 2
+        ? fallbackMacV2(derived, env.s, env.iv, env.ct)
+        : fallbackMacLegacy(cleanPass, env.s, env.iv, env.ct);
     const actualMac = env.mac || '';
     if (
       !actualMac ||
@@ -498,14 +634,23 @@ export async function unlockDeviceSyncCode(
         new TextEncoder().encode(actualMac)
       )
     ) {
+      const fail = recordPinFailure(inspected.code);
+      if (fail.locked) {
+        return {
+          ok: false,
+          status: 'rate_limited',
+          retryAfterSec: fail.retryAfterSec,
+          message: `Too many incorrect PIN attempts. Locked for ${fail.retryAfterSec}s.`,
+        };
+      }
       return {
         ok: false,
         status: 'invalid_passcode',
-        message: 'Incorrect PIN or passcode. Please try again.',
+        message: `Incorrect PIN or passcode (${fail.remainingAttempts} attempt(s) left before cooldown).`,
       };
     }
     const ctBytes = base64UrlToBytes(env.ct);
-    const ks = fallbackKeystream(cleanPass, env.s, env.iv, ctBytes.length);
+    const ks = fallbackKeystreamFromDerived(derived, env.iv, ctBytes.length);
     const plainBytes = new Uint8Array(ctBytes.length);
     for (let i = 0; i < ctBytes.length; i += 1) {
       plainBytes[i] = ctBytes[i] ^ ks[i];
@@ -533,6 +678,7 @@ export async function unlockDeviceSyncCode(
         message: 'This device login code has expired. Generate a fresh one from your first device.',
       };
     }
+    clearPinFailures(inspected.code);
     return { ok: true, payload };
   } catch {
     return {

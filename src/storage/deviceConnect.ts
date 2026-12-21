@@ -14,16 +14,43 @@ export interface ConnectDeviceResult {
   message: string;
 }
 
+export interface ConnectDeviceOptions {
+  /** Whether to persist credentials to localStorage (false = sessionStorage only). */
+  rememberCredentials?: boolean;
+}
+
 /**
  * Applies a decrypted DeviceSyncPayload into local storage config, verifies the remote backend,
  * activates it, and automatically pulls & merges existing cloud projects onto this device.
+ * Atomically rolls back to the previous config if verification or initial sync fails.
  */
 export async function connectDeviceFromPayload(
   payload: DeviceSyncPayload,
-  onWithSuppressedSync?: (fn: () => void) => void
+  onWithSuppressedSync?: (fn: () => void) => void,
+  options?: ConnectDeviceOptions
 ): Promise<ConnectDeviceResult> {
   const storage = useStorageStore.getState();
-  storage.setRememberCredentials(true);
+  // Automatically preserve any currently logged-in / configured cloud account BEFORE connecting a new one!
+  if (storage.provider !== 'local') {
+    storage.saveCurrentAccountToProfiles(storage.provider);
+  }
+  storage.saveCurrentAccountToProfiles(payload.provider);
+
+  const previousConfig: StorageConfig = {
+    provider: storage.provider,
+    autoSync: storage.autoSync,
+    rememberCredentials: storage.rememberCredentials,
+    supabase: { ...storage.supabase },
+    firebase: { ...storage.firebase },
+    gdrive: { ...storage.gdrive },
+    customApi: { ...storage.customApi },
+  };
+  const remember =
+    options?.rememberCredentials !== undefined
+      ? options.rememberCredentials
+      : storage.rememberCredentials;
+
+  storage.setRememberCredentials(remember);
 
   if (payload.provider === 'supabase' && payload.supabase) {
     storage.updateSupabaseConfig(payload.supabase);
@@ -51,6 +78,7 @@ export async function connectDeviceFromPayload(
   } else if (payload.provider === 'custom_api' && payload.customApi) {
     storage.updateCustomApiConfig(payload.customApi);
   } else {
+    storage.restoreConfig(previousConfig);
     return {
       ok: false,
       provider: payload.provider,
@@ -63,6 +91,7 @@ export async function connectDeviceFromPayload(
 
   const adapter = getStorageAdapter(payload.provider);
   if (!adapter) {
+    storage.restoreConfig(previousConfig);
     return {
       ok: false,
       provider: payload.provider,
@@ -77,7 +106,7 @@ export async function connectDeviceFromPayload(
   const cfg: StorageConfig = {
     provider: payload.provider,
     autoSync: latest.autoSync,
-    rememberCredentials: true,
+    rememberCredentials: remember,
     supabase: latest.supabase,
     firebase: latest.firebase,
     gdrive: latest.gdrive,
@@ -88,7 +117,8 @@ export async function connectDeviceFromPayload(
   try {
     const testRes = await adapter.testConnection(cfg);
     if (!testRes.ok) {
-      latest.setSyncState('error', testRes.message);
+      useStorageStore.getState().restoreConfig(previousConfig);
+      useStorageStore.getState().setSyncState('error', testRes.message);
       return {
         ok: false,
         provider: payload.provider,
@@ -118,6 +148,7 @@ export async function connectDeviceFromPayload(
     }
 
     useStorageStore.getState().setProvider(payload.provider);
+    useStorageStore.getState().saveCurrentAccountToProfiles(payload.provider);
     useStorageStore.getState().setConnectionVerified(true);
     useStorageStore.getState().setSyncState('synced', null);
 
@@ -134,6 +165,7 @@ export async function connectDeviceFromPayload(
     };
   } catch (err) {
     const msg = formatProviderError(err, 'Could not connect and pull from storage.');
+    useStorageStore.getState().restoreConfig(previousConfig);
     useStorageStore.getState().setSyncState('error', msg);
     return {
       ok: false,

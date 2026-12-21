@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
@@ -17,9 +18,22 @@ import {
   Smartphone,
   Sparkles,
   Upload,
+  UserCheck,
+  XCircle,
 } from 'lucide-react';
 import { useT } from '../i18n/translations';
+import {
+  approveDeviceLoginRequest,
+  denyDeviceLoginRequest,
+  formatApprovalCode,
+  lookupDeviceApprovalRequest,
+  normalizeApprovalCode,
+  startLiveApprovalSession,
+  type LiveApprovalSession,
+  type PendingApprovalRequest,
+} from '../storage/deviceApproval';
 import { connectDeviceFromPayload } from '../storage/deviceConnect';
+import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { StorageConfig, StorageProviderType } from '../types/storage';
 import {
@@ -32,6 +46,7 @@ import {
   type RemoteStorageProvider,
 } from '../utils/deviceLink';
 import { PROVIDER_LABELS } from '../utils/shareLink';
+import { QRScannerModal } from './QRScannerModal';
 
 type DevicePanelMode = 'send' | 'receive';
 type ExpiryOption = '15m' | '24h' | '7d' | 'never';
@@ -59,7 +74,9 @@ export function DeviceLinkPanel({
   onDeviceConnected,
 }: DeviceLinkPanelProps) {
   const addToast = useWorkflowStore((s) => s.addToast);
-  const { t } = useT();
+  const approvalRelayUrl = useStorageStore((s) => s.approvalRelayUrl ?? '');
+  const { language, t } = useT();
+  const isBn = language === 'bn';
 
   const exportProvider: RemoteStorageProvider | null = isRemoteProvider(selectedProvider)
     ? selectedProvider
@@ -70,8 +87,8 @@ export function DeviceLinkPanel({
   const [mode, setMode] = useState<DevicePanelMode>(() => (exportProvider ? 'send' : 'receive'));
 
   // Send (Device 1) state
-  const [sendPin, setSendPin] = useState(() => generateDevicePin(6));
-  const [showSendPin, setShowSendPin] = useState(true);
+  const [sendPin, setSendPin] = useState(() => generateDevicePin(8));
+  const [showSendPin, setShowSendPin] = useState(false);
   const [expiry, setExpiry] = useState<ExpiryOption>('24h');
   const [generating, setGenerating] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -83,12 +100,34 @@ export function DeviceLinkPanel({
   const [receiveInput, setReceiveInput] = useState('');
   const [receivePin, setReceivePin] = useState('');
   const [showReceivePin, setShowReceivePin] = useState(false);
+  const [receiveRemember, setReceiveRemember] = useState(true);
+  const [qrScannerMode, setQrScannerMode] = useState<'receive' | 'approve' | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [receiveFeedback, setReceiveFeedback] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Bidirectional Live QR Approval inside DeviceLinkPanel
+  // 1) Receive tab: Show QR on THIS (new) device so logged-in device can scan & approve
+  const receiveApprovalRef = useRef<LiveApprovalSession | null>(null);
+  const [receiveApprovalSession, setReceiveApprovalSession] = useState<LiveApprovalSession | null>(
+    null
+  );
+  const [receiveApprovalQr, setReceiveApprovalQr] = useState<string | null>(null);
+  const [receiveApprovalWaiting, setReceiveApprovalWaiting] = useState(false);
+
+  // 2) Send tab: Scan new device's QR from THIS (logged-in) device to approve it
+  const [pendingApproveReq, setPendingApproveReq] = useState<PendingApprovalRequest | null>(null);
+  const [approvingScanned, setApprovingScanned] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      receiveApprovalRef.current?.cancel();
+      receiveApprovalRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     setBundle(null);
@@ -187,6 +226,66 @@ export function DeviceLinkPanel({
     }
   };
 
+  const handleStartReceiveApprovalQr = async () => {
+    receiveApprovalRef.current?.cancel();
+    setReceiveFeedback(null);
+    setReceiveApprovalWaiting(true);
+    setReceiveApprovalQr(null);
+    try {
+      const session = await startLiveApprovalSession(approvalRelayUrl);
+      receiveApprovalRef.current = session;
+      setReceiveApprovalSession(session);
+      const qr = await QRCode.toDataURL(session.approveUrl, {
+        width: 200,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      });
+      setReceiveApprovalQr(qr);
+
+      const decision = await session.waitForDecision();
+      if (receiveApprovalRef.current !== session) return;
+      setReceiveApprovalWaiting(false);
+
+      if (decision.status === 'approved') {
+        const res = await connectDeviceFromPayload(decision.payload, onWithSuppressedSync, {
+          rememberCredentials: receiveRemember,
+        });
+        setReceiveFeedback({ ok: res.ok, message: res.message });
+        if (res.ok) {
+          addToast({ message: res.message, type: 'success' });
+          setReceiveApprovalSession(null);
+          setReceiveApprovalQr(null);
+          onDeviceConnected(res.provider, res.needsGoogleSignIn);
+        }
+      } else if (decision.status === 'denied') {
+        setReceiveFeedback({
+          ok: false,
+          message: isBn
+            ? 'অন্য ডিভাইস থেকে অনুরোধটি বাতিল করা হয়েছে।'
+            : 'Login request was denied by your other device.',
+        });
+        setReceiveApprovalSession(null);
+      } else if (decision.status === 'expired') {
+        setReceiveFeedback({
+          ok: false,
+          message: isBn
+            ? 'QR কোডের মেয়াদ শেষ হয়েছে। আবার চেষ্টা করুন।'
+            : 'Approval QR expired. Generate a new one.',
+        });
+        setReceiveApprovalSession(null);
+      } else if (decision.status === 'error') {
+        setReceiveFeedback({ ok: false, message: decision.message });
+      }
+    } catch (err) {
+      setReceiveApprovalWaiting(false);
+      setReceiveFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Could not create approval QR.',
+      });
+    }
+  };
+
   const handleReceiveConnect = async () => {
     if (!receiveInput.trim()) {
       setReceiveFeedback({
@@ -209,7 +308,9 @@ export function DeviceLinkPanel({
         return;
       }
 
-      const res = await connectDeviceFromPayload(unlocked.payload, onWithSuppressedSync);
+      const res = await connectDeviceFromPayload(unlocked.payload, onWithSuppressedSync, {
+        rememberCredentials: receiveRemember,
+      });
       setReceiveFeedback({ ok: res.ok, message: res.message });
       if (res.ok) {
         addToast({ message: res.message, type: 'success' });
@@ -225,7 +326,7 @@ export function DeviceLinkPanel({
   };
 
   return (
-    <div className="space-y-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+    <div className="space-y-4 rounded-2xl border-2 border-violet-300/90 bg-gradient-to-br from-violet-50/95 via-indigo-50/75 to-white p-4 shadow-md ring-1 ring-violet-500/10 dark:border-violet-500/45 dark:bg-gradient-to-br dark:from-violet-950/55 dark:via-indigo-950/40 dark:to-slate-900/95 dark:ring-violet-400/15">
       {/* Header + Send/Receive Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -298,7 +399,7 @@ export function DeviceLinkPanel({
                     <button
                       type="button"
                       onClick={() => {
-                        setSendPin(generateDevicePin(6));
+                        setSendPin(generateDevicePin(8));
                         setBundle(null);
                       }}
                       className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/75"
@@ -315,7 +416,7 @@ export function DeviceLinkPanel({
                         setSendPin(e.target.value);
                         setBundle(null);
                       }}
-                      placeholder="Min 4 chars (e.g., 482915)"
+                      placeholder="Min 6 chars (e.g., K7M9-P4X2)"
                       className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-9 pl-3 font-mono text-xs font-bold tracking-wider text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400"
                     />
                     <button
@@ -369,20 +470,96 @@ export function DeviceLinkPanel({
                   Encrypts your <strong>{PROVIDER_LABELS[exportProvider]}</strong> connection
                   locally with AES-256-GCM before sharing.
                 </p>
-                <button
-                  type="button"
-                  disabled={generating}
-                  onClick={() => void handleGenerateBundle()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
-                >
-                  {generating ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <QrCode className="h-3.5 w-3.5" />
-                  )}
-                  {t('generateLoginKit')}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQrScannerMode('approve')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 shadow-2xs transition hover:bg-indigo-50 dark:border-indigo-700 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    {isBn ? 'নতুন ডিভাইসের QR স্ক্যান করুন' : 'Scan New Device QR'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={() => void handleGenerateBundle()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
+                  >
+                    {generating ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <QrCode className="h-3.5 w-3.5" />
+                    )}
+                    {t('generateLoginKit')}
+                  </button>
+                </div>
               </div>
+
+              {pendingApproveReq && exportProvider && (
+                <div className="space-y-2.5 rounded-2xl border-2 border-indigo-500/70 bg-white p-3.5 shadow-sm dark:border-indigo-500/60 dark:bg-slate-900">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      {pendingApproveReq.deviceName} ·{' '}
+                      <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                        {pendingApproveReq.verificationCode}
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={approvingScanned}
+                        onClick={async () => {
+                          setApprovingScanned(true);
+                          try {
+                            await denyDeviceLoginRequest(pendingApproveReq, approvalRelayUrl);
+                            setPendingApproveReq(null);
+                            addToast({ message: 'Denied login request', type: 'info' });
+                          } finally {
+                            setApprovingScanned(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        <XCircle className="h-3 w-3" />
+                        {isBn ? 'বাতিল' : 'Deny'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={approvingScanned}
+                        onClick={async () => {
+                          setApprovingScanned(true);
+                          try {
+                            await approveDeviceLoginRequest(
+                              pendingApproveReq,
+                              buildConfigForProvider(exportProvider),
+                              exportProvider
+                            );
+                            setPendingApproveReq(null);
+                            addToast({
+                              message: `Approved ${pendingApproveReq.deviceName}!`,
+                              type: 'success',
+                            });
+                          } catch (err) {
+                            setSendError(
+                              err instanceof Error ? err.message : 'Approval failed.'
+                            );
+                          } finally {
+                            setApprovingScanned(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                      >
+                        {approvingScanned ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <UserCheck className="h-3 w-3" />
+                        )}
+                        {isBn ? 'অনুমতি দিন' : 'Approve'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {sendError && (
                 <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
@@ -505,15 +682,26 @@ export function DeviceLinkPanel({
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50/80 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
                       <span>
                         PIN required on new device:{' '}
-                        <strong className="font-mono tracking-wider">{sendPin}</strong>
+                        <strong className="font-mono tracking-wider">
+                          {showSendPin ? sendPin : '•••••••••'}
+                        </strong>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void copyValue(sendPin, 'pin', 'Security PIN')}
-                        className="font-bold underline hover:text-emerald-950 dark:hover:text-emerald-100"
-                      >
-                        {copiedField === 'pin' ? 'PIN Copied' : 'Copy PIN'}
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowSendPin((v) => !v)}
+                          className="font-semibold underline hover:text-emerald-950 dark:hover:text-emerald-100"
+                        >
+                          {showSendPin ? 'Hide' : 'Reveal'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyValue(sendPin, 'pin', 'Security PIN')}
+                          className="font-bold underline hover:text-emerald-950 dark:hover:text-emerald-100"
+                        >
+                          {copiedField === 'pin' ? 'PIN Copied' : 'Copy PIN'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -523,15 +711,70 @@ export function DeviceLinkPanel({
         </div>
       )}
 
-      {/* RECEIVE MODE (No Scan Required) */}
+      {/* RECEIVE MODE (Bidirectional QR Scan + Show QR + Link/Code/File) */}
       {mode === 'receive' && (
         <div className="space-y-3">
+          {/* Bidirectional QR Action Bar */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setQrScannerMode('receive')}
+              className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
+            >
+              <Camera className="h-4 w-4" />
+              <span>{isBn ? 'ক্যামেরা দিয়ে QR স্ক্যান করুন' : 'Scan QR with Camera'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleStartReceiveApprovalQr()}
+              className="flex items-center justify-center gap-2 rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-xs font-bold text-indigo-700 shadow-2xs transition hover:bg-indigo-50 dark:border-indigo-700 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+            >
+              <QrCode className="h-4 w-4" />
+              <span>
+                {isBn
+                  ? 'এই ডিভাইসে QR দেখান (পুরনো ডিভাইস স্ক্যান করবে)'
+                  : 'Show QR Here (Scan from Logged-in Device)'}
+              </span>
+            </button>
+          </div>
+
+          {receiveApprovalSession && receiveApprovalQr && (
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-indigo-200 bg-white p-3.5 sm:flex-row dark:border-indigo-800 dark:bg-slate-900">
+              <div className="shrink-0 rounded-xl bg-white p-2 shadow-xs ring-1 ring-slate-200">
+                <img src={receiveApprovalQr} alt="New Device Approval QR" className="h-32 w-32" />
+              </div>
+              <div className="flex-1 space-y-1.5 text-xs">
+                <p className="font-bold text-slate-900 dark:text-white">
+                  {isBn
+                    ? 'পুরনো ডিভাইস থেকে এই QR স্ক্যান করে অনুমোদন দিন'
+                    : 'Scan this QR from your logged-in device to approve'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Code:{' '}
+                  <strong className="font-mono text-indigo-600 dark:text-indigo-400">
+                    {receiveApprovalSession.approvalCode}
+                  </strong>{' '}
+                  · Verify:{' '}
+                  <strong className="font-mono text-amber-700 dark:text-amber-300">
+                    {receiveApprovalSession.verificationCode}
+                  </strong>
+                </p>
+                {receiveApprovalWaiting && (
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {isBn ? 'অনুমতির জন্য অপেক্ষা করা হচ্ছে...' : 'Waiting for approval...'}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           <div>
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Paste Login Link, Sync Code (MIZDEV1-...), or Import .mizkey File
               </label>
-              <div>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -619,7 +862,12 @@ export function DeviceLinkPanel({
 
             <button
               type="button"
-              disabled={connecting || !receiveInput.trim() || !receivePin.trim()}
+              disabled={
+                connecting ||
+                !receiveInput.trim() ||
+                !receivePin.trim() ||
+                Boolean(inspectedReceive && (!inspectedReceive.ok || inspectedReceive.expired))
+              }
               onClick={() => void handleReceiveConnect()}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
             >
@@ -631,6 +879,16 @@ export function DeviceLinkPanel({
               {t('unlockConnectPull')}
             </button>
           </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={receiveRemember}
+              onChange={(e) => setReceiveRemember(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>Remember credentials on this device (uncheck on shared/public computers)</span>
+          </label>
 
           {receiveFeedback && (
             <div
@@ -650,6 +908,43 @@ export function DeviceLinkPanel({
           )}
         </div>
       )}
+
+      <QRScannerModal
+        open={qrScannerMode !== null}
+        onScan={async (decodedText) => {
+          const activeMode = qrScannerMode;
+          setQrScannerMode(null);
+          if (activeMode === 'approve') {
+            const norm = normalizeApprovalCode(decodedText);
+            if (norm.length >= 6) {
+              const res = await lookupDeviceApprovalRequest(
+                formatApprovalCode(norm),
+                approvalRelayUrl
+              );
+              if (res.ok) {
+                setPendingApproveReq(res.request);
+                setSendError(null);
+              } else {
+                setSendError(res.message);
+              }
+            } else {
+              setSendError(
+                isBn
+                  ? 'এটি নতুন ডিভাইসের Approval QR কোড নয়।'
+                  : 'Not a valid new-device Approval QR code.'
+              );
+            }
+            return;
+          }
+          setReceiveInput(decodedText);
+          setReceiveFeedback(null);
+          addToast({
+            message: 'QR code scanned — enter the security PIN to unlock & connect',
+            type: 'success',
+          });
+        }}
+        onClose={() => setQrScannerMode(null)}
+      />
     </div>
   );
 }

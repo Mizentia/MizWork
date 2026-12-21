@@ -4,6 +4,11 @@ import type {
   StorageProviderType,
 } from '../../types/storage';
 import type { Project, SharePayloadMeta, SharePermissions, Workspace } from '../../types/workflow';
+import {
+  constantTimeEqualStrings,
+  decryptPayloadWithPasscode,
+  type EncryptedPasscodePayload,
+} from '../../utils/crypto';
 import { normalizeImportedProject } from '../../utils/projectValidation';
 import { clampDefaultView, expandSharedProject, sanitizePermissions } from '../../utils/shareLink';
 
@@ -113,6 +118,7 @@ export interface StoredShareEnvelope {
   updatedAt: string;
   accessCount?: number;
   project?: Project | null;
+  encryptedProject?: EncryptedPasscodePayload | null;
 }
 
 export function normalizePermissionsForStorage(perms: SharePermissions): SharePermissions {
@@ -171,12 +177,13 @@ export function isExpiredIso(expiresAt?: string | null): boolean {
   return Number.isFinite(ts) && Date.now() > ts;
 }
 
-export function evaluateEnvelopeForVisitor(
+export async function evaluateEnvelopeForVisitor(
   envelope: StoredShareEnvelope,
   pointer: CloudShareRecord['pointer'],
   passcodeHash: string | undefined,
-  supportsWriteBack: boolean
-): OpenLiveShareResult {
+  supportsWriteBack: boolean,
+  rawPasscode?: string
+): Promise<OpenLiveShareResult> {
   const projectObj =
     envelope.project && typeof envelope.project === 'object'
       ? (envelope.project as unknown as Record<string, unknown>)
@@ -214,7 +221,7 @@ export function evaluateEnvelopeForVisitor(
         message: 'Enter the passcode set by the owner to unlock this project.',
       };
     }
-    if (envelope.passcodeHash !== passcodeHash) {
+    if (!constantTimeEqualStrings(envelope.passcodeHash, passcodeHash)) {
       return {
         ok: false,
         status: 'invalid_passcode',
@@ -224,7 +231,31 @@ export function evaluateEnvelopeForVisitor(
     }
   }
 
-  const normalizedProject = normalizeProjectFromRemote(envelope.project, 'ws-shared', {
+  let rawProjectCandidate: unknown = envelope.project;
+  if (!rawProjectCandidate && envelope.encryptedProject) {
+    if (!rawPasscode?.trim()) {
+      return {
+        ok: false,
+        status: 'passcode_required',
+        projectName,
+        message: 'Enter the passcode set by the owner to decrypt this project.',
+      };
+    }
+    rawProjectCandidate = await decryptPayloadWithPasscode<Project>(
+      envelope.encryptedProject,
+      rawPasscode
+    );
+    if (!rawProjectCandidate) {
+      return {
+        ok: false,
+        status: 'invalid_passcode',
+        projectName,
+        message: 'Incorrect passcode or unable to decrypt shared project.',
+      };
+    }
+  }
+
+  const normalizedProject = normalizeProjectFromRemote(rawProjectCandidate, 'ws-shared', {
     preserveId: true,
     preserveName: true,
     preserveUpdatedAt: true,

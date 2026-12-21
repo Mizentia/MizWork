@@ -1,7 +1,16 @@
 /**
- * Base64URL and SHA-256 helpers shared across live share encoding and decentralized BYOD adapters.
+ * Cryptographic helpers shared across live share encoding, E2E device approval,
+ * passcode-encrypted share payloads, and decentralized BYOD adapters.
  * Includes a pure-TS FIPS 180-4 SHA-256 fallback so hashing works even on non-HTTPS origins.
  */
+
+export interface EncryptedPasscodePayload {
+  v: 1;
+  s: string;
+  iv: string;
+  ct: string;
+  it: number;
+}
 
 export function bytesToBase64Url(bytes: Uint8Array): string {
   const CHUNK_SIZE = 8192;
@@ -24,20 +33,39 @@ export function base64UrlToBytes(str: string): Uint8Array {
   return bytes;
 }
 
-export function generateSecureToken(byteLength = 18): string {
-  const bytes = new Uint8Array(byteLength);
-  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+/**
+ * Cryptographically secure random bytes. Fails closed if Web Crypto CSPRNG is unavailable
+ * (never falls back to predictable Math.random()).
+ */
+export function randomBytesSecure(length: number): Uint8Array {
+  if (typeof globalThis === 'undefined' || !globalThis.crypto?.getRandomValues) {
+    throw new Error('Cryptographically secure random generator (crypto.getRandomValues) is unavailable.');
   }
-  return bytesToBase64Url(bytes);
+  const out = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(out);
+  return out;
+}
+
+export function generateSecureToken(byteLength = 18): string {
+  return bytesToBase64Url(randomBytesSecure(byteLength));
 }
 
 export function generateOwnerSecret(): string {
   return `mzwk_${generateSecureToken(24)}`;
+}
+
+export function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+export function constantTimeEqualStrings(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  return constantTimeEqual(enc.encode(a), enc.encode(b));
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -153,4 +181,203 @@ export async function sha256Hex(input: string): Promise<string> {
     // Fall back to pure-TS implementation if subtle fails in restricted contexts
   }
   return sha256HexFallback(input);
+}
+
+export function hasWebCryptoSubtle(): boolean {
+  return Boolean(typeof globalThis !== 'undefined' && globalThis.crypto?.subtle);
+}
+
+/**
+ * Generates an ephemeral ECDH P-256 keypair for end-to-end encrypted live device approval.
+ * Private keys are non-extractable and stay strictly in memory.
+ */
+export async function generateEcdhKeyPair(): Promise<CryptoKeyPair> {
+  if (!hasWebCryptoSubtle()) {
+    throw new Error('Live encrypted device approval requires HTTPS or localhost (Web Crypto Subtle).');
+  }
+  return globalThis.crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    ['deriveBits']
+  );
+}
+
+export async function exportPublicKeyJwk(publicKey: CryptoKey): Promise<JsonWebKey> {
+  const jwk = await globalThis.crypto.subtle.exportKey('jwk', publicKey);
+  return {
+    kty: jwk.kty,
+    crv: jwk.crv,
+    x: jwk.x,
+    y: jwk.y,
+  };
+}
+
+export async function importPublicKeyJwk(jwk: JsonWebKey): Promise<CryptoKey> {
+  if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.x || !jwk.y) {
+    throw new Error('Invalid peer public key.');
+  }
+  return globalThis.crypto.subtle.importKey(
+    'jwk',
+    { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y },
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    []
+  );
+}
+
+/**
+ * Derives a 256-bit AES-GCM key from an ECDH P-256 shared secret using HKDF-SHA-256.
+ */
+export async function deriveEcdhAesGcmKey(
+  privateKey: CryptoKey,
+  peerPublicKey: CryptoKey,
+  saltText: string,
+  infoText: string
+): Promise<CryptoKey> {
+  const subtle = globalThis.crypto.subtle;
+  const sharedBits = await subtle.deriveBits(
+    { name: 'ECDH', public: peerPublicKey },
+    privateKey,
+    256
+  );
+  const hkdfBase = await subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+  const enc = new TextEncoder();
+  return subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: enc.encode(saltText),
+      info: enc.encode(infoText),
+    },
+    hkdfBase,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function encryptAesGcmJson(
+  key: CryptoKey,
+  data: unknown
+): Promise<{ iv: string; ct: string }> {
+  const iv = randomBytesSecure(12);
+  const plain = new TextEncoder().encode(JSON.stringify(data));
+  const cipher = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    plain as BufferSource
+  );
+  return {
+    iv: bytesToBase64Url(iv),
+    ct: bytesToBase64Url(new Uint8Array(cipher)),
+  };
+}
+
+export async function decryptAesGcmJson<T>(
+  key: CryptoKey,
+  ivB64: string,
+  ctB64: string
+): Promise<T> {
+  const iv = base64UrlToBytes(ivB64);
+  const ct = base64UrlToBytes(ctB64);
+  const plainBuf = await globalThis.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    ct as BufferSource
+  );
+  return JSON.parse(new TextDecoder().decode(plainBuf)) as T;
+}
+
+const SHARE_PBKDF2_ITERATIONS = 150_000;
+
+/**
+ * Encrypts a shared project payload with AES-256-GCM using a PBKDF2-derived key from a passcode.
+ * Prevents passive Network-tab / database inspection from reading passcode-protected Firebase/Drive shares.
+ */
+export async function encryptPayloadWithPasscode(
+  payload: unknown,
+  passcode: string
+): Promise<EncryptedPasscodePayload | null> {
+  const trimmed = passcode.trim();
+  if (!trimmed || !hasWebCryptoSubtle()) return null;
+  const subtle = globalThis.crypto.subtle;
+  const salt = randomBytesSecure(16);
+  const iv = randomBytesSecure(12);
+  const baseKey = await subtle.importKey(
+    'raw',
+    new TextEncoder().encode(trimmed),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  const aesKey = await subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: salt as BufferSource,
+      iterations: SHARE_PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const plain = new TextEncoder().encode(JSON.stringify(payload));
+  const ct = await subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    aesKey,
+    plain as BufferSource
+  );
+  return {
+    v: 1,
+    s: bytesToBase64Url(salt),
+    iv: bytesToBase64Url(iv),
+    ct: bytesToBase64Url(new Uint8Array(ct)),
+    it: SHARE_PBKDF2_ITERATIONS,
+  };
+}
+
+export async function decryptPayloadWithPasscode<T>(
+  encrypted: EncryptedPasscodePayload,
+  passcode: string
+): Promise<T | null> {
+  const trimmed = passcode.trim();
+  if (!trimmed || !hasWebCryptoSubtle()) return null;
+  try {
+    const subtle = globalThis.crypto.subtle;
+    const salt = base64UrlToBytes(encrypted.s);
+    const iv = base64UrlToBytes(encrypted.iv);
+    const ct = base64UrlToBytes(encrypted.ct);
+    const iterations =
+      typeof encrypted.it === 'number' && encrypted.it >= 50_000
+        ? encrypted.it
+        : SHARE_PBKDF2_ITERATIONS;
+    const baseKey = await subtle.importKey(
+      'raw',
+      new TextEncoder().encode(trimmed),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    const aesKey = await subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: salt as BufferSource,
+        iterations,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    const plainBuf = await subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      aesKey,
+      ct as BufferSource
+    );
+    return JSON.parse(new TextDecoder().decode(plainBuf)) as T;
+  } catch {
+    return null;
+  }
 }

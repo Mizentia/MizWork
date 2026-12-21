@@ -2,6 +2,7 @@ import type {
   CloudShareRecord,
   ConnectionTestResult,
   CreateCloudShareInput,
+  DeviceSessionRecord,
   LiveSharePointer,
   OpenLiveShareResult,
   SaveSharedProjectResult,
@@ -9,14 +10,15 @@ import type {
   StorageProviderAdapter,
   UpdateCloudShareInput,
 } from '../../types/storage';
-import type { Project } from '../../types/workflow';
-import { generateSecureToken } from '../../utils/crypto';
+import type { Project, Workspace } from '../../types/workflow';
+import { encryptPayloadWithPasscode, generateSecureToken } from '../../utils/crypto';
 import { sanitizePermissions } from '../../utils/shareLink';
 import {
   buildPointerForProvider,
   evaluateEnvelopeForVisitor,
   normalizePermissionsForStorage,
   normalizeProjectFromRemote,
+  normalizeWorkspacesFromRemote,
   type StoredShareEnvelope,
 } from './sharedHelpers';
 
@@ -27,6 +29,7 @@ interface GoogleGsiWindow extends Window {
         initTokenClient: (cfg: {
           client_id: string;
           scope: string;
+          hint?: string;
           callback: (resp: {
             access_token?: string;
             expires_in?: number;
@@ -35,8 +38,9 @@ interface GoogleGsiWindow extends Window {
           }) => void;
           error_callback?: (err: { type?: string; message?: string }) => void;
         }) => {
-          requestAccessToken: (opts?: { prompt?: string }) => void;
+          requestAccessToken: (opts?: { prompt?: string; hint?: string }) => void;
         };
+        revoke?: (accessToken: string, done?: () => void) => void;
       };
     };
   };
@@ -103,7 +107,8 @@ function loadGoogleIdentityScript(): Promise<void> {
 }
 
 export async function requestGoogleDriveOAuthToken(
-  clientId: string
+  clientId: string,
+  options?: { silent?: boolean; loginHint?: string }
 ): Promise<{ accessToken: string; expiresAt: string; userEmail?: string }> {
   const trimmedId = clientId.trim();
   if (!trimmedId) {
@@ -117,31 +122,63 @@ export async function requestGoogleDriveOAuthToken(
     throw new Error('Google Identity OAuth client did not initialize.');
   }
 
+  const isSilent = Boolean(options?.silent);
+  const timeoutMs = isSilent ? 12_000 : 180_000;
+
   const tokenResp = await new Promise<{ accessToken: string; expiresAt: string }>(
     (resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(
+            new Error(
+              isSilent
+                ? 'Silent Google token refresh timed out. Please sign in again.'
+                : 'Google OAuth sign-in timed out or popup was closed.'
+            )
+          );
+        }
+      }, timeoutMs);
+
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
+
       const client = oauth2.initTokenClient({
         client_id: trimmedId,
         scope: DRIVE_SCOPE,
+        ...(options?.loginHint ? { hint: options.loginHint } : {}),
         callback: (resp) => {
-          if (resp.error || !resp.access_token) {
-            reject(
-              new Error(
-                resp.error_description || resp.error || 'Google OAuth sign-in cancelled.'
-              )
-            );
-            return;
-          }
-          const expiresSec = typeof resp.expires_in === 'number' ? resp.expires_in : 3500;
-          resolve({
-            accessToken: resp.access_token,
-            expiresAt: new Date(Date.now() + expiresSec * 1000).toISOString(),
+          finish(() => {
+            if (resp.error || !resp.access_token) {
+              reject(
+                new Error(
+                  resp.error_description || resp.error || 'Google OAuth sign-in cancelled.'
+                )
+              );
+              return;
+            }
+            const expiresSec = typeof resp.expires_in === 'number' ? resp.expires_in : 3500;
+            resolve({
+              accessToken: resp.access_token,
+              expiresAt: new Date(Date.now() + expiresSec * 1000).toISOString(),
+            });
           });
         },
         error_callback: (err) => {
-          reject(new Error(err.message || err.type || 'Google OAuth popup failed.'));
+          finish(() => {
+            reject(new Error(err.message || err.type || 'Google OAuth popup failed.'));
+          });
         },
       });
-      client.requestAccessToken({ prompt: 'consent' });
+      client.requestAccessToken({
+        prompt: isSilent ? '' : 'select_account',
+        ...(options?.loginHint ? { hint: options.loginHint } : {}),
+      });
     }
   );
 
@@ -165,6 +202,30 @@ export async function requestGoogleDriveOAuthToken(
     expiresAt: tokenResp.expiresAt,
     userEmail,
   };
+}
+
+/**
+ * Revokes a Google Drive OAuth access token with Google so sign-out actually invalidates the session.
+ */
+export async function revokeGoogleDriveToken(accessToken?: string): Promise<void> {
+  const token = accessToken?.trim();
+  if (!token) return;
+  try {
+    const win = typeof window !== 'undefined' ? (window as GoogleGsiWindow) : undefined;
+    if (win?.google?.accounts?.oauth2?.revoke) {
+      await new Promise<void>((resolve) => {
+        win.google?.accounts?.oauth2?.revoke?.(token, () => resolve());
+        setTimeout(resolve, 2500);
+      });
+      return;
+    }
+    await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    }).catch(() => {});
+  } catch {
+    // Best-effort revocation
+  }
 }
 
 function getDriveAccessToken(config: StorageConfig): string {
@@ -540,6 +601,106 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   },
 
+  async listWorkspaces(config: StorageConfig): Promise<Workspace[]> {
+    const accessToken = getDriveAccessToken(config);
+    const folderId = await ensureMizWorkFolder(config, accessToken);
+    const files = await listFolderFiles(folderId, accessToken);
+    const wsFile = files.find((f) => f.appProperties?.mizworkKind === 'workspaces');
+    if (!wsFile) return [];
+    try {
+      const raw = await downloadDriveFileJson<unknown>(wsFile.id, accessToken);
+      return normalizeWorkspacesFromRemote(raw);
+    } catch {
+      return [];
+    }
+  },
+
+  async saveWorkspaces(config: StorageConfig, workspaces: Workspace[]): Promise<void> {
+    const accessToken = getDriveAccessToken(config);
+    const folderId = await ensureMizWorkFolder(config, accessToken);
+    const files = await listFolderFiles(folderId, accessToken);
+    const existing = files.find((f) => f.appProperties?.mizworkKind === 'workspaces');
+
+    const metadata: Record<string, unknown> = {
+      name: 'mizwork-workspaces.json',
+      appProperties: {
+        mizworkKind: 'workspaces',
+      },
+      ...(!existing ? { mimeType: 'application/json', parents: [folderId] } : {}),
+    };
+
+    await uploadMultipartJson(accessToken, metadata, workspaces, existing?.id);
+  },
+
+  async listDevices(config: StorageConfig): Promise<DeviceSessionRecord[]> {
+    const accessToken = getDriveAccessToken(config);
+    const folderId = await ensureMizWorkFolder(config, accessToken);
+    const files = await listFolderFiles(folderId, accessToken);
+    const devFile = files.find((f) => f.appProperties?.mizworkKind === 'devices');
+    if (!devFile) return [];
+    try {
+      const raw = await downloadDriveFileJson<unknown>(devFile.id, accessToken);
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((d): d is DeviceSessionRecord => Boolean(d && typeof (d as DeviceSessionRecord).deviceId === 'string'))
+        .sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt));
+    } catch {
+      return [];
+    }
+  },
+
+  async upsertDevice(config: StorageConfig, device: DeviceSessionRecord): Promise<void> {
+    const accessToken = getDriveAccessToken(config);
+    const folderId = await ensureMizWorkFolder(config, accessToken);
+    const files = await listFolderFiles(folderId, accessToken);
+    const existing = files.find((f) => f.appProperties?.mizworkKind === 'devices');
+    let list: DeviceSessionRecord[] = [];
+    if (existing) {
+      try {
+        const raw = await downloadDriveFileJson<unknown>(existing.id, accessToken);
+        if (Array.isArray(raw)) list = raw as DeviceSessionRecord[];
+      } catch {
+        list = [];
+      }
+    }
+    const idx = list.findIndex((d) => d.deviceId === device.deviceId);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...device, revoked: list[idx].revoked || device.revoked };
+    } else {
+      list.push(device);
+    }
+    const metadata: Record<string, unknown> = {
+      name: 'mizwork-devices.json',
+      appProperties: { mizworkKind: 'devices' },
+      ...(!existing ? { mimeType: 'application/json', parents: [folderId] } : {}),
+    };
+    await uploadMultipartJson(accessToken, metadata, list, existing?.id);
+  },
+
+  async revokeDevice(config: StorageConfig, deviceId: string): Promise<void> {
+    const accessToken = getDriveAccessToken(config);
+    const folderId = await ensureMizWorkFolder(config, accessToken);
+    const files = await listFolderFiles(folderId, accessToken);
+    const existing = files.find((f) => f.appProperties?.mizworkKind === 'devices');
+    if (!existing) return;
+    let list: DeviceSessionRecord[] = [];
+    try {
+      const raw = await downloadDriveFileJson<unknown>(existing.id, accessToken);
+      if (Array.isArray(raw)) list = raw as DeviceSessionRecord[];
+    } catch {
+      return;
+    }
+    const next = list.map((d) =>
+      d.deviceId === deviceId ? { ...d, revoked: true, lastSeenAt: new Date().toISOString() } : d
+    );
+    await uploadMultipartJson(
+      accessToken,
+      { name: existing.name, appProperties: existing.appProperties },
+      next,
+      existing.id
+    );
+  },
+
   async saveProject(config: StorageConfig, project: Project): Promise<void> {
     const accessToken = getDriveAccessToken(config);
     const folderId = await ensureMizWorkFolder(config, accessToken);
@@ -576,7 +737,7 @@ export const googleDriveAdapter: StorageProviderAdapter = {
     await Promise.allSettled(
       shareFiles.map(async (file) => {
         const env = await downloadDriveFileJson<StoredShareEnvelope>(file.id, accessToken);
-        if (!env || env.revoked) return;
+        if (!env || env.revoked || env.encryptedProject) return;
         const updatedEnv: StoredShareEnvelope = {
           ...env,
           updatedAt: new Date().toISOString(),
@@ -625,6 +786,10 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       allowLiveWriteBack: false,
     };
 
+    const encryptedProject = input.rawPasscode?.trim()
+      ? await encryptPayloadWithPasscode(input.project, input.rawPasscode)
+      : null;
+
     const envelope: StoredShareEnvelope = {
       token,
       projectId: input.project.id,
@@ -636,7 +801,7 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       createdAt: now,
       updatedAt: now,
       accessCount: 0,
-      project: input.project,
+      ...(encryptedProject ? { project: null, encryptedProject } : { project: input.project }),
     };
 
     const uploaded = await uploadMultipartJson(
@@ -772,7 +937,11 @@ export const googleDriveAdapter: StorageProviderAdapter = {
     });
   },
 
-  async openShare(pointer: LiveSharePointer, passcodeHash?: string): Promise<OpenLiveShareResult> {
+  async openShare(
+    pointer: LiveSharePointer,
+    passcodeHash?: string,
+    rawPasscode?: string
+  ): Promise<OpenLiveShareResult> {
     if (pointer.p !== 'gdrive') {
       return { ok: false, status: 'error', message: 'Invalid Google Drive live share pointer.' };
     }
@@ -812,7 +981,7 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       }
 
       const envelope = JSON.parse(rawText) as StoredShareEnvelope;
-      return evaluateEnvelopeForVisitor(envelope, pointer, passcodeHash, false);
+      return await evaluateEnvelopeForVisitor(envelope, pointer, passcodeHash, false, rawPasscode);
     } catch (err) {
       return {
         ok: false,

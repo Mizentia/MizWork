@@ -2,6 +2,7 @@ import type {
   CloudShareRecord,
   ConnectionTestResult,
   CreateCloudShareInput,
+  DeviceSessionRecord,
   LiveSharePointer,
   OpenLiveShareResult,
   SaveSharedProjectResult,
@@ -10,7 +11,7 @@ import type {
   UpdateCloudShareInput,
 } from '../../types/storage';
 import type { Project, Workspace } from '../../types/workflow';
-import { generateSecureToken, sha256Hex } from '../../utils/crypto';
+import { encryptPayloadWithPasscode, generateSecureToken, sha256Hex } from '../../utils/crypto';
 import { sanitizePermissions } from '../../utils/shareLink';
 import {
   buildPointerForProvider,
@@ -263,6 +264,43 @@ export const firebaseAdapter: StorageProviderAdapter = {
     }
   },
 
+  async listDevices(config: StorageConfig): Promise<DeviceSessionRecord[]> {
+    const { url, ownerHash, authToken } = await getFirebaseOwnerContext(config);
+    const res = await rtdbRequest<Record<string, DeviceSessionRecord>>(
+      'GET',
+      url,
+      `mizwork/owners/${ownerHash}/devices`,
+      undefined,
+      authToken
+    );
+    if (!res.ok || !res.data || typeof res.data !== 'object') return [];
+    return Object.values(res.data)
+      .filter((d): d is DeviceSessionRecord => Boolean(d && typeof d.deviceId === 'string'))
+      .sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt));
+  },
+
+  async upsertDevice(config: StorageConfig, device: DeviceSessionRecord): Promise<void> {
+    const { url, ownerHash, authToken } = await getFirebaseOwnerContext(config);
+    await rtdbRequest(
+      'PUT',
+      url,
+      `mizwork/owners/${ownerHash}/devices/${encodeURIComponent(device.deviceId)}`,
+      device,
+      authToken
+    );
+  },
+
+  async revokeDevice(config: StorageConfig, deviceId: string): Promise<void> {
+    const { url, ownerHash, authToken } = await getFirebaseOwnerContext(config);
+    await rtdbRequest(
+      'PATCH',
+      url,
+      `mizwork/owners/${ownerHash}/devices/${encodeURIComponent(deviceId)}`,
+      { revoked: true, lastSeenAt: new Date().toISOString() },
+      authToken
+    );
+  },
+
   async saveProject(config: StorageConfig, project: Project): Promise<void> {
     const { url, ownerHash, authToken } = await getFirebaseOwnerContext(config);
     const stamped: Project = {
@@ -291,7 +329,7 @@ export const firebaseAdapter: StorageProviderAdapter = {
     if (idxRes.ok && idxRes.data) {
       await Promise.allSettled(
         Object.values(idxRes.data)
-          .filter((rec) => !rec.revoked)
+          .filter((rec) => !rec.revoked && !rec.hasPasscode)
           .map((rec) =>
             rtdbRequest(
               'PATCH',
@@ -347,6 +385,10 @@ export const firebaseAdapter: StorageProviderAdapter = {
     const now = new Date().toISOString();
     const perms = normalizePermissionsForStorage(input.permissions);
 
+    const encryptedProject = input.rawPasscode?.trim()
+      ? await encryptPayloadWithPasscode(input.project, input.rawPasscode)
+      : null;
+
     const envelope: StoredShareEnvelope = {
       token,
       projectId: input.project.id,
@@ -358,7 +400,7 @@ export const firebaseAdapter: StorageProviderAdapter = {
       createdAt: now,
       updatedAt: now,
       accessCount: 0,
-      project: input.project,
+      ...(encryptedProject ? { project: null, encryptedProject } : { project: input.project }),
     };
 
     const sharePut = await rtdbRequest('PUT', url, `mizwork/shares/${token}`, envelope, authToken);
@@ -516,7 +558,11 @@ export const firebaseAdapter: StorageProviderAdapter = {
     );
   },
 
-  async openShare(pointer: LiveSharePointer, passcodeHash?: string): Promise<OpenLiveShareResult> {
+  async openShare(
+    pointer: LiveSharePointer,
+    passcodeHash?: string,
+    rawPasscode?: string
+  ): Promise<OpenLiveShareResult> {
     if (pointer.p !== 'firebase') {
       return { ok: false, status: 'error', message: 'Invalid Firebase live share pointer.' };
     }
@@ -547,7 +593,7 @@ export const firebaseAdapter: StorageProviderAdapter = {
           message: 'Share link was not found or has been deleted.',
         };
       }
-      return evaluateEnvelopeForVisitor(res.data, pointer, passcodeHash, true);
+      return await evaluateEnvelopeForVisitor(res.data, pointer, passcodeHash, true, rawPasscode);
     } catch (err) {
       return {
         ok: false,
@@ -560,12 +606,13 @@ export const firebaseAdapter: StorageProviderAdapter = {
   async saveSharedProject(
     pointer: LiveSharePointer,
     project: Project,
-    passcodeHash?: string
+    passcodeHash?: string,
+    rawPasscode?: string
   ): Promise<SaveSharedProjectResult> {
     if (pointer.p !== 'firebase') {
       return { ok: false, status: 'error', message: 'Invalid Firebase live share pointer.' };
     }
-    const verify = await this.openShare(pointer, passcodeHash);
+    const verify = await this.openShare(pointer, passcodeHash, rawPasscode);
     if (!verify.ok) {
       return {
         ok: false,
