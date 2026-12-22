@@ -903,36 +903,42 @@ export function TopBar({
         </div>
       )}
 
-      {/* Mobile / Compact Collapsible Search & Filter Bar */}
+      {/* Mobile / Compact Single-Line Search & Filter Bar */}
       {perms.showSearchAndFilters && mobileFiltersOpen && (
-        <div className="space-y-2 border-t border-slate-100 px-3 py-2.5 @[1060px]/topbar:hidden dark:border-slate-800">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search cards, subtasks, tags..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-8 text-xs text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+        <div className="border-t border-slate-200/80 bg-slate-50/85 px-2 py-1.5 @[540px]/topbar:px-3 @[768px]/topbar:px-4 @[1060px]/topbar:hidden dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {/* Compact Search Input */}
+            <div className="relative w-36 shrink-0 @[480px]/topbar:w-44 @[768px]/topbar:w-52">
+              <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={language === 'bn' ? 'কার্ড খুঁজুন...' : 'Search cards...'}
+                className="h-7 w-full rounded-lg border border-slate-200/90 bg-white pr-6 pl-7 text-[11px] text-slate-800 shadow-2xs outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:ring-indigo-400/20"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-slate-400 transition hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
+            {/* Compact Filter Selects */}
             <select
               value={statusFilter}
               aria-label="Mobile status filter"
               onChange={(e) => setStatusFilter(e.target.value as TaskStatus | 'all')}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className={`h-7 shrink-0 rounded-lg border px-2 text-[11px] font-medium outline-none transition ${
+                statusFilter !== 'all'
+                  ? 'border-indigo-300 bg-indigo-50/90 text-indigo-700 dark:border-indigo-500/60 dark:bg-indigo-950/60 dark:text-indigo-300'
+                  : 'border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:border-slate-600'
+              }`}
             >
               <option value="all">{t('allStatus')}</option>
               <option value="todo">{STATUS_LABELS_I18N[language].todo}</option>
@@ -945,7 +951,11 @@ export function TopBar({
               value={priorityFilter}
               aria-label="Mobile priority filter"
               onChange={(e) => setPriorityFilter(e.target.value as PriorityFilter)}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className={`h-7 shrink-0 rounded-lg border px-2 text-[11px] font-medium outline-none transition ${
+                priorityFilter !== 'all'
+                  ? 'border-indigo-300 bg-indigo-50/90 text-indigo-700 dark:border-indigo-500/60 dark:bg-indigo-950/60 dark:text-indigo-300'
+                  : 'border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:border-slate-600'
+              }`}
             >
               <option value="all">{t('allPriority')}</option>
               <option value="urgent">{PRIORITY_LABELS_I18N[language].urgent}</option>
@@ -958,7 +968,11 @@ export function TopBar({
               value={cardTypeFilter}
               aria-label="Mobile card type filter"
               onChange={(e) => setCardTypeFilter(e.target.value as CardTypeFilter)}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className={`h-7 shrink-0 rounded-lg border px-2 text-[11px] font-medium outline-none transition ${
+                cardTypeFilter !== 'all'
+                  ? 'border-indigo-300 bg-indigo-50/90 text-indigo-700 dark:border-indigo-500/60 dark:bg-indigo-950/60 dark:text-indigo-300'
+                  : 'border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:border-slate-600'
+              }`}
             >
               <option value="all">{t('allTypes')}</option>
               {CARD_TEMPLATE_LIST.map((tpl) => (
@@ -967,71 +981,76 @@ export function TopBar({
                 </option>
               ))}
             </select>
-          </div>
 
-          {hasActiveFilter && (
-            <div className="flex justify-end">
+            {hasActiveFilter && (
               <button
                 type="button"
                 onClick={clearFilters}
-                className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400"
+                title={language === 'bn' ? 'সব ফিল্টার রিসেট করুন' : 'Reset all filters'}
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[11px] font-semibold whitespace-nowrap text-indigo-600 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/70"
               >
-                {language === 'bn' ? 'সব ফিল্টার রিসেট করুন' : 'Reset all filters'}
+                <X className="h-3 w-3" />
+                <span>{language === 'bn' ? 'রিসেট' : 'Reset'}</span>
+              </button>
+            )}
+
+            {/* Compact Quick Actions (only showing controls hidden from the top bar) */}
+            <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
+              <span
+                className="mr-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-slate-700/80"
+                aria-hidden="true"
+              />
+              {canUndoRedo && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => undo()}
+                    disabled={!canUndo}
+                    title="Undo (Ctrl+Z)"
+                    aria-label="Undo"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white text-slate-600 transition hover:border-indigo-300 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-35 @[780px]/topbar:hidden dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => redo()}
+                    disabled={!canRedo}
+                    title="Redo (Ctrl+Shift+Z)"
+                    aria-label="Redo"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white text-slate-600 transition hover:border-indigo-300 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-35 @[780px]/topbar:hidden dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileFiltersOpen(false);
+                  onOpenCommandPalette();
+                }}
+                title="Command Palette (Ctrl+K)"
+                aria-label="Open command palette"
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 text-[11px] font-semibold whitespace-nowrap text-slate-600 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300"
+              >
+                <Command className="h-3 w-3" />
+                <span>K</span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white text-slate-600 transition hover:border-indigo-300 hover:text-indigo-600 @[820px]/topbar:hidden dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300"
+              >
+                {isFullscreen ? (
+                  <Minimize className="h-3.5 w-3.5 text-indigo-500" />
+                ) : (
+                  <Maximize className="h-3.5 w-3.5" />
+                )}
               </button>
             </div>
-          )}
-
-          {/* Mobile / Compact Quick Actions (Undo / Redo / Command Palette / Fullscreen) */}
-          <div
-            className={`grid gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800 ${
-              canUndoRedo ? 'grid-cols-4' : 'grid-cols-2'
-            }`}
-          >
-            {canUndoRedo && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => undo()}
-                  disabled={!canUndo}
-                  className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                  <span>Undo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => redo()}
-                  disabled={!canRedo}
-                  className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                >
-                  <Redo2 className="h-3.5 w-3.5" />
-                  <span>Redo</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileFiltersOpen(false);
-                onOpenCommandPalette();
-              }}
-              className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              <Command className="h-3.5 w-3.5" />
-              <span>Menu</span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleFullscreen}
-              className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              {isFullscreen ? (
-                <Minimize className="h-3.5 w-3.5 text-indigo-500" />
-              ) : (
-                <Maximize className="h-3.5 w-3.5" />
-              )}
-              <span>{isFullscreen ? 'Exit' : 'Full'}</span>
-            </button>
           </div>
         </div>
       )}
