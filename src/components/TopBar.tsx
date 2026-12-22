@@ -108,6 +108,8 @@ export function TopBar({
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const transferMenuRef = useRef<HTMLDivElement>(null);
+  const filterToggleRef = useRef<HTMLButtonElement>(null);
+  const filterBarRef = useRef<HTMLDivElement>(null);
 
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [transferMenuOpen, setTransferMenuOpen] = useState(false);
@@ -203,6 +205,77 @@ export function TopBar({
       window.removeEventListener('keydown', handleEsc);
     };
   }, [transferMenuOpen]);
+
+  useEffect(() => {
+    if (!mobileFiltersOpen) return;
+
+    const IDLE_AUTO_HIDE_MS = 7000;
+    let idleTimer: number | null = null;
+
+    const clearIdleTimer = () => {
+      if (idleTimer !== null) {
+        window.clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+
+    const scheduleAutoHide = () => {
+      clearIdleTimer();
+      idleTimer = window.setTimeout(() => {
+        setMobileFiltersOpen(false);
+      }, IDLE_AUTO_HIDE_MS);
+    };
+
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (filterBarRef.current?.contains(target) || filterToggleRef.current?.contains(target)) {
+        scheduleAutoHide();
+        return;
+      }
+      setMobileFiltersOpen(false);
+    };
+
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileFiltersOpen(false);
+      }
+    };
+
+    const barEl = filterBarRef.current;
+    const handleBarActivity = () => {
+      scheduleAutoHide();
+    };
+
+    scheduleAutoHide();
+    window.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    window.addEventListener('keydown', handleEsc);
+
+    if (barEl) {
+      barEl.addEventListener('input', handleBarActivity);
+      barEl.addEventListener('change', handleBarActivity);
+      barEl.addEventListener('keydown', handleBarActivity);
+      barEl.addEventListener('pointermove', handleBarActivity);
+      barEl.addEventListener('touchstart', handleBarActivity, { passive: true });
+      barEl.addEventListener('scroll', handleBarActivity, true);
+      barEl.addEventListener('focusin', handleBarActivity);
+    }
+
+    return () => {
+      clearIdleTimer();
+      window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      window.removeEventListener('keydown', handleEsc);
+      if (barEl) {
+        barEl.removeEventListener('input', handleBarActivity);
+        barEl.removeEventListener('change', handleBarActivity);
+        barEl.removeEventListener('keydown', handleBarActivity);
+        barEl.removeEventListener('pointermove', handleBarActivity);
+        barEl.removeEventListener('touchstart', handleBarActivity);
+        barEl.removeEventListener('scroll', handleBarActivity, true);
+        barEl.removeEventListener('focusin', handleBarActivity);
+      }
+    };
+  }, [mobileFiltersOpen]);
 
   const handleExportJson = () => {
     setTransferMenuOpen(false);
@@ -512,6 +585,7 @@ export function TopBar({
           {/* Compact / Mobile Search & Filter Toggle */}
           {perms.showSearchAndFilters && (
             <button
+              ref={filterToggleRef}
               type="button"
               onClick={() => setMobileFiltersOpen((v) => !v)}
               title="Search & Filter"
@@ -905,7 +979,10 @@ export function TopBar({
 
       {/* Mobile / Compact Single-Line Search & Filter Bar */}
       {perms.showSearchAndFilters && mobileFiltersOpen && (
-        <div className="border-t border-slate-200/80 bg-slate-50/85 px-2 py-1.5 @[540px]/topbar:px-3 @[768px]/topbar:px-4 @[1060px]/topbar:hidden dark:border-slate-800 dark:bg-slate-900/95">
+        <div
+          ref={filterBarRef}
+          className="border-t border-slate-200/80 bg-slate-50/85 px-2 py-1.5 @[540px]/topbar:px-3 @[768px]/topbar:px-4 @[1060px]/topbar:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        >
           <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {/* Compact Search Input */}
             <div className="relative w-36 shrink-0 @[480px]/topbar:w-44 @[768px]/topbar:w-52">
