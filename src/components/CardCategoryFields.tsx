@@ -470,46 +470,48 @@ export function CardCategoryFields({
 
       {data.cardType === 'note' && (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Note Tone / Style
-              </label>
-              <div className="grid grid-cols-4 gap-1">
-                {(['info', 'tip', 'warning', 'spec'] as NoteTone[]).map((tone) => {
-                  const meta = NOTE_TONE_META[tone];
-                  const ToneIcon = NOTE_TONE_ICONS[tone];
-                  const active = (data.noteTone ?? 'info') === tone;
-                  return (
-                    <button
-                      key={tone}
-                      type="button"
-                      onClick={() => onPatch({ noteTone: tone })}
-                      className={`flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-semibold transition ${
-                        active
-                          ? `${meta.badge} border-current shadow-xs`
-                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      <ToneIcon className="h-3 w-3 shrink-0" />
-                      <span>{meta.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="@container/notetone">
+            <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {tr('Note Tone / Style')}
+            </label>
+            <div className="grid grid-cols-5 gap-1.5">
+              {(['info', 'tip', 'warning', 'spec'] as NoteTone[]).map((tone) => {
+                const meta = NOTE_TONE_META[tone];
+                const ToneIcon = NOTE_TONE_ICONS[tone];
+                const active = (data.noteTone ?? 'info') === tone;
+                return (
+                  <button
+                    key={tone}
+                    type="button"
+                    onClick={() => onPatch({ noteTone: tone })}
+                    title={tr(meta.label)}
+                    className={`flex min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl border px-1 py-1.5 text-[10px] leading-tight font-semibold transition @[420px]/notetone:flex-row @[420px]/notetone:gap-1 @[420px]/notetone:px-2 @[420px]/notetone:text-[11px] ${
+                      active
+                        ? `${meta.badge} border-current shadow-xs`
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <ToneIcon className="h-3.5 w-3.5 shrink-0 @[420px]/notetone:h-3 @[420px]/notetone:w-3" />
+                    <span className="max-w-full truncate">{tr(meta.label)}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => onPatch({ pinned: !data.pinned })}
+                title={data.pinned ? tr('Pinned') : tr('Pin')}
+                className={`flex min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl border px-1 py-1.5 text-[10px] leading-tight font-semibold transition @[420px]/notetone:flex-row @[420px]/notetone:gap-1 @[420px]/notetone:px-2 @[420px]/notetone:text-[11px] ${
+                  data.pinned
+                    ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Pin className="h-3.5 w-3.5 shrink-0 @[420px]/notetone:h-3 @[420px]/notetone:w-3" />
+                <span className="max-w-full truncate">
+                  {data.pinned ? tr('Pinned') : tr('Pin')}
+                </span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onPatch({ pinned: !data.pinned })}
-              className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-                data.pinned
-                  ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-              }`}
-            >
-              <Pin className="h-3.5 w-3.5" />
-              <span>{data.pinned ? tr('Pinned') : tr('Pin')}</span>
-            </button>
           </div>
           {descriptionField(5)}
           {statusSelect('Doc Status')}

@@ -235,14 +235,48 @@ const EXACT_TOAST_BN: Record<string, string> = {
   'Live share link permanently deleted': 'লাইভ শেয়ার লিংক স্থায়ীভাবে মুছে ফেলা হয়েছে',
   'Updated live permissions without changing the link URL': 'লিংক না বদলেই লাইভ পারমিশন আপডেট হয়েছে',
   'Auto-layout applied': 'অটো-লেআউট সম্পন্ন হয়েছে',
+  'Arranged left-to-right': 'বাম থেকে ডানে সাজানো হয়েছে',
+  'Arranged top-to-bottom': 'উপর থেকে নিচে সাজানো হয়েছে',
+  'Auto-placed card to prevent overlap': 'ওভারল্যাপ এড়াতে কার্ডটি স্বয়ংক্রিয়ভাবে বসানো হয়েছে',
+  'Kept card positioned between connected neighbors': 'সংযুক্ত কার্ডগুলোর মাঝখানে অবস্থান ঠিক রাখা হয়েছে',
+  'Kept card between connected neighbors': 'সংযুক্ত কার্ডগুলোর মাঝখানে কার্ডটি রাখা হয়েছে',
+  'Snap to grid enabled': 'গ্রিডে স্ন্যাপ চালু হয়েছে',
+  'Free positioning enabled': 'ফ্রি পজিশনিং চালু হয়েছে',
+  'Overlap protection enabled': 'ওভারল্যাপ সুরক্ষা চালু হয়েছে',
+  'Overlap protection paused': 'ওভারল্যাপ সুরক্ষা বন্ধ রাখা হয়েছে',
+  'Connected workflow cards': 'ওয়ার্কফ্লো কার্ডগুলো সংযুক্ত হয়েছে',
+  'Connection updated': 'সংযোগ আপডেট হয়েছে',
+  'Connection direction reversed': 'সংযোগের দিক উল্টে দেওয়া হয়েছে',
+  'Connection deleted': 'সংযোগ মুছে ফেলা হয়েছে',
   'Card copied': 'কার্ড কপি হয়েছে',
   'Card cut to clipboard': 'কার্ড কাট করা হয়েছে',
   'Card pasted': 'কার্ড পেস্ট হয়েছে',
+  'Pasted card onto canvas': 'ক্যানভাসে কার্ড পেস্ট করা হয়েছে',
   'Card duplicated': 'কার্ড ডুপ্লিকেট হয়েছে',
   'Card deleted': 'কার্ড মুছে ফেলা হয়েছে',
-  'Connection deleted': 'সংযোগ মুছে ফেলা হয়েছে',
+  'Exported workflow JSON': 'ওয়ার্কফ্লো JSON এক্সপোর্ট হয়েছে',
+  'Exported diagram as SVG': 'ডায়াগ্রাম SVG হিসেবে এক্সপোর্ট হয়েছে',
+  'Exported diagram as PNG': 'ডায়াগ্রাম PNG হিসেবে এক্সপোর্ট হয়েছে',
+  'Select a project to export.': 'এক্সপোর্ট করতে একটি প্রজেক্ট নির্বাচন করুন।',
+  'Could not generate PNG export.': 'PNG এক্সপোর্ট তৈরি করা যায়নি।',
+  'Import failed.': 'ইমপোর্ট ব্যর্থ হয়েছে।',
+  'Failed to read selected file.': 'নির্বাচিত ফাইল পড়া যায়নি।',
   'Downloaded Login QR PNG': 'লগইন QR PNG ডাউনলোড হয়েছে',
+  'Denied login request': 'লগইন অনুরোধ বাতিল করা হয়েছে',
+  'QR code scanned — enter the security PIN to unlock & connect': 'QR কোড স্ক্যান হয়েছে — আনলক ও কানেক্ট করতে সিকিউরিটি PIN দিন',
   'Complete provider settings first.': 'আগে প্রোভাইডার সেটিংস সম্পূর্ণ করুন।',
+  'No overlapping cards found': 'কোনো ওভারল্যাপিং কার্ড পাওয়া যায়নি',
+  'Undo': 'আনডু',
+  'Redo': 'রিডু',
+};
+
+const CARD_TYPE_SHORT_BN: Record<string, string> = {
+  task: 'টাস্ক',
+  research: 'রিসার্চ',
+  organize: 'অর্গানাইজ',
+  milestone: 'মাইলস্টোন',
+  decision: 'সিদ্ধান্ত',
+  note: 'নোট',
 };
 
 /**
@@ -269,6 +303,27 @@ export function translateDynamicMessage(msg: string, language: AppLanguage): str
     )
     .replace(/^Connected & activated (.+) storage$/i, (_, prov) =>
       `${prov} স্টোরেজ কানেক্ট ও অ্যাক্টিভেট হয়েছে`
+    )
+    .replace(/^Created (Task|Research|Organize|Milestone|Decision|Note) card$/i, (_, kind) =>
+      `নতুন ${CARD_TYPE_SHORT_BN[kind.toLowerCase()] ?? kind} কার্ড তৈরি হয়েছে`
+    )
+    .replace(/^Added connected (Task|Research|Organize|Milestone|Decision|Note)$/i, (_, kind) =>
+      `সংযুক্ত ${CARD_TYPE_SHORT_BN[kind.toLowerCase()] ?? kind} কার্ড যোগ হয়েছে`
+    )
+    .replace(/^Marked (\d+) cards? Done$/i, (_, count) => `${count}টি কার্ড সম্পন্ন চিহ্নিত হয়েছে`)
+    .replace(/^Deleted (\d+) cards?$/i, (_, count) => `${count}টি কার্ড মুছে ফেলা হয়েছে`)
+    .replace(/^Deleted "(.+)"$/i, (_, name) => `"${name}" মুছে ফেলা হয়েছে`)
+    .replace(/^Imported "(.+)"$/i, (_, name) => `"${name}" ইমপোর্ট করা হয়েছে`)
+    .replace(/^Separated (\d+) overlapping cards?$/i, (_, count) =>
+      `${count}টি ওভারল্যাপিং কার্ড আলাদা করা হয়েছে`
+    )
+    .replace(/^Approved login for (.+)$/i, (_, dev) => `${dev}-এর লগইন অনুমোদিত হয়েছে`)
+    .replace(/^Approved (.+)!$/i, (_, dev) => `${dev} অনুমোদিত হয়েছে!`)
+    .replace(/^Removed account (.+)$/i, (_, acc) => `${acc} অ্যাকাউন্ট মুছে ফেলা হয়েছে`)
+    .replace(/^Remotely signed out (.+)$/i, (_, dev) => `${dev} রিমোটভাবে সাইন আউট করা হয়েছে`)
+    .replace(/^Downloaded (.+)$/i, (_, file) => `${file} ডাউনলোড হয়েছে`)
+    .replace(/^Could not copy (.+) automatically$/i, (_, label) =>
+      `${label} স্বয়ংক্রিয়ভাবে কপি করা যায়নি`
     )
     .replace(/^Copied (.+)$/i, (_, label) => `${label} কপি হয়েছে`)
     .replace(/^Deleted workspace "(.+)"$/i, (_, name) => `"${name}" ওয়ার্কস্পেস মুছে ফেলা হয়েছে`)

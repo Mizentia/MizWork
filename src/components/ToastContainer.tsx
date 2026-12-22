@@ -43,7 +43,7 @@ export function ToastContainer() {
             }}
             className="shrink-0 rounded-lg bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/70"
           >
-            {activeToast.actionLabel}
+            {translateDynamicMessage(activeToast.actionLabel, language)}
           </button>
         )}
 

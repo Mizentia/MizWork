@@ -1262,6 +1262,7 @@ export function DiagramCanvas() {
       <WorkflowProgressContext.Provider value={workflowProgress}>
       <SmartEdgeRoutesContext.Provider value={smartEdgeRoutes}>
         <ReactFlow
+          proOptions={{ hideAttribution: true }}
           nodes={filteredNodes}
           edges={filteredEdges}
           nodeTypes={nodeTypes}
