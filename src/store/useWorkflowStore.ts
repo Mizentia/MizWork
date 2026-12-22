@@ -266,6 +266,7 @@ interface WorkflowState {
   preventOverlap: boolean;
   sidebarCollapsed: boolean;
   clipboardCard: WorkflowNode | null;
+  lastCreatedCardType: CardType;
   createCardModal: CreateCardModalRequest | null;
   sharedSession: ActiveShareSession | null;
   savedLocalBackup: SavedLocalBackup | null;
@@ -529,6 +530,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         preventOverlap: true,
         sidebarCollapsed: false,
         clipboardCard: null,
+        lastCreatedCardType: 'task',
         createCardModal: null,
         sharedSession: null,
         savedLocalBackup: null,
@@ -1902,7 +1904,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             edges: p.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
           }));
 
-          set({ selectedNodeId: newId, selectedEdgeId: null });
+          set({ selectedNodeId: newId, selectedEdgeId: null, lastCreatedCardType: cardType });
           return newId;
         },
 
@@ -1978,7 +1980,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             edges: [...p.edges.map((e) => (e.selected ? { ...e, selected: false } : e)), newEdge],
           }));
 
-          set({ selectedNodeId: newId, selectedEdgeId: null });
+          set({ selectedNodeId: newId, selectedEdgeId: null, lastCreatedCardType: cardType });
           return newId;
         },
 

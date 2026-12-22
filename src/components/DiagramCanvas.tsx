@@ -123,6 +123,7 @@ export function DiagramCanvas() {
   const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
   const [expectedTargetHandle, setExpectedTargetHandle] = useState<HandleSide | null>(null);
   const wasBoundedOnDragRef = useRef(false);
+  const lastPaneClickRef = useRef<{ time: number; x: number; y: number } | null>(null);
 
   const { screenToFlowPosition, fitView, setCenter, setViewport, getZoom } = useReactFlow();
 
@@ -140,6 +141,7 @@ export function DiagramCanvas() {
   const onReconnect = useWorkflowStore((s) => s.onReconnect);
   const setProjectViewport = useWorkflowStore((s) => s.setProjectViewport);
   const addCard = useWorkflowStore((s) => s.addCard);
+  const lastCreatedCardType = useWorkflowStore((s) => s.lastCreatedCardType);
   const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
@@ -1461,10 +1463,38 @@ export function DiagramCanvas() {
         onNodeDragStart={handleNodeDragStart}
         onNodeDrag={handleNodeDrag}
         onNodeDragStop={handleNodeDragStop}
-        onPaneClick={() => {
+        onPaneClick={(event) => {
           setContextMenu(null);
           setSelectedNodeId(null);
           setSelectedEdgeId(null);
+
+          if (!perms.allowEditCards) return;
+
+          const now = Date.now();
+          const prev = lastPaneClickRef.current;
+          const isDoubleTapOrClick =
+            event.detail >= 2 ||
+            (prev !== null &&
+              now - prev.time <= 360 &&
+              Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 36);
+
+          if (isDoubleTapOrClick) {
+            lastPaneClickRef.current = null;
+            const flowPos = screenToFlowPosition({
+              x: event.clientX,
+              y: event.clientY,
+            });
+            addCard({
+              cardType: lastCreatedCardType || 'task',
+              position: { x: flowPos.x - 132, y: flowPos.y - 60 },
+            });
+          } else {
+            lastPaneClickRef.current = {
+              time: now,
+              x: event.clientX,
+              y: event.clientY,
+            };
+          }
         }}
         onDragOver={onDragOver}
         onDrop={onDrop}
@@ -1478,7 +1508,7 @@ export function DiagramCanvas() {
         panOnDrag={perms.allowPanAndZoom}
         zoomOnScroll={perms.allowPanAndZoom}
         zoomOnPinch={perms.allowPanAndZoom}
-        zoomOnDoubleClick={perms.allowPanAndZoom}
+        zoomOnDoubleClick={perms.allowPanAndZoom && !perms.allowEditCards}
         deleteKeyCode={null}
         colorMode={darkMode ? 'dark' : 'light'}
         className="bg-slate-50 dark:bg-slate-950"
