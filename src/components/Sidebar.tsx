@@ -10,7 +10,6 @@ import {
   Loader2,
   Lock,
   MoreHorizontal,
-  PanelLeftClose,
   Pencil,
   Plus,
   Smartphone,
@@ -62,7 +61,6 @@ export function Sidebar({
   const activeWorkspaceId = useWorkflowStore((s) => s.activeWorkspaceId);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const sidebarCollapsed = useWorkflowStore((s) => s.sidebarCollapsed);
-  const toggleSidebarCollapsed = useWorkflowStore((s) => s.toggleSidebarCollapsed);
   const setActiveWorkspace = useWorkflowStore((s) => s.setActiveWorkspace);
   const deleteWorkspace = useWorkflowStore((s) => s.deleteWorkspace);
   const setActiveProject = useWorkflowStore((s) => s.setActiveProject);
@@ -320,26 +318,14 @@ export function Sidebar({
         <div className="flex h-14 items-center justify-between border-b border-slate-100 px-4 dark:border-slate-800">
           <MizWorkLogo size="md" showWordmark showTagline />
 
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={toggleSidebarCollapsed}
-              title="Hide Sidebar (Ctrl+B)"
-              aria-label="Hide sidebar"
-              className="hidden rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 lg:flex dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close sidebar"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close sidebar"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Scrollable Content */}

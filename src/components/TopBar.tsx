@@ -430,7 +430,7 @@ export function TopBar({
               </span>
               {projectStats.overdue > 0 && (
                 <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-600 dark:bg-rose-950/60 dark:text-rose-300">
-                  {projectStats.overdue} overdue
+                  {n(projectStats.overdue)} {language === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'overdue'}
                 </span>
               )}
             </div>
@@ -454,23 +454,35 @@ export function TopBar({
               {storageProvider === 'local' ? (
                 <>
                   <HardDrive className="h-3 w-3" />
-                  <span className="hidden @[1320px]/topbar:inline">Local ·</span>
+                  <span className="hidden @[1320px]/topbar:inline">
+                    {language === 'bn' ? 'লোকাল ·' : 'Local ·'}
+                  </span>
                   <CheckCheck className="h-3 w-3" />
                 </>
               ) : syncStatus === 'syncing' ? (
                 <>
                   <RefreshCw className="h-3 w-3 animate-spin" />
-                  <span>Syncing...</span>
+                  <span>{language === 'bn' ? 'সিঙ্ক হচ্ছে...' : 'Syncing...'}</span>
                 </>
               ) : syncStatus === 'error' ? (
                 <>
                   <AlertTriangle className="h-3 w-3" />
-                  <span>Sync Error</span>
+                  <span>{language === 'bn' ? 'সিঙ্ক ত্রুটি' : 'Sync Error'}</span>
                 </>
               ) : (
                 <>
                   <Cloud className="h-3 w-3" />
-                  <span>{PROVIDER_LABELS[storageProvider]}</span>
+                  <span>
+                    {language === 'bn'
+                      ? storageProvider === 'firebase'
+                        ? 'ফায়ারবেস RTDB'
+                        : storageProvider === 'supabase'
+                        ? 'সুপাবেস'
+                        : storageProvider === 'gdrive'
+                        ? 'গুগল ড্রাইভ'
+                        : 'কাস্টম API'
+                      : PROVIDER_LABELS[storageProvider]}
+                  </span>
                 </>
               )}
             </button>
@@ -487,7 +499,7 @@ export function TopBar({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search cards ( / )..."
+              placeholder={language === 'bn' ? 'কার্ড খুঁজুন ( / )...' : 'Search cards ( / )...'}
               className="w-32 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:w-44 focus:border-indigo-500 focus:bg-white @[1220px]/topbar:w-36 @[1380px]/topbar:w-44 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
             {searchQuery && (
@@ -548,7 +560,7 @@ export function TopBar({
               onClick={clearFilters}
               className="rounded-lg px-2 py-1 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
             >
-              Clear
+              {language === 'bn' ? 'মুছুন' : 'Clear'}
             </button>
           )}
           </div>
@@ -740,7 +752,9 @@ export function TopBar({
               className="flex items-center justify-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 p-1.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 @[540px]/topbar:px-2 @[540px]/topbar:py-1.5 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
             >
               <Smartphone className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden whitespace-nowrap @[1360px]/topbar:inline">Install</span>
+              <span className="hidden whitespace-nowrap @[1360px]/topbar:inline">
+                {language === 'bn' ? 'ইনস্টল' : 'Install'}
+              </span>
             </button>
           )}
 
@@ -817,7 +831,7 @@ export function TopBar({
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <Upload className="h-4 w-4 text-amber-500" />
-                        Import Project JSON
+                        {language === 'bn' ? 'প্রজেক্ট JSON ইমপোর্ট' : 'Import Project JSON'}
                       </button>
                     </>
                   )}

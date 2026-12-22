@@ -195,7 +195,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
               {isMilestone && data.phaseLabel
                 ? data.phaseLabel
                 : isNote
-                ? noteMeta.label
+                ? tr(noteMeta.label)
                 : CARD_TYPE_LABELS_I18N[language][data.cardType]}
             </span>
 
@@ -211,7 +211,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             {isFocusUnlocked && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-normal text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                Focus
+                {tr('Focus')}
               </span>
             )}
 
@@ -258,7 +258,9 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                   LEVEL_BADGE_STYLE[data.confidence]
                 }`}
               >
-                {data.confidence} confidence
+                {language === 'bn'
+                  ? `${tr(data.confidence[0].toUpperCase() + data.confidence.slice(1))} নিশ্চয়তা`
+                  : `${data.confidence} confidence`}
               </span>
             )}
             {isOrganize && data.hubCategory && (
@@ -272,7 +274,9 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                   LEVEL_BADGE_STYLE[data.decisionImpact]
                 }`}
               >
-                {data.decisionImpact} impact
+                {language === 'bn'
+                  ? `${tr(data.decisionImpact[0].toUpperCase() + data.decisionImpact.slice(1))} প্রভাব`
+                  : `${data.decisionImpact} impact`}
               </span>
             )}
             {isTask && data.estimate && (
@@ -286,7 +290,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
 
         {/* Title */}
         <h3 className="font-display text-[14px] font-bold leading-snug text-slate-900 dark:text-white">
-          {data.title || 'Untitled Card'}
+          {data.title || (language === 'bn' ? 'শিরোনামহীন কার্ড' : 'Untitled Card')}
         </h3>
 
         {/* Research Question Callout */}
@@ -319,7 +323,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
         {isResearch && keyFindings.length > 0 && (
           <div className="mt-2.5 space-y-1">
             <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Key Findings
+              {language === 'bn' ? 'মূল ফাইন্ডিংস' : 'Key Findings'}
             </span>
             {keyFindings.slice(0, 3).map((finding, idx) => (
               <div
@@ -335,7 +339,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             ))}
             {keyFindings.length > 3 && (
               <p className="text-[10px] font-medium text-slate-400">
-                +{keyFindings.length - 3} more findings
+                +{n(keyFindings.length - 3)} {language === 'bn' ? 'আরও তথ্য' : 'more findings'}
               </p>
             )}
           </div>
@@ -345,7 +349,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
         {isOrganize && organizedItems.length > 0 && (
           <div className="mt-2.5 space-y-1">
             <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Organized Items ({n(organizedItems.length)})
+              {language === 'bn' ? 'গোছানো আইটেম' : 'Organized Items'} ({n(organizedItems.length)})
             </span>
             {organizedItems.slice(0, 3).map((item) => (
               <div
@@ -371,7 +375,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             ))}
             {organizedItems.length > 3 && (
               <p className="px-1 text-[10px] font-medium text-slate-400">
-                +{organizedItems.length - 3} more items
+                +{n(organizedItems.length - 3)} {language === 'bn' ? 'আরও আইটেম' : 'more items'}
               </p>
             )}
           </div>
@@ -381,7 +385,13 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
         {isDecision && decisionOptions.length > 0 && (
           <div className="mt-2.5">
             <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              {data.decisionOutcome ? 'Chosen Outcome' : 'Select Outcome'}
+              {data.decisionOutcome
+                ? language === 'bn'
+                  ? 'নির্বাচিত সিদ্ধান্ত'
+                  : 'Chosen Outcome'
+                : language === 'bn'
+                ? 'সিদ্ধান্ত বেছে নিন'
+                : 'Select Outcome'}
             </span>
             <div className="flex flex-wrap gap-1">
               {decisionOptions.slice(0, 4).map((opt) => {
@@ -515,8 +525,9 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
           <div className="mt-2 flex items-center gap-1 text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
             <Link2 className="h-3 w-3 shrink-0" />
             <span>
-              {links.length} {isResearch ? 'source' : 'resource'}
-              {links.length > 1 ? 's' : ''} attached
+              {language === 'bn'
+                ? `${n(links.length)}টি ${isResearch ? 'সোর্স' : 'রিসোর্স'} সংযুক্ত`
+                : `${links.length} ${isResearch ? 'source' : 'resource'}${links.length > 1 ? 's' : ''} attached`}
             </span>
           </div>
         )}
@@ -569,7 +580,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                   </>
                 ) : (
                   <span className="inline-flex items-center gap-1 opacity-60">
-                    <User className="h-3 w-3" /> Unassigned
+                    <User className="h-3 w-3" /> {language === 'bn' ? 'দায়িত্বপ্রাপ্ত নেই' : 'Unassigned'}
                   </span>
                 )}
               </div>

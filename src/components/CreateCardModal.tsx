@@ -219,7 +219,7 @@ export function CreateCardModal() {
                   className="h-3.5 w-3.5 shrink-0"
                   style={{ color: activeTpl.defaultColor }}
                 />
-                <span>{activeTpl.tagline}</span>
+                <span>{tr(activeTpl.tagline)}</span>
               </div>
             </div>
 

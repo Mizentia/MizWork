@@ -22,6 +22,8 @@ import {
   getStatusLabelForCard,
   NOTE_TONE_META,
 } from '../config/cardTemplates';
+import { translateUiString } from '../i18n/bnDictionary';
+import { CARD_TYPE_LABELS_I18N, useT } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { TaskStatus } from '../types/workflow';
 import { getCardCompletion, isOverdue } from '../utils/projectValidation';
@@ -33,6 +35,8 @@ const STATUS_KEYS: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
 
 export function CardInspector() {
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const { language, n } = useT();
+  const tr = (text: string) => translateUiString(text, language);
 
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
@@ -496,7 +500,7 @@ export function CardInspector() {
               <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
                 <span className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
                   <Link2 className="h-3.5 w-3.5" />
-                  Connections ({incomingEdges.length + outgoingEdges.length})
+                  {tr('Connections')} ({n(incomingEdges.length + outgoingEdges.length)})
                 </span>
                 <div className="space-y-1.5">
                   {incomingEdges.map((edge) => {
@@ -509,7 +513,7 @@ export function CardInspector() {
                         className="flex w-full items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-indigo-500/70 dark:hover:bg-slate-800"
                       >
                         <span className="shrink-0 text-[10px] font-semibold uppercase text-slate-400">
-                          From
+                          {language === 'bn' ? 'থেকে' : 'From'}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-slate-200">
                           {peer?.data.title ?? 'Card'}
@@ -566,7 +570,9 @@ export function CardInspector() {
               style={{ backgroundColor: data.color || activeTpl.defaultColor }}
             />
             <h2 className="font-display truncate text-sm font-bold text-slate-900 dark:text-white">
-              Edit {activeTpl.label}
+              {language === 'bn'
+                ? `${CARD_TYPE_LABELS_I18N.bn[data.cardType]} এডিট করুন`
+                : `Edit ${activeTpl.label}`}
             </h2>
           </div>
           <div className="flex items-center gap-1">
@@ -614,7 +620,7 @@ export function CardInspector() {
           {/* 6-Category Template Switcher */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Card Category
+              {tr('Card Category')}
             </label>
             <div className="grid grid-cols-3 gap-1.5">
               {CARD_TEMPLATE_LIST.map((tpl) => {
@@ -632,13 +638,13 @@ export function CardInspector() {
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" style={{ color: tpl.defaultColor }} />
-                    <span className="truncate">{tpl.shortLabel}</span>
+                    <span className="truncate">{CARD_TYPE_LABELS_I18N[language][tpl.type]}</span>
                   </button>
                 );
               })}
             </div>
             <p className="mt-1.5 text-[11px] leading-snug text-slate-400 dark:text-slate-500">
-              {activeTpl.tagline}
+              {tr(activeTpl.tagline)}
             </p>
           </div>
 
@@ -661,7 +667,7 @@ export function CardInspector() {
             <div className="mb-2 flex items-center justify-between">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <Link2 className="h-3.5 w-3.5" />
-                Connections ({incomingEdges.length + outgoingEdges.length})
+                {tr('Connections')} ({n(incomingEdges.length + outgoingEdges.length)})
               </label>
             </div>
 
@@ -675,7 +681,7 @@ export function CardInspector() {
                       className="flex items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-800/60"
                     >
                       <span className="shrink-0 text-[10px] font-semibold uppercase text-slate-400">
-                        From
+                        {language === 'bn' ? 'থেকে' : 'From'}
                       </span>
                       <button
                         type="button"
@@ -737,10 +743,10 @@ export function CardInspector() {
                   onChange={(e) => setConnectTargetId(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
                 >
-                  <option value="">Connect to another card...</option>
+                  <option value="">{tr('Connect to another card...')}</option>
                   {otherCards.map((card) => (
                     <option key={card.id} value={card.id}>
-                      {card.data.title || 'Untitled Card'}
+                      {card.data.title || (language === 'bn' ? 'শিরোনামহীন কার্ড' : 'Untitled Card')}
                     </option>
                   ))}
                 </select>
@@ -751,7 +757,11 @@ export function CardInspector() {
                       value={connectLabel}
                       onChange={(e) => setConnectLabel(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleConnect()}
-                      placeholder="Optional label (e.g., Next)"
+                      placeholder={
+                        language === 'bn'
+                          ? 'ঐচ্ছিক লেবেল (যেমন: পরবর্তী)'
+                          : 'Optional label (e.g., Next)'
+                      }
                       className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400"
                     />
                     <button
@@ -759,7 +769,7 @@ export function CardInspector() {
                       onClick={handleConnect}
                       className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
                     >
-                      Link
+                      {tr('Link')}
                     </button>
                   </div>
                 )}

@@ -1570,7 +1570,11 @@ export function DiagramCanvas() {
           <Panel position="bottom-center" className="!mb-3 hidden lg:block">
             <div className="pointer-events-none rounded-full border border-slate-200/70 bg-white/75 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-xs backdrop-blur-sm dark:border-slate-800/80 dark:bg-slate-900/75 dark:text-slate-400">
               {perms.allowEditCards
-                ? 'Hover to select · Click to edit · Arrows navigate cards & lines'
+                ? language === 'bn'
+                  ? 'হোভার করে সিলেক্ট · ক্লিক করে এডিট · অ্যারো দিয়ে কার্ড ও লাইন নেভিগেট করুন'
+                  : 'Hover to select · Click to edit · Arrows navigate cards & lines'
+                : language === 'bn'
+                ? 'কার্ড বা লাইনে হোভার করে সিলেক্ট · ক্লিক করে দেখুন · অ্যারো দিয়ে নেভিগেট করুন'
                 : 'Hover any card or line to select · Click to inspect · Arrows navigate'}
             </div>
           </Panel>
@@ -1593,7 +1597,7 @@ export function DiagramCanvas() {
                       className="flex cursor-grab items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 active:cursor-grabbing sm:px-2.5 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: defaultColor }} />
-                      <span className="hidden lg:inline">{shortLabel}</span>
+                      <span className="hidden lg:inline">{CARD_TYPE_LABELS_I18N[language][type]}</span>
                     </button>
                   ))}
 
@@ -1639,7 +1643,11 @@ export function DiagramCanvas() {
                   className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
-                  {!perms.allowEditCards && <span className="hidden sm:inline">Fit View</span>}
+                  {!perms.allowEditCards && (
+                    <span className="hidden sm:inline">
+                      {language === 'bn' ? 'ফিট ভিউ' : 'Fit View'}
+                    </span>
+                  )}
                 </button>
               )}
 

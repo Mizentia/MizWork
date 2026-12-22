@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { useAnimationStore } from '../store/useAnimationStore';
+import { useWorkflowStore } from '../store/useWorkflowStore';
 
 export type MizWorkLogoSize = 'xs' | 'sm' | 'md' | 'lg';
 
@@ -44,6 +45,7 @@ export function MizWorkLogo({
   className = '',
 }: MizWorkLogoProps) {
   const animationsActive = useAnimationStore((s) => s.animationsActive);
+  const language = useWorkflowStore((s) => s.language);
   const effectiveAnimated = animated && animationsActive;
   const uid = useId().replace(/:/g, '');
   const lightBgId = `mw-lbg-${uid}`;
@@ -218,7 +220,7 @@ export function MizWorkLogo({
             <span
               className={`block truncate font-medium text-slate-400 dark:text-slate-400 ${metrics.tagline}`}
             >
-              Workflow Studio
+              {language === 'bn' ? 'ওয়ার্কফ্লো স্টুডিও' : 'Workflow Studio'}
             </span>
           )}
         </span>
