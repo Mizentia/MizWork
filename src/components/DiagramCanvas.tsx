@@ -119,6 +119,7 @@ export function DiagramCanvas() {
   const [draggingOverlapIds, setDraggingOverlapIds] = useState<Set<string>>(EMPTY_STRING_SET);
   const [draggingBoundedIds, setDraggingBoundedIds] = useState<Set<string>>(EMPTY_STRING_SET);
   const [settlingIds, setSettlingIds] = useState<Set<string>>(() => new Set());
+  const [crampedIds, setCrampedIds] = useState<Set<string>>(() => new Set());
   const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
   const [expectedTargetHandle, setExpectedTargetHandle] = useState<HandleSide | null>(null);
   const wasBoundedOnDragRef = useRef(false);
@@ -161,6 +162,7 @@ export function DiagramCanvas() {
   const updateSelectedNodesStatus = useWorkflowStore((s) => s.updateSelectedNodesStatus);
   const deleteSelectedNodes = useWorkflowStore((s) => s.deleteSelectedNodes);
   const resolveNodeDragOverlaps = useWorkflowStore((s) => s.resolveNodeDragOverlaps);
+  const resolveNodeResizeOverlaps = useWorkflowStore((s) => s.resolveNodeResizeOverlaps);
   const recordHistorySnapshot = useWorkflowStore((s) => s.recordHistorySnapshot);
   const darkMode = useWorkflowStore((s) => s.darkMode);
   const searchQuery = useWorkflowStore((s) => s.searchQuery);
@@ -202,6 +204,9 @@ export function DiagramCanvas() {
   const pendingViewportRef = useRef<{ projectId: string; viewport: Viewport } | null>(null);
   const lastPanTickRef = useRef(panToNodeTick);
   const settleTimerRef = useRef<number | null>(null);
+  const crampedTimerRef = useRef<number | null>(null);
+  const prevMeasuredHeightsRef = useRef<Map<string, number>>(new Map());
+  const resizeResolveTimerRef = useRef<number | null>(null);
   const isDraggingNodeRef = useRef(false);
   const isPanningRef = useRef(false);
   const isConnectingRef = useRef(false);
@@ -612,11 +617,14 @@ export function DiagramCanvas() {
       );
       if (matches) matchedIds.add(node.id);
       const isOverlapping = effectiveOverlapIds.has(node.id);
+      const isCramped = crampedIds.has(node.id);
       const isSettling = settlingIds.has(node.id);
       return {
         ...node,
         className: isOverlapping
           ? 'workflow-card-overlapping'
+          : isCramped
+          ? 'workflow-card-cramped-shake'
           : isSettling
           ? 'workflow-card-settling'
           : undefined,
@@ -654,6 +662,7 @@ export function DiagramCanvas() {
     cardTypeFilter,
     hasActiveFilter,
     effectiveOverlapIds,
+    crampedIds,
     settlingIds,
   ]);
 
@@ -687,20 +696,81 @@ export function DiagramCanvas() {
     [screenToFlowPosition, addCard, perms.allowEditCards]
   );
 
+  useEffect(() => {
+    prevMeasuredHeightsRef.current.clear();
+  }, [activeProjectId]);
+
   const handleNodesChange = useCallback(
     (changes: NodeChange<WorkflowNode>[]) => {
       const sup = suppressClickRef.current;
+      let effectiveChanges = changes;
       if (sup && Date.now() < sup.until) {
         const filtered = changes.filter(
           (c) => !(c.type === 'select' && c.selected && c.id === sup.nodeId)
         );
         if (filtered.length === 0) return;
-        onNodesChange(filtered);
-        return;
+        effectiveChanges = filtered;
       }
-      onNodesChange(changes);
+
+      // Detect cards that grew taller due to live editing so they auto-shift into free space
+      const grownNodeIds: string[] = [];
+      for (const ch of effectiveChanges) {
+        if (ch.type === 'dimensions' && ch.dimensions && typeof ch.dimensions.height === 'number') {
+          const nextH = ch.dimensions.height;
+          if (nextH > 0) {
+            const prevH = prevMeasuredHeightsRef.current.get(ch.id);
+            if (prevH !== undefined && nextH > prevH + 4) {
+              grownNodeIds.push(ch.id);
+            }
+            prevMeasuredHeightsRef.current.set(ch.id, nextH);
+          }
+        }
+      }
+
+      onNodesChange(effectiveChanges);
+
+      if (
+        grownNodeIds.length > 0 &&
+        preventOverlap &&
+        perms.allowEditCards &&
+        !isDraggingNodeRef.current
+      ) {
+        if (resizeResolveTimerRef.current !== null) {
+          window.clearTimeout(resizeResolveTimerRef.current);
+        }
+        const targetId = grownNodeIds[grownNodeIds.length - 1];
+        resizeResolveTimerRef.current = window.setTimeout(() => {
+          resizeResolveTimerRef.current = null;
+          const res = resolveNodeResizeOverlaps(targetId);
+          if (res.outcome === 'none' || res.movedNodeIds.length === 0) return;
+
+          if (res.outcome === 'pushed_neighbors') {
+            setCrampedIds(new Set([targetId]));
+            if (crampedTimerRef.current !== null) {
+              window.clearTimeout(crampedTimerRef.current);
+            }
+            crampedTimerRef.current = window.setTimeout(() => {
+              setCrampedIds(EMPTY_STRING_SET);
+              crampedTimerRef.current = null;
+            }, 520);
+            addToast({
+              message: 'Tight space — nudged nearby cards to make room',
+              type: 'info',
+            });
+          }
+
+          setSettlingIds(new Set(res.movedNodeIds));
+          if (settleTimerRef.current !== null) {
+            window.clearTimeout(settleTimerRef.current);
+          }
+          settleTimerRef.current = window.setTimeout(() => {
+            setSettlingIds(EMPTY_STRING_SET);
+            settleTimerRef.current = null;
+          }, 480);
+        }, 40);
+      }
     },
-    [onNodesChange]
+    [onNodesChange, preventOverlap, perms.allowEditCards, resolveNodeResizeOverlaps, addToast]
   );
 
   const handleNodeMouseEnter: NodeMouseHandler<WorkflowNode> = useCallback(

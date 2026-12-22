@@ -424,3 +424,113 @@ export function resolveAllOverlaps(
 
   return { nodes: placed, adjustedCount };
 }
+
+export interface ResizeOverlapResult {
+  nodes: WorkflowNode[];
+  outcome: 'none' | 'self_shifted' | 'pushed_neighbors';
+  movedNodeIds: string[];
+}
+
+/**
+ * Resolves overlap caused by a card growing taller during editing.
+ * 1. If the card can shift itself into free space (preferring upward when blocked below,
+ *    or downward when blocked above) without moving any other card, ONLY the resized card moves.
+ * 2. If boxed in on both sides, smoothly cascade-pushes blocking neighbor cards outward
+ *    so no cards ever overlap.
+ */
+export function resolveNodeResizeOverlap(
+  nodes: WorkflowNode[],
+  resizedId: string,
+  gap: number = CARD_GAP,
+  snapGrid?: number
+): ResizeOverlapResult {
+  const targetIdx = nodes.findIndex((n) => n.id === resizedId);
+  if (targetIdx === -1 || nodes.length < 2) {
+    return { nodes, outcome: 'none', movedNodeIds: [] };
+  }
+
+  const target = nodes[targetIdx];
+  const targetBox = getNodeBox(target);
+  const obstacles = nodes.filter((n) => n.id !== resizedId);
+  const obstacleBoxes = obstacles.map((n) => getNodeBox(n));
+
+  const colliding = obstacleBoxes.filter((obs) => boxesOverlap(targetBox, obs, gap));
+  if (colliding.length === 0) {
+    return { nodes, outcome: 'none', movedNodeIds: [] };
+  }
+
+  const isPosFree = (x: number, y: number): boolean => {
+    const candidate: CardBox = { id: resizedId, x, y, w: targetBox.w, h: targetBox.h };
+    return obstacleBoxes.every((obs) => !boxesOverlap(candidate, obs, gap));
+  };
+
+  // 1. Prefer shifting ONLY the resized card upward so its bottom clears the blocking card(s) below
+  const minBlockingY = Math.min(...colliding.map((o) => o.y));
+  const shiftUpY = snapDown(minBlockingY - targetBox.h - gap, snapGrid);
+  if (shiftUpY < targetBox.y && isPosFree(targetBox.x, shiftUpY)) {
+    const nextNodes = nodes.map((n) =>
+      n.id === resizedId ? { ...n, position: { x: targetBox.x, y: shiftUpY } } : n
+    );
+    return { nodes: nextNodes, outcome: 'self_shifted', movedNodeIds: [resizedId] };
+  }
+
+  // 2. Check if shifting ONLY the resized card downward clears a top overlap without hitting anything below
+  const maxBlockingBottom = Math.max(...colliding.map((o) => o.y + o.h));
+  const shiftDownY = snapUp(maxBlockingBottom + gap, snapGrid);
+  if (shiftDownY > targetBox.y && isPosFree(targetBox.x, shiftDownY)) {
+    const nextNodes = nodes.map((n) =>
+      n.id === resizedId ? { ...n, position: { x: targetBox.x, y: shiftDownY } } : n
+    );
+    return { nodes: nextNodes, outcome: 'self_shifted', movedNodeIds: [resizedId] };
+  }
+
+  // 3. Boxed in on both sides: cascade-push blocking neighbors outward to make room
+  const working = nodes.map((n) => ({ ...n, position: { ...n.position } }));
+  const movedSet = new Set<string>();
+  const anchorSet = new Set<string>([resizedId]);
+
+  for (let pass = 0; pass < 14; pass += 1) {
+    let anyMovedInPass = false;
+    const nextAnchors = new Set<string>();
+
+    for (const anchorId of anchorSet) {
+      const anchor = working.find((n) => n.id === anchorId);
+      if (!anchor) continue;
+      const aBox = getNodeBox(anchor);
+      const aCenterY = aBox.y + aBox.h / 2;
+
+      for (let i = 0; i < working.length; i += 1) {
+        const other = working[i];
+        if (other.id === anchorId || other.id === resizedId) continue;
+        const oBox = getNodeBox(other);
+        if (!boxesOverlap(aBox, oBox, gap)) continue;
+
+        const oCenterY = oBox.y + oBox.h / 2;
+        const nextY =
+          oCenterY >= aCenterY
+            ? snapUp(aBox.y + aBox.h + gap, snapGrid)
+            : snapDown(aBox.y - oBox.h - gap, snapGrid);
+
+        if (Math.abs(nextY - other.position.y) > 0.5) {
+          working[i] = { ...other, position: { ...other.position, y: nextY } };
+          movedSet.add(other.id);
+          nextAnchors.add(other.id);
+          anyMovedInPass = true;
+        }
+      }
+    }
+
+    if (!anyMovedInPass || nextAnchors.size === 0) break;
+    nextAnchors.forEach((id) => anchorSet.add(id));
+  }
+
+  if (movedSet.size === 0) {
+    return { nodes, outcome: 'none', movedNodeIds: [] };
+  }
+
+  return {
+    nodes: working,
+    outcome: 'pushed_neighbors',
+    movedNodeIds: Array.from(movedSet),
+  };
+}

@@ -238,6 +238,7 @@ const EXACT_TOAST_BN: Record<string, string> = {
   'Arranged left-to-right': 'বাম থেকে ডানে সাজানো হয়েছে',
   'Arranged top-to-bottom': 'উপর থেকে নিচে সাজানো হয়েছে',
   'Auto-placed card to prevent overlap': 'ওভারল্যাপ এড়াতে কার্ডটি স্বয়ংক্রিয়ভাবে বসানো হয়েছে',
+  'Tight space — nudged nearby cards to make room': 'জায়গা কম — আশেপাশের কার্ড সরিয়ে জায়গা তৈরি করা হয়েছে',
   'Kept card positioned between connected neighbors': 'সংযুক্ত কার্ডগুলোর মাঝখানে অবস্থান ঠিক রাখা হয়েছে',
   'Kept card between connected neighbors': 'সংযুক্ত কার্ডগুলোর মাঝখানে কার্ডটি রাখা হয়েছে',
   'Snap to grid enabled': 'গ্রিডে স্ন্যাপ চালু হয়েছে',

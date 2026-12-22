@@ -52,6 +52,7 @@ import {
   getNodeWidth,
   resolveAllOverlaps,
   resolveMovedNodesOverlap,
+  resolveNodeResizeOverlap,
 } from '../utils/collision';
 import {
   deduplicateProjectEdges,
@@ -312,6 +313,10 @@ interface WorkflowState {
   requestPanToSelected: () => void;
   navigateCard: (direction: 'left' | 'right' | 'up' | 'down' | 'prev' | 'next') => string | null;
   resolveNodeDragOverlaps: (movedIds: string[]) => number;
+  resolveNodeResizeOverlaps: (resizedNodeId: string) => {
+    outcome: 'none' | 'self_shifted' | 'pushed_neighbors';
+    movedNodeIds: string[];
+  };
   fixAllOverlaps: () => number;
   onNodesChange: (changes: NodeChange<WorkflowNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<WorkflowEdge>[]) => void;
@@ -1268,6 +1273,32 @@ export const useWorkflowStore = create<WorkflowState>()(
             nodes,
           }));
           return adjustedCount;
+        },
+
+        resolveNodeResizeOverlaps: (resizedNodeId) => {
+          if (!getPerms().allowEditCards) {
+            return { outcome: 'none', movedNodeIds: [] };
+          }
+          const { projects, activeProjectId, preventOverlap, snapToGrid } = get();
+          if (!preventOverlap) {
+            return { outcome: 'none', movedNodeIds: [] };
+          }
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!proj || proj.nodes.length < 2) {
+            return { outcome: 'none', movedNodeIds: [] };
+          }
+
+          const grid = snapToGrid ? 16 : undefined;
+          const result = resolveNodeResizeOverlap(proj.nodes, resizedNodeId, 24, grid);
+          if (result.outcome === 'none' || result.movedNodeIds.length === 0) {
+            return { outcome: 'none', movedNodeIds: [] };
+          }
+
+          updateActiveProject((p) => ({
+            ...p,
+            nodes: result.nodes,
+          }));
+          return { outcome: result.outcome, movedNodeIds: result.movedNodeIds };
         },
 
         fixAllOverlaps: () => {
