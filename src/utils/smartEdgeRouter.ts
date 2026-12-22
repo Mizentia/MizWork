@@ -626,28 +626,28 @@ function tryBuildSmoothCurve(
 
   const dotStart = dx * dStart.x + dy * dStart.y;
   const dotEnd = dx * dEnd.x + dy * dEnd.y;
-  if (dotStart < 6 || dotEnd < 6) return null;
+  if (dotStart < 2 || dotEnd < 2) return null;
 
   const isParallelEnds = Math.abs(dStart.x * dEnd.y - dStart.y * dEnd.x) < 0.1;
   const tightFrontGap =
-    isParallelEnds && !trimmedAtStart && !trimmedAtEnd && Math.abs(dx * dStart.x + dy * dStart.y) < 38;
+    isParallelEnds && !trimmedAtStart && !trimmedAtEnd && Math.abs(dx * dStart.x + dy * dStart.y) < 72;
   let c1: Point;
   let c2: Point;
   if (isParallelEnds) {
     const primarySpan = Math.abs(dx * dStart.x + dy * dStart.y);
-    if (primarySpan < 8) {
+    if (primarySpan < 4) {
       return null;
     }
     const offset =
-      primarySpan < 38
+      primarySpan < 44
         ? Math.max(4, primarySpan * 0.5)
-        : Math.min(primarySpan * 0.54, Math.max(22, primarySpan * 0.48));
+        : Math.min(primarySpan * 0.52, Math.max(22, primarySpan * 0.46));
     c1 = { x: p0.x + dStart.x * offset, y: p0.y + dStart.y * offset };
     c2 = { x: p1.x - dEnd.x * offset, y: p1.y - dEnd.y * offset };
   } else {
     const axis1 = Math.abs(dx * dStart.x + dy * dStart.y);
     const axis2 = Math.abs(dx * dEnd.x + dy * dEnd.y);
-    if (axis1 < 22 || axis2 < 18) {
+    if (axis1 < 12 || axis2 < 12) {
       return null;
     }
     const span1 = Math.min(axis1 * 0.55, 64);
@@ -693,17 +693,17 @@ function tryBuildSmoothCurve(
           if (i > 0 && segmentIntersectsBox(a, b, box, 0)) return null;
           continue;
         }
-        const pad = i === 1 ? 1 : tightFrontGap ? 1 : 14;
+        const pad = i === 1 ? 1 : tightFrontGap ? 2 : 8;
         if (segmentIntersectsBox(a, b, box, pad)) return null;
       } else if (box.id === target) {
         if (i === lastSegIdx || inTgtFunnel) {
           if (i < lastSegIdx && segmentIntersectsBox(a, b, box, 0)) return null;
           continue;
         }
-        const pad = i === lastSegIdx - 1 ? 1 : tightFrontGap ? 1 : 14;
+        const pad = i === lastSegIdx - 1 ? 1 : tightFrontGap ? 2 : 8;
         if (segmentIntersectsBox(a, b, box, pad)) return null;
       } else {
-        if (segmentIntersectsBox(a, b, box, 15)) return null;
+        if (segmentIntersectsBox(a, b, box, 8)) return null;
       }
     }
   }
@@ -3082,6 +3082,7 @@ export function routeDraggedEdges(
   if (affectedEdges.length === 0) return results;
 
   const fallbackGridEdges: WorkflowEdge[] = [];
+  const smoothSampledByEdgeId = new Map<string, { edge: WorkflowEdge; pts: Point[] }>();
 
   for (const edge of affectedEdges) {
     const edgeType = edge.type || 'smoothstep';
@@ -3105,7 +3106,7 @@ export function routeDraggedEdges(
 
     const forwardStart = dx * srcOut.x + dy * srcOut.y;
     const forwardEnd = -dx * tgtOut.x - dy * tgtOut.y;
-    if (dist < 4 || forwardStart < 4 || forwardEnd < 4) {
+    if (dist < 4 || forwardStart < 2 || forwardEnd < 2) {
       fallbackGridEdges.push(edge);
       continue;
     }
@@ -3116,20 +3117,20 @@ export function routeDraggedEdges(
     let c2: Point;
     if (isParallelEnds) {
       const primarySpan = Math.abs(dx * srcOut.x + dy * srcOut.y);
-      if (primarySpan < 8) {
+      if (primarySpan < 4) {
         fallbackGridEdges.push(edge);
         continue;
       }
       const offset =
-        primarySpan < 38
+        primarySpan < 44
           ? Math.max(4, primarySpan * 0.5)
-          : Math.min(primarySpan * 0.54, Math.max(22, primarySpan * 0.48));
+          : Math.min(primarySpan * 0.52, Math.max(22, primarySpan * 0.46));
       c1 = { x: srcAnchor.x + srcOut.x * offset, y: srcAnchor.y + srcOut.y * offset };
       c2 = { x: tgtAnchor.x + tgtOut.x * offset, y: tgtAnchor.y + tgtOut.y * offset };
     } else {
       const axis1 = Math.abs(dx * srcOut.x + dy * srcOut.y);
       const axis2 = Math.abs(dx * dEnd.x + dy * dEnd.y);
-      if (axis1 < 22 || axis2 < 18) {
+      if (axis1 < 12 || axis2 < 12) {
         fallbackGridEdges.push(edge);
         continue;
       }
@@ -3140,7 +3141,7 @@ export function routeDraggedEdges(
     }
 
     const facingAxis = Math.min(forwardStart, forwardEnd);
-    const isTightGap = facingAxis < 48;
+    const isTightGap = facingAxis < 72;
     const curve: CubicSegment = {
       p0: srcAnchor,
       c1,
@@ -3174,7 +3175,7 @@ export function routeDraggedEdges(
         if ((isSrc && inSrcFunnel) || (isTgt && inTgtFunnel)) {
           continue;
         }
-        const pad = isSrc || isTgt ? (isTightGap ? 1 : 4) : OBSTACLE_PAD - 2;
+        const pad = isSrc || isTgt ? (isTightGap ? 1 : 3) : 8;
         if (segmentIntersectsBox(a, b, box, pad)) {
           blocked = true;
           break;
@@ -3187,6 +3188,8 @@ export function routeDraggedEdges(
       fallbackGridEdges.push(edge);
       continue;
     }
+
+    smoothSampledByEdgeId.set(edge.id, { edge, pts: sampled });
 
     const pieces: RoutePiece[] = [{ kind: 'cubic', curve }];
     const path = buildPathFromPieces(pieces, edgeType);
@@ -3215,9 +3218,43 @@ export function routeDraggedEdges(
     });
   }
 
-  if (fallbackGridEdges.length > 0) {
-    const fallbackRoutes = computeSmartEdgeRoutes(nodes, fallbackGridEdges);
-    for (const [edgeId, routed] of fallbackRoutes.entries()) {
+  // Check if any two smooth dragged edges cross each other; if so, resolve all edges together
+  let hasSmoothCrossing = false;
+  if (fallbackGridEdges.length === 0 && smoothSampledByEdgeId.size >= 2) {
+    const smoothList = Array.from(smoothSampledByEdgeId.values());
+    outer: for (let i = 0; i < smoothList.length; i += 1) {
+      for (let j = i + 1; j < smoothList.length; j += 1) {
+        const aItem = smoothList[i];
+        const bItem = smoothList[j];
+        const sharesEndpoint =
+          aItem.edge.source === bItem.edge.source ||
+          aItem.edge.target === bItem.edge.target ||
+          aItem.edge.source === bItem.edge.target ||
+          aItem.edge.target === bItem.edge.source;
+        if (sharesEndpoint) continue;
+        for (let sa = 0; sa < aItem.pts.length - 1; sa += 1) {
+          for (let sb = 0; sb < bItem.pts.length - 1; sb += 1) {
+            if (
+              segmentsProperlyCross(
+                aItem.pts[sa],
+                aItem.pts[sa + 1],
+                bItem.pts[sb],
+                bItem.pts[sb + 1]
+              )
+            ) {
+              hasSmoothCrossing = true;
+              break outer;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (fallbackGridEdges.length > 0 || hasSmoothCrossing) {
+    // Route ALL edges together so detouring lines stay aware of every other line and never overlap
+    const unifiedRoutes = computeSmartEdgeRoutes(nodes, edges);
+    for (const [edgeId, routed] of unifiedRoutes.entries()) {
       results.set(edgeId, routed);
     }
   }
