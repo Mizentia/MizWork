@@ -22,6 +22,7 @@ import {
   getStatusLabelForCard,
   NOTE_TONE_META,
 } from '../config/cardTemplates';
+import { translateUiString } from '../i18n/bnDictionary';
 import { CARD_TYPE_LABELS_I18N, STATUS_LABELS_I18N, useT } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { NoteTone, TaskPriority, TaskStatus, WorkflowNode } from '../types/workflow';
@@ -72,6 +73,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
 
   const tpl = getCardTemplate(data.cardType);
   const { language, n } = useT();
+  const tr = (text: string) => translateUiString(text, language);
   const TypeIcon = tpl.Icon;
   const accentColor = data.color || tpl.defaultColor;
   const statusBadgeStyle = STATUS_BADGE_STYLES[data.status] ?? STATUS_BADGE_STYLES.todo;
@@ -166,13 +168,17 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
         </button>
       )}
 
-      {/* Subtle Header Tint for Research & Milestone */}
+      {/* Subtle Category Header Tint */}
       <div
         className={`p-3.5 ${
           isResearch
-            ? 'rounded-r-2xl bg-gradient-to-b from-violet-50/55 via-transparent to-transparent dark:from-violet-950/20'
+            ? 'rounded-r-2xl bg-gradient-to-b from-violet-50/60 via-transparent to-transparent dark:from-violet-950/25'
+            : isOrganize
+            ? 'bg-gradient-to-b from-teal-50/55 via-transparent to-transparent dark:from-teal-950/20'
             : isMilestone
-            ? 'bg-gradient-to-b from-emerald-50/55 via-transparent to-transparent dark:from-emerald-950/20'
+            ? 'bg-gradient-to-b from-emerald-50/60 via-transparent to-transparent dark:from-emerald-950/25'
+            : isDecision
+            ? 'bg-gradient-to-b from-amber-50/55 via-transparent to-transparent dark:from-amber-950/20'
             : ''
         }`}
       >
@@ -209,7 +215,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
               </span>
             )}
 
-            {!isFocusUnlocked && isComplete && !isNote && (
+            {!isFocusUnlocked && isComplete && (!isNote || completion.hasSubtasks) && (
               <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-normal text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
                 <Sparkles className="h-2.5 w-2.5" />
                 {n(100)}%
@@ -309,68 +315,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
           </p>
         )}
 
-        {/* TASK: Interactive Mini-Checklist + Progress Bar */}
-        {isTask && totalSubtasks > 0 && (
-          <div className="mt-2.5">
-            <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              <span className="inline-flex items-center gap-1">
-                <CheckCircle2
-                  className={`h-3 w-3 ${isComplete ? 'text-emerald-500' : 'text-slate-400'}`}
-                />
-                Checklist
-              </span>
-              <span className={isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
-                {completedSubtasks}/{totalSubtasks} · {progressPct}%
-              </span>
-            </div>
-            <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full transition-[width,background-color] duration-300"
-                style={{
-                  width: `${progressPct}%`,
-                  backgroundColor: isComplete ? '#10b981' : accentColor,
-                }}
-              />
-            </div>
-            <div className="space-y-1">
-              {subtasks.slice(0, 3).map((st) => (
-                <label
-                  key={st.id}
-                  onClick={(e) => e.stopPropagation()}
-                  className={`nodrag nopan flex items-center gap-1.5 rounded-lg bg-slate-50/80 px-2 py-1 text-[11px] transition dark:bg-slate-800/60 ${
-                    canInteractive
-                      ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800'
-                      : 'cursor-default opacity-90'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={st.done}
-                    disabled={!canInteractive}
-                    onChange={() => {
-                      if (canInteractive) toggleSubtask(id, st.id);
-                    }}
-                    className="h-3 w-3 shrink-0 rounded accent-indigo-600 disabled:cursor-default"
-                  />
-                  <span
-                    className={`truncate ${
-                      st.done ? 'text-slate-400 line-through' : 'text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    {st.title}
-                  </span>
-                </label>
-              ))}
-              {subtasks.length > 3 && (
-                <p className="px-1 text-[10px] font-medium text-slate-400">
-                  +{subtasks.length - 3} more steps
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* RESEARCH: Key Findings Bullets (NO Checkboxes) */}
+        {/* RESEARCH: Key Findings Bullets */}
         {isResearch && keyFindings.length > 0 && (
           <div className="mt-2.5 space-y-1">
             <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -396,11 +341,11 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
           </div>
         )}
 
-        {/* ORGANIZE: Structured Hub Items (NO Checkboxes) */}
+        {/* ORGANIZE: Structured Hub Items */}
         {isOrganize && organizedItems.length > 0 && (
           <div className="mt-2.5 space-y-1">
             <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Organized Items ({organizedItems.length})
+              Organized Items ({n(organizedItems.length)})
             </span>
             {organizedItems.slice(0, 3).map((item) => (
               <div
@@ -432,33 +377,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
           </div>
         )}
 
-        {/* MILESTONE: Deliverables Progress Bar */}
-        {isMilestone && totalSubtasks > 0 && (
-          <div className="mt-2.5">
-            <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              <span className="inline-flex items-center gap-1">
-                <CheckCircle2
-                  className={`h-3 w-3 ${isComplete ? 'text-emerald-500' : 'text-slate-400'}`}
-                />
-                Deliverables
-              </span>
-              <span className={isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
-                {completedSubtasks}/{totalSubtasks} · {progressPct}%
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full transition-[width,background-color] duration-300"
-                style={{
-                  width: `${progressPct}%`,
-                  backgroundColor: isComplete ? '#10b981' : accentColor,
-                }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* DECISION: Interactive Option Chips + Criteria */}
+        {/* DECISION: Interactive Option Chips */}
         {isDecision && decisionOptions.length > 0 && (
           <div className="mt-2.5">
             <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -495,12 +414,75 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
           </div>
         )}
 
-        {isDecision && totalSubtasks > 0 && (
-          <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-50 px-2 py-1 text-[10.5px] font-medium text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
-            <span>Review Criteria</span>
-            <span className={isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
-              {completedSubtasks}/{totalSubtasks} checked
-            </span>
+        {/* ALL 6 CATEGORIES: Category-Tailored Interactive Targets & Progress Bar */}
+        {totalSubtasks > 0 && (
+          <div className="mt-2.5">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="inline-flex min-w-0 items-center gap-1">
+                {isComplete ? (
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-500" />
+                ) : (
+                  <Target className="h-3 w-3 shrink-0" style={{ color: accentColor }} />
+                )}
+                <span className="truncate">{tr(tpl.subtasksLabel)}</span>
+              </span>
+              <span
+                className={`shrink-0 ${
+                  isComplete ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''
+                }`}
+              >
+                {n(completedSubtasks)}/{n(totalSubtasks)} · {n(progressPct)}%
+              </span>
+            </div>
+            <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full transition-[width,background-color] duration-300"
+                style={{
+                  width: `${progressPct}%`,
+                  backgroundColor: isComplete ? '#10b981' : accentColor,
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              {subtasks.slice(0, 3).map((st) => (
+                <label
+                  key={st.id}
+                  onClick={(e) => e.stopPropagation()}
+                  className={`nodrag nopan flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] transition ${
+                    isNote
+                      ? 'bg-white/75 dark:bg-slate-900/55'
+                      : 'bg-slate-50/85 dark:bg-slate-800/60'
+                  } ${
+                    canInteractive
+                      ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'cursor-default opacity-90'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={st.done}
+                    disabled={!canInteractive}
+                    onChange={() => {
+                      if (canInteractive) toggleSubtask(id, st.id);
+                    }}
+                    style={{ accentColor: isComplete ? '#10b981' : accentColor }}
+                    className="h-3 w-3 shrink-0 rounded disabled:cursor-default"
+                  />
+                  <span
+                    className={`truncate ${
+                      st.done ? 'text-slate-400 line-through' : 'text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {st.title}
+                  </span>
+                </label>
+              ))}
+              {subtasks.length > 3 && (
+                <p className="px-1 text-[10px] font-medium text-slate-400">
+                  +{n(subtasks.length - 3)} {language === 'bn' ? 'আরও টার্গেট' : 'more targets'}
+                </p>
+              )}
+            </div>
           </div>
         )}
 

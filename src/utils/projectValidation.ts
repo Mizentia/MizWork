@@ -132,7 +132,15 @@ export function getCardCompletion(data: WorkflowCardData): CardCompletionInfo {
     };
   }
 
-  const percent = STATUS_PROGRESS_FALLBACK[data.status] ?? 0;
+  let percent = STATUS_PROGRESS_FALLBACK[data.status] ?? 0;
+  if (
+    data.cardType === 'decision' &&
+    typeof data.decisionOutcome === 'string' &&
+    data.decisionOutcome.trim().length > 0 &&
+    percent < 50
+  ) {
+    percent = 50;
+  }
   return {
     percent,
     isComplete: percent === 100,

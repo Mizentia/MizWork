@@ -263,7 +263,7 @@ export function CardCategoryFields({
   const dueDateInput = (
     <div className="min-w-0">
       <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-        {tpl.dueDateLabel}
+        {tr(tpl.dueDateLabel)}
       </label>
       <input
         type="date"
@@ -308,7 +308,7 @@ export function CardCategoryFields({
   const descriptionField = (rows: number) => (
     <div>
       <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-        {tpl.descriptionLabel}
+        {tr(tpl.descriptionLabel)}
       </label>
       <textarea
         rows={rows}
@@ -321,6 +321,7 @@ export function CardCategoryFields({
   );
 
   const completion = getCardCompletion(data);
+  const categoryAccent = data.color || tpl.defaultColor;
   const subtasks = data.subtasks ?? [];
   const keyFindings = data.keyFindings ?? [];
   const organizedItems = data.organizedItems ?? [];
@@ -333,7 +334,7 @@ export function CardCategoryFields({
       {/* Title */}
       <div>
         <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-          {tpl.titleLabel}
+          {tr(tpl.titleLabel)}
         </label>
         <input
           ref={titleInputRef}
@@ -543,7 +544,7 @@ export function CardCategoryFields({
       {/* Owner / Assignee */}
       <div>
         <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-          {tpl.assigneeLabel}
+          {tr(tpl.assigneeLabel)}
         </label>
         <input
           type="text"
@@ -800,13 +801,17 @@ export function CardCategoryFields({
         </div>
       )}
 
-      {/* Checklist Section (Task / Milestone / Decision) */}
+      {/* Target & Progress Checklist Section (Tailored for all 6 card categories) */}
       {tpl.usesSubtasks && (
         <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {tr(tpl.subtasksLabel)} ({n(subtasks.filter((s) => s.done).length)}/{n(subtasks.length)}
-              {subtasks.length > 0 ? ` · ${n(completion.percent)}%` : ''})
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+              <Target className="h-3.5 w-3.5 shrink-0" style={{ color: categoryAccent }} />
+              <span>
+                {tr(tpl.subtasksLabel)} ({n(subtasks.filter((s) => s.done).length)}/
+                {n(subtasks.length)}
+                {subtasks.length > 0 ? ` · ${n(completion.percent)}%` : ''})
+              </span>
             </label>
             {completion.hasSubtasks && completion.isComplete && (
               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -814,6 +819,17 @@ export function CardCategoryFields({
               </span>
             )}
           </div>
+          {subtasks.length > 0 && (
+            <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full transition-[width,background-color] duration-300"
+                style={{
+                  width: `${completion.percent}%`,
+                  backgroundColor: completion.isComplete ? '#10b981' : categoryAccent,
+                }}
+              />
+            </div>
+          )}
           <div className="space-y-1.5">
             {subtasks.map((st) => (
               <div
@@ -824,7 +840,8 @@ export function CardCategoryFields({
                   type="checkbox"
                   checked={st.done}
                   onChange={() => handleToggleChecklistItem(st.id)}
-                  className="h-3.5 w-3.5 rounded accent-indigo-600"
+                  style={{ accentColor: completion.isComplete ? '#10b981' : categoryAccent }}
+                  className="h-3.5 w-3.5 rounded"
                 />
                 <span
                   className={`flex-1 text-xs ${
@@ -855,14 +872,15 @@ export function CardCategoryFields({
                   handleAddChecklistItem();
                 }
               }}
-              placeholder={tpl.subtasksPlaceholder}
+              placeholder={tr(tpl.subtasksPlaceholder)}
               className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400"
             />
             <button
               type="button"
               onClick={handleAddChecklistItem}
               aria-label={`Add ${tpl.subtasksLabel}`}
-              className="flex items-center justify-center rounded-xl bg-indigo-600 px-2.5 text-white transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
+              style={{ backgroundColor: categoryAccent }}
+              className="flex items-center justify-center rounded-xl px-2.5 text-white transition hover:opacity-90"
             >
               <Plus className="h-4 w-4" />
             </button>
