@@ -712,6 +712,113 @@ function tryBuildSmoothCurve(
 }
 
 /**
+ * Attempts a single unbroken smooth-rope cubic Bezier directly between source and target handles.
+ * Ideal for unobstructed edges and multi-branch fan-outs/fan-ins, ensuring zero hub kinks,
+ * exact handle departure/arrival tangents, and smooth non-crossing rope geometry at all distances.
+ */
+function tryBuildDirectSmoothRope(
+  srcAnchor: Point,
+  tgtAnchor: Point,
+  source: string,
+  target: string,
+  srcSide: HandleSide,
+  tgtSide: HandleSide,
+  boxes: CardBox[],
+  occupiedSegments: { edgeId: string; source: string; target: string; a: Point; b: Point }[]
+): { curve: CubicSegment; sampled: Point[] } | null {
+  const srcOut = getSideVector(srcSide);
+  const tgtOut = getSideVector(tgtSide);
+  const dx = tgtAnchor.x - srcAnchor.x;
+  const dy = tgtAnchor.y - srcAnchor.y;
+  const dist = Math.hypot(dx, dy);
+
+  const forwardStart = dx * srcOut.x + dy * srcOut.y;
+  const forwardEnd = -dx * tgtOut.x - dy * tgtOut.y;
+  if (dist < 4 || forwardStart < 2 || forwardEnd < 2) {
+    return null;
+  }
+
+  const dEnd = { x: -tgtOut.x, y: -tgtOut.y };
+  const isParallelEnds = Math.abs(srcOut.x * dEnd.y - srcOut.y * dEnd.x) < 0.1;
+  let c1: Point;
+  let c2: Point;
+
+  if (isParallelEnds) {
+    const primarySpan = Math.abs(dx * srcOut.x + dy * srcOut.y);
+    if (primarySpan < 4) return null;
+    const offset =
+      primarySpan < 44
+        ? Math.max(4, primarySpan * 0.5)
+        : Math.min(primarySpan * 0.52, Math.max(22, primarySpan * 0.46));
+    c1 = { x: srcAnchor.x + srcOut.x * offset, y: srcAnchor.y + srcOut.y * offset };
+    c2 = { x: tgtAnchor.x + tgtOut.x * offset, y: tgtAnchor.y + tgtOut.y * offset };
+  } else {
+    const axis1 = Math.abs(dx * srcOut.x + dy * srcOut.y);
+    const axis2 = Math.abs(dx * dEnd.x + dy * dEnd.y);
+    if (axis1 < 12 || axis2 < 12) return null;
+    const span1 = Math.min(axis1 * 0.55, 64);
+    const span2 = Math.min(axis2 * 0.55, 64);
+    c1 = { x: srcAnchor.x + srcOut.x * span1, y: srcAnchor.y + srcOut.y * span1 };
+    c2 = { x: tgtAnchor.x + tgtOut.x * span2, y: tgtAnchor.y + tgtOut.y * span2 };
+  }
+
+  const facingAxis = Math.min(forwardStart, forwardEnd);
+  const isTightGap = facingAxis < 72;
+  const curve: CubicSegment = { p0: srcAnchor, c1, c2, p1: tgtAnchor };
+  const sampled = sampleCubic(curve, 18);
+  const lastSegIdx = sampled.length - 2;
+
+  for (let i = 0; i <= lastSegIdx; i += 1) {
+    const a = sampled[i];
+    const b = sampled[i + 1];
+    const midSeg = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+    const inSrcFunnel =
+      i <= 2 &&
+      Math.hypot(midSeg.x - srcAnchor.x, midSeg.y - srcAnchor.y) < 28 &&
+      (srcSide === 'left' || srcSide === 'right'
+        ? Math.abs(midSeg.y - srcAnchor.y) < 16
+        : Math.abs(midSeg.x - srcAnchor.x) < 16);
+    const inTgtFunnel =
+      i >= lastSegIdx - 2 &&
+      Math.hypot(midSeg.x - tgtAnchor.x, midSeg.y - tgtAnchor.y) < 28 &&
+      (tgtSide === 'left' || tgtSide === 'right'
+        ? Math.abs(midSeg.y - tgtAnchor.y) < 16
+        : Math.abs(midSeg.x - tgtAnchor.x) < 16);
+
+    for (const box of boxes) {
+      const isSrc = box.id === source;
+      const isTgt = box.id === target;
+      if ((isSrc && inSrcFunnel) || (isTgt && inTgtFunnel)) {
+        if (i > 0 && i < lastSegIdx && segmentIntersectsBox(a, b, box, 0)) {
+          return null;
+        }
+        continue;
+      }
+      const pad = isSrc || isTgt ? (isTightGap ? 1 : 3) : 8;
+      if (segmentIntersectsBox(a, b, box, pad)) {
+        return null;
+      }
+    }
+
+    for (const seg of occupiedSegments) {
+      const sharesEndpoint =
+        seg.source === source ||
+        seg.target === target ||
+        seg.source === target ||
+        seg.target === source;
+      if (sharesEndpoint && (i <= 2 || i >= lastSegIdx - 2)) {
+        continue;
+      }
+      if (segmentsProperlyCross(a, b, seg.a, seg.b)) {
+        return null;
+      }
+    }
+  }
+
+  return { curve, sampled };
+}
+
+/**
  * Converts a multi-corner orthogonal A* waypoint sequence around obstacles into a
  * continuous G1-smooth rope spline built strictly from cubic Bezier segments so detouring
  * lines flow gracefully like a rope instead of rendering boxy right-angle corners.
@@ -2137,6 +2244,7 @@ export function computeSmartEdgeRoutes(
   interface StagedEdge {
     item: (typeof sortedEdges)[number];
     isDirectStraight: boolean;
+    directRopeCurve?: CubicSegment;
     isCollapsed: boolean;
     outStyleId: string;
     inStyleId: string;
@@ -2203,6 +2311,44 @@ export function computeSmartEdgeRoutes(
     const inStyleId = `${edge.target}|${tgtSide}|${styleKey}`;
     const isFanOut = (outHandleCounts.get(outStyleId) ?? 1) >= 2;
     const isFanIn = (inHandleCounts.get(inStyleId) ?? 1) >= 2;
+
+    if (edge.type !== 'step' && edge.type !== 'straight') {
+      const directRope = tryBuildDirectSmoothRope(
+        srcAnchor,
+        tgtAnchor,
+        edge.source,
+        edge.target,
+        srcSide,
+        tgtSide,
+        boxes,
+        directStraightSegments
+      );
+      if (directRope) {
+        const directPts = [srcAnchor, tgtAnchor];
+        for (let s = 0; s < directRope.sampled.length - 1; s += 1) {
+          directStraightSegments.push({
+            edgeId: edge.id,
+            source: edge.source,
+            target: edge.target,
+            a: directRope.sampled[s],
+            b: directRope.sampled[s + 1],
+          });
+        }
+        staged.push({
+          item,
+          isDirectStraight: false,
+          directRopeCurve: directRope.curve,
+          isCollapsed: false,
+          outStyleId,
+          inStyleId,
+          fullWaypoints: directPts,
+          trimmedWaypoints: directPts,
+          trimmedAtStart: false,
+          trimmedAtEnd: false,
+        });
+        continue;
+      }
+    }
 
     if (edge.type === 'straight' && !isFanOut && !isFanIn) {
       const hitsCard = boxes.some(
@@ -2549,6 +2695,16 @@ export function computeSmartEdgeRoutes(
       trimmedWaypoints = fullWaypoints;
     }
 
+    for (let s = 0; s < fullWaypoints.length - 1; s += 1) {
+      directStraightSegments.push({
+        edgeId: edge.id,
+        source: edge.source,
+        target: edge.target,
+        a: fullWaypoints[s],
+        b: fullWaypoints[s + 1],
+      });
+    }
+
     staged.push({
       item,
       isDirectStraight: false,
@@ -2603,6 +2759,7 @@ export function computeSmartEdgeRoutes(
     const {
       item,
       isDirectStraight,
+      directRopeCurve,
       isCollapsed,
       outStyleId,
       inStyleId,
@@ -2615,6 +2772,53 @@ export function computeSmartEdgeRoutes(
     } = entry;
     const { edge, srcSide, tgtSide, srcAnchor, tgtAnchor } = item;
     handleAnchors.push(srcAnchor, tgtAnchor);
+
+    if (directRopeCurve) {
+      const effectiveType = edge.type ?? 'smoothstep';
+      const ropePieces: RoutePiece[] = [{ kind: 'cubic', curve: directRopeCurve }];
+      const ropePath = buildPathFromPieces(ropePieces, effectiveType);
+      const sampled = sampleCubic(directRopeCurve, 14);
+      let ropeCrossings = 0;
+      for (let i = 0; i < sampled.length - 1; i += 1) {
+        const a = sampled[i];
+        const b = sampled[i + 1];
+        for (const prevSeg of routedSegments) {
+          if (prevSeg.source !== edge.source && prevSeg.target !== edge.target) {
+            const hit = getSegmentIntersection(a, b, prevSeg.a, prevSeg.b);
+            if (hit) {
+              ropeCrossings += 1;
+              crossingPoints.push(hit);
+            }
+          }
+        }
+        routedSegments.push({
+          edgeId: edge.id,
+          source: edge.source,
+          target: edge.target,
+          a,
+          b,
+        });
+      }
+      pendingRoutes.push({
+        edgeId: edge.id,
+        hasUserLabel: typeof edge.label === 'string' && edge.label.trim().length > 0,
+        path: ropePath,
+        fullPath: ropePath,
+        waypoints: fullWaypoints,
+        trimmedWaypoints: baseTrimmed,
+        pieces: ropePieces,
+        fullPieces: ropePieces,
+        curve: directRopeCurve,
+        fullCurve: directRopeCurve,
+        trimmedAtStart: false,
+        trimmedAtEnd: false,
+        junctionPoints: [],
+        crossings: ropeCrossings,
+        labelPieces: ropePieces,
+        labelFallback: baseTrimmed,
+      });
+      continue;
+    }
 
     if (isDirectStraight) {
       const directPath = buildSvgPathFromWaypoints(baseTrimmed, 'straight');
