@@ -8,6 +8,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { translateUiString } from '../i18n/bnDictionary';
+import { useT } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type { EdgeStyleType } from '../types/workflow';
 import { getEffectivePermissions } from '../utils/shareLink';
@@ -26,6 +28,8 @@ let lastHandledEdgeFocusTick = 0;
 
 export function EdgeInspector() {
   const labelInputRef = useRef<HTMLInputElement>(null);
+  const { language } = useT();
+  const tr = (text: string) => translateUiString(text, language);
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
@@ -105,12 +109,18 @@ export function EdgeInspector() {
               <Link2 className="h-3.5 w-3.5" />
             </span>
             <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              {perms.allowEditCards ? 'Edit Connection' : 'Connection Details'}
+              {perms.allowEditCards
+                ? language === 'bn'
+                  ? 'সংযোগ এডিট করুন'
+                  : 'Edit Connection'
+                : language === 'bn'
+                ? 'সংযোগের বিস্তারিত'
+                : 'Connection Details'}
             </h2>
             {!perms.allowEditCards && (
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 <Eye className="h-2.5 w-2.5" />
-                Read-Only
+                {language === 'bn' ? 'শুধুমাত্র পড়া যাবে' : 'Read-Only'}
               </span>
             )}
           </div>
@@ -156,7 +166,7 @@ export function EdgeInspector() {
           {/* Endpoints */}
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/50">
             <span className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Flow Route
+              {tr('Flow Route')}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -165,7 +175,7 @@ export function EdgeInspector() {
                 className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-indigo-400 dark:hover:bg-slate-800"
                 title={sourceNode?.data.title}
               >
-                {sourceNode?.data.title ?? 'Source Card'}
+                {sourceNode?.data.title ?? (language === 'bn' ? 'উৎস কার্ড' : 'Source Card')}
               </button>
               <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
               <button
@@ -174,12 +184,14 @@ export function EdgeInspector() {
                 className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-indigo-400 dark:hover:bg-slate-800"
                 title={targetNode?.data.title}
               >
-                {targetNode?.data.title ?? 'Target Card'}
+                {targetNode?.data.title ?? (language === 'bn' ? 'লক্ষ্য কার্ড' : 'Target Card')}
               </button>
             </div>
             {perms.allowEditCards && (
               <p className="mt-2 text-[11px] text-slate-400 dark:text-slate-500">
-                Drag either line endpoint on the canvas to reconnect to another card or handle.
+                {language === 'bn'
+                  ? 'অন্য কার্ড বা হ্যান্ডেলে যুক্ত করতে ক্যানভাসে লাইনের যেকোনো প্রান্ত ড্র্যাগ করুন।'
+                  : 'Drag either line endpoint on the canvas to reconnect to another card or handle.'}
               </p>
             )}
           </div>
@@ -188,7 +200,7 @@ export function EdgeInspector() {
             typeof selectedEdge.label === 'string' && selectedEdge.label ? (
               <div>
                 <span className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  Connection Label
+                  {tr('Connection Label')}
                 </span>
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-100">
                   {selectedEdge.label}
@@ -201,14 +213,14 @@ export function EdgeInspector() {
           {/* Label */}
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Connection Label
+              {tr('Connection Label')}
             </label>
             <input
               ref={labelInputRef}
               type="text"
               value={typeof selectedEdge.label === 'string' ? selectedEdge.label : ''}
               onChange={(e) => updateEdge(selectedEdge.id, { label: e.target.value })}
-              placeholder="e.g., Approved, API Handoff, If Yes..."
+              placeholder={tr('e.g., Approved, API Handoff, If Yes...')}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
@@ -216,7 +228,7 @@ export function EdgeInspector() {
           {/* Line Style */}
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Line Path Style
+              {tr('Line Path Style')}
             </label>
             <select
               value={currentType}
@@ -225,10 +237,10 @@ export function EdgeInspector() {
               }
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400"
             >
-              <option value="smoothstep">Smooth Orthogonal</option>
-              <option value="default">Curved Bezier</option>
-              <option value="straight">Straight Line</option>
-              <option value="step">Sharp Step</option>
+              <option value="smoothstep">{tr('Smooth Orthogonal')}</option>
+              <option value="default">{tr('Curved Bezier')}</option>
+              <option value="straight">{tr('Straight Line')}</option>
+              <option value="step">{tr('Sharp Step')}</option>
             </select>
           </div>
 
@@ -236,7 +248,7 @@ export function EdgeInspector() {
           <div className="space-y-2">
             <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/60">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Animated Flow Signal
+                {tr('Animated Flow Signal')}
               </span>
               <input
                 type="checkbox"
@@ -248,7 +260,7 @@ export function EdgeInspector() {
 
             <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/60">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Dashed Connector
+                {language === 'bn' ? 'ড্যাশড সংযোগ লাইন' : 'Dashed Connector'}
               </span>
               <input
                 type="checkbox"
@@ -262,7 +274,7 @@ export function EdgeInspector() {
           {/* Line Color */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Line Color
+              {tr('Line Color')}
             </label>
             <div className="flex flex-wrap gap-2">
               {EDGE_COLOR_SWATCHES.map((swatch) => {
@@ -300,7 +312,7 @@ export function EdgeInspector() {
               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
-              Reverse
+              {language === 'bn' ? 'দিক উল্টান' : 'Reverse'}
             </button>
             <button
               type="button"
@@ -308,7 +320,7 @@ export function EdgeInspector() {
               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-50 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-400 dark:hover:bg-rose-900/60"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete
+              {tr('Delete')}
             </button>
           </div>
             </>

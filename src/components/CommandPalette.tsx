@@ -26,6 +26,8 @@ import {
   getCardTemplate,
   getStatusLabelForCard,
 } from '../config/cardTemplates';
+import { translateUiString } from '../i18n/bnDictionary';
+import { CARD_TYPE_LABELS_I18N, STATUS_LABELS_I18N, useT } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import {
   downloadProjectPng,
@@ -66,6 +68,8 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const { language, n } = useT();
+  const tr = (text: string) => translateUiString(text, language);
 
   const workspaces = useWorkflowStore((s) => s.workspaces);
   const projects = useWorkflowStore((s) => s.projects);
@@ -125,8 +129,11 @@ export function CommandPalette({
         ? CARD_TEMPLATE_LIST.map((tpl) => ({
             id: `act-add-${tpl.type}`,
             group: 'Actions',
-            label: `New ${tpl.label} Card`,
-            subtitle: tpl.tagline,
+            label:
+              language === 'bn'
+                ? `নতুন ${CARD_TYPE_LABELS_I18N.bn[tpl.type]} কার্ড`
+                : `New ${tpl.label} Card`,
+            subtitle: tr(tpl.tagline),
             shortcut: tpl.shortcut,
             Icon: tpl.Icon,
             run: () => openCreateCardModal({ cardType: tpl.type }),
@@ -325,7 +332,10 @@ export function CommandPalette({
             id: `proj-${p.id}`,
             group: 'Projects',
             label: p.name,
-            subtitle: `${ws?.name ?? 'Workspace'} · ${p.nodes.length} cards`,
+            subtitle:
+              language === 'bn'
+                ? `${ws?.name ?? 'ওয়ার্কস্পেস'} · ${n(p.nodes.length)}টি কার্ড`
+                : `${ws?.name ?? 'Workspace'} · ${p.nodes.length} cards`,
             Icon: FolderKanban,
             run: () => setActiveProject(p.id),
           };
@@ -339,11 +349,12 @@ export function CommandPalette({
             return {
               id: `card-${p.id}-${node.id}`,
               group: 'Jump to Card',
-              label: node.data.title || 'Untitled Card',
-              subtitle: `${p.name} · ${tpl.shortLabel} · ${getStatusLabelForCard(
-                node.data.cardType,
-                node.data.status
-              )}${node.data.assignee ? ` · ${node.data.assignee}` : ''}`,
+              label: node.data.title || (language === 'bn' ? 'শিরোনামহীন কার্ড' : 'Untitled Card'),
+              subtitle: `${p.name} · ${CARD_TYPE_LABELS_I18N[language][node.data.cardType]} · ${
+                language === 'bn'
+                  ? STATUS_LABELS_I18N.bn[node.data.status]
+                  : getStatusLabelForCard(node.data.cardType, node.data.status)
+              }${node.data.assignee ? ` · ${node.data.assignee}` : ''}`,
               Icon: tpl.Icon,
               run: () => {
                 if (p.id !== activeProjectId) {
@@ -390,6 +401,7 @@ export function CommandPalette({
     requestPanToSelected,
     onOpenShortcuts,
     addToast,
+    language,
   ]);
 
   const filtered = useMemo(() => {
@@ -457,7 +469,7 @@ export function CommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type a command, card title, or project name..."
+            placeholder={tr('Type a command, card title, or project name...')}
             className="flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-white dark:placeholder:text-slate-500"
           />
           {query && (
@@ -478,7 +490,7 @@ export function CommandPalette({
         <div className="max-h-[56vh] overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-400">
-              No matching commands, projects, or cards found.
+              {tr('No matching commands, projects, or cards found.')}
             </p>
           ) : (
             filtered.map((item, idx) => {
@@ -506,13 +518,13 @@ export function CommandPalette({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate font-semibold">{item.label}</span>
+                      <span className="truncate font-semibold">{tr(item.label)}</span>
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:bg-slate-800 dark:text-slate-300">
-                        {item.group}
+                        {tr(item.group)}
                       </span>
                     </div>
                     {item.subtitle && (
-                      <p className="truncate text-[11px] text-slate-400">{item.subtitle}</p>
+                      <p className="truncate text-[11px] text-slate-400">{tr(item.subtitle)}</p>
                     )}
                   </div>
                   {item.shortcut && (

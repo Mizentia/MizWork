@@ -107,7 +107,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
           {SHORTCUT_GROUPS.map((group) => (
             <div key={group.title}>
               <h4 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                {group.title}
+                {tr(group.title)}
               </h4>
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {group.items.map((item) => (
@@ -115,7 +115,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
                     key={item.label}
                     className="flex items-center justify-between gap-3 py-1.5 text-xs"
                   >
-                    <span className="text-slate-600 dark:text-slate-300">{item.label}</span>
+                    <span className="text-slate-600 dark:text-slate-300">{tr(item.label)}</span>
                     <div className="flex shrink-0 items-center gap-1">
                       {item.keys.map((k, idx) => (
                         <kbd

@@ -801,9 +801,15 @@ export function Sidebar({
                               onClick={() => {
                                 closeTray();
                                 onRequestConfirm({
-                                  title: `Delete "${proj.name}"?`,
-                                  description: `This removes the project and its ${totalCards} card(s) permanently.`,
-                                  confirmLabel: 'Delete Project',
+                                  title:
+                                    language === 'bn'
+                                      ? `"${proj.name}" মুছে ফেলবেন?`
+                                      : `Delete "${proj.name}"?`,
+                                  description:
+                                    language === 'bn'
+                                      ? `এতে প্রজেক্টটি এবং এর ${n(totalCards)}টি কার্ড স্থায়ীভাবে মুছে যাবে।`
+                                      : `This removes the project and its ${totalCards} card(s) permanently.`,
+                                  confirmLabel: language === 'bn' ? 'প্রজেক্ট মুছে ফেলুন' : 'Delete Project',
                                   variant: 'danger',
                                   onConfirm: () => {
                                     deleteProject(proj.id);
@@ -883,7 +889,17 @@ export function Sidebar({
               <span className="truncate">{t('storageAndSync')}</span>
             </span>
             <span className="shrink-0 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-900 dark:text-slate-300">
-              {PROVIDER_LABELS[storageProvider]}
+              {language === 'bn'
+                ? storageProvider === 'local'
+                  ? 'লোকাল ব্রাউজার'
+                  : storageProvider === 'firebase'
+                  ? 'ফায়ারবেস RTDB'
+                  : storageProvider === 'supabase'
+                  ? 'সুপাবেস'
+                  : storageProvider === 'gdrive'
+                  ? 'গুগল ড্রাইভ'
+                  : 'কাস্টম API'
+                : PROVIDER_LABELS[storageProvider]}
             </span>
           </button>
 

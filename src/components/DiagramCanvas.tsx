@@ -1432,7 +1432,9 @@ export function DiagramCanvas() {
         {effectiveOverlapIds.size > 0 && (
           <Panel position="bottom-center" className="!mb-14">
             <div className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-600 shadow-md sm:bg-rose-50/95 sm:backdrop-blur-md dark:border-rose-900/60 dark:bg-rose-950 dark:text-rose-300 sm:dark:bg-rose-950/90">
-              Space occupied — card cannot overlap neighboring card
+              {language === 'bn'
+                ? 'জায়গা দখল হয়ে আছে — কার্ড পাশের কার্ডের ওপর উঠতে পারবে না'
+                : 'Space occupied — card cannot overlap neighboring card'}
             </div>
           </Panel>
         )}
@@ -1441,7 +1443,9 @@ export function DiagramCanvas() {
         {effectiveOverlapIds.size === 0 && effectiveBoundedIds.size > 0 && (
           <Panel position="bottom-center" className="!mb-14">
             <div className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-700 shadow-md sm:bg-amber-50/95 sm:backdrop-blur-md dark:border-amber-900/60 dark:bg-amber-950 dark:text-amber-300 sm:dark:bg-amber-950/90">
-              Bounded between connected cards — cannot move outside linked neighbors
+              {language === 'bn'
+                ? 'সংযুক্ত কার্ডগুলোর মধ্যে সীমাবদ্ধ — লিংকড কার্ডের বাইরে সরানো যাবে না'
+                : 'Bounded between connected cards — cannot move outside linked neighbors'}
             </div>
           </Panel>
         )}
@@ -1450,7 +1454,11 @@ export function DiagramCanvas() {
         {reconnectingEdgeId && (
           <Panel position="bottom-center" className="!mb-14">
             <div className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700 shadow-md sm:bg-indigo-50/95 sm:backdrop-blur-md dark:border-indigo-900/60 dark:bg-indigo-950 dark:text-indigo-200 sm:dark:bg-indigo-950/90">
-              {expectedTargetHandle
+              {language === 'bn'
+                ? expectedTargetHandle
+                  ? `সঠিক কার্ড হ্যান্ডেলে ছেড়ে দিন · বাতিল করতে ফাঁকা জায়গায় ছাড়ুন`
+                  : 'যেকোনো সঠিক কার্ড হ্যান্ডেলে ছেড়ে দিন · বাতিল করতে ফাঁকা জায়গায় ছাড়ুন'
+                : expectedTargetHandle
                 ? `Drop onto matching "${expectedTargetHandle.toUpperCase()}" card handle · Release on canvas to cancel`
                 : 'Drop onto any matching card handle · Release on empty canvas to cancel'}
             </div>
@@ -1462,7 +1470,9 @@ export function DiagramCanvas() {
           <Panel position="bottom-center" className="!mb-4 max-w-[calc(100vw-24px)]">
             <div className="flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white p-1.5 text-xs shadow-xl sm:bg-white/95 sm:backdrop-blur-md dark:border-indigo-900/70 dark:bg-slate-900 sm:dark:bg-slate-900/95">
               <span className="px-2 font-bold text-indigo-600 dark:text-indigo-400">
-                {selectedNodes.length} selected
+                {language === 'bn'
+                  ? `${n(selectedNodes.length)}টি নির্বাচিত`
+                  : `${selectedNodes.length} selected`}
               </span>
               <div className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
               <button
@@ -1515,7 +1525,7 @@ export function DiagramCanvas() {
                 className="flex items-center gap-1 rounded-xl px-2 py-1 font-semibold text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/60"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Done</span>
+                <span className="hidden sm:inline">{language === 'bn' ? 'সম্পন্ন' : 'Done'}</span>
               </button>
               <button
                 type="button"

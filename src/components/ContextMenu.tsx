@@ -27,6 +27,8 @@ import {
   getCardTemplate,
   getStatusLabelForCard,
 } from '../config/cardTemplates';
+import { translateUiString } from '../i18n/bnDictionary';
+import { CARD_TYPE_LABELS_I18N, PRIORITY_LABELS_I18N, STATUS_LABELS_I18N, useT } from '../i18n/translations';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import type {
   ContextMenuState,
@@ -111,6 +113,9 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
   const [isDragging, setIsDragging] = useState(false);
 
   const projects = useWorkflowStore((s) => s.projects);
+  const { language } = useT();
+  const isBn = language === 'bn';
+  const tr = (text: string) => translateUiString(text, language);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const clipboardCard = useWorkflowStore((s) => s.clipboardCard);
   const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
@@ -288,12 +293,14 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             {/* Quick Status */}
             <div>
               <span className="mb-1 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Status
+                {tr('Status')}
               </span>
               <div className="grid grid-cols-2 gap-1">
                 {STATUS_OPTIONS.map((opt) => {
                   const active = data.status === opt.value;
-                  const label = getStatusLabelForCard(data.cardType, opt.value);
+                  const label = isBn
+                    ? STATUS_LABELS_I18N.bn[opt.value]
+                    : getStatusLabelForCard(data.cardType, opt.value);
                   return (
                     <button
                       key={opt.value}
@@ -320,7 +327,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             {tpl.usesPriority && (
               <div>
                 <span className="mb-1 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Priority
+                  {tr('Priority')}
                 </span>
                 <div className="grid grid-cols-4 gap-1">
                   {PRIORITY_OPTIONS.map((opt) => {
@@ -340,7 +347,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                         }`}
                       >
                         <span className={`h-1.5 w-1.5 rounded-full ${opt.dot}`} />
-                        <span>{opt.label}</span>
+                        <span>{isBn ? PRIORITY_LABELS_I18N.bn[opt.value] : opt.label}</span>
                       </button>
                     );
                   })}
@@ -351,10 +358,10 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             {/* Quick Card Category */}
             <div>
               <span className="mb-1 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Card Category
+                {tr('Card Category')}
               </span>
               <div className="grid grid-cols-3 gap-1">
-                {CARD_TEMPLATE_LIST.map(({ type, shortLabel, defaultColor, Icon }) => {
+                {CARD_TEMPLATE_LIST.map(({ type, defaultColor, Icon }) => {
                   const active = data.cardType === type;
                   return (
                     <button
@@ -371,7 +378,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" style={{ color: defaultColor }} />
-                      <span>{shortLabel}</span>
+                      <span>{CARD_TYPE_LABELS_I18N[language][type]}</span>
                     </button>
                   );
                 })}
@@ -381,7 +388,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             {/* Color Swatches */}
             <div>
               <span className="mb-1.5 block px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Accent Color
+                {tr('Accent Color')}
               </span>
               <div className="flex items-center justify-between px-1">
                 {CARD_COLORS.map((c) => (
@@ -416,7 +423,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Pencil className="h-3.5 w-3.5 text-indigo-500" />
-                <span className="flex-1">Edit Title & Details</span>
+                <span className="flex-1">{isBn ? 'শিরোনাম ও বিস্তারিত এডিট' : 'Edit Title & Details'}</span>
                 <kbd className="text-[10px] text-slate-400">Enter</kbd>
               </button>
 
@@ -429,7 +436,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Plus className="h-3.5 w-3.5 text-emerald-500" />
-                <span className="flex-1">Add Connected Next Step</span>
+                <span className="flex-1">{isBn ? 'সংযুক্ত পরবর্তী ধাপ যোগ' : 'Add Connected Next Step'}</span>
                 <kbd className="text-[10px] text-slate-400">⇧↵</kbd>
               </button>
 
@@ -444,7 +451,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <ClipboardCopy className="h-3.5 w-3.5 text-sky-500" />
-                <span className="flex-1">Copy Card</span>
+                <span className="flex-1">{tr('Copy Card')}</span>
                 <kbd className="text-[10px] text-slate-400">⌘C</kbd>
               </button>
 
@@ -458,7 +465,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Copy className="h-3.5 w-3.5 text-violet-500" />
-                <span className="flex-1">Duplicate</span>
+                <span className="flex-1">{tr('Duplicate')}</span>
                 <kbd className="text-[10px] text-slate-400">⌘D</kbd>
               </button>
 
@@ -482,7 +489,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span className="flex-1">Delete Card</span>
+                <span className="flex-1">{tr('Delete Card')}</span>
                 <kbd className="text-[10px] opacity-70">Del</kbd>
               </button>
             </div>
@@ -498,13 +505,13 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             className="flex cursor-grab touch-none select-none items-center justify-between border-b border-slate-100 px-1.5 pb-1.5 active:cursor-grabbing dark:border-slate-800"
           >
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Create Card Here
+              {isBn ? 'এখানে নতুন কার্ড তৈরি করুন' : 'Create Card Here'}
             </span>
             <GripHorizontal className="h-3.5 w-3.5 text-slate-400" />
           </div>
 
           <div className="grid grid-cols-2 gap-1">
-            {CARD_TEMPLATE_LIST.map(({ type, shortLabel, defaultColor, Icon }) => (
+            {CARD_TEMPLATE_LIST.map(({ type, defaultColor, Icon }) => (
               <button
                 key={type}
                 type="button"
@@ -521,7 +528,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-2 text-left font-semibold text-slate-700 transition hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: defaultColor }} />
-                <span>{shortLabel}</span>
+                <span>{CARD_TYPE_LABELS_I18N[language][type]}</span>
               </button>
             ))}
           </div>
@@ -546,7 +553,11 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             <ClipboardPaste className="h-3.5 w-3.5 text-indigo-500" />
             <span className="flex-1 truncate">
               {clipboardCard
-                ? `Paste "${clipboardCard.data.title || 'Card'}"`
+                ? isBn
+                  ? `"${clipboardCard.data.title || 'কার্ড'}" পেস্ট করুন`
+                  : `Paste "${clipboardCard.data.title || 'Card'}"`
+                : isBn
+                ? 'কার্ড পেস্ট করুন (খালি)'
                 : 'Paste Card (Empty)'}
             </span>
             <kbd className="text-[10px] text-slate-400">⌘V</kbd>
@@ -563,7 +574,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Columns3 className="h-3.5 w-3.5 text-sky-500" />
-                <span>Auto Layout (Left → Right)</span>
+                <span>{isBn ? 'অটো লেআউট (বাম → ডান)' : 'Auto Layout (Left → Right)'}</span>
               </button>
               <button
                 type="button"
@@ -574,7 +585,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Rows3 className="h-3.5 w-3.5 text-sky-500" />
-                <span>Auto Layout (Top → Bottom)</span>
+                <span>{isBn ? 'অটো লেআউট (উপর → নিচ)' : 'Auto Layout (Top → Bottom)'}</span>
               </button>
             </>
           )}
@@ -595,7 +606,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Fix Card Overlaps</span>
+            <span>{isBn ? 'কার্ড ওভারল্যাপ ঠিক করুন' : 'Fix Card Overlaps'}</span>
           </button>
 
           <div className="my-1 h-px bg-slate-100 dark:bg-slate-800" />
@@ -609,7 +620,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            <span className="flex-1">Select All Cards</span>
+            <span className="flex-1">{tr('Select All Cards')}</span>
             <kbd className="text-[10px] text-slate-400">⌘A</kbd>
           </button>
 
@@ -623,7 +634,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
               className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Maximize2 className="h-3.5 w-3.5 text-slate-500" />
-              <span className="flex-1">Fit Diagram to Screen</span>
+              <span className="flex-1">{isBn ? 'ডায়াগ্রাম স্ক্রিনে ফিট করুন' : 'Fit Diagram to Screen'}</span>
               <kbd className="text-[10px] text-slate-400">0</kbd>
             </button>
           )}
@@ -647,7 +658,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
             >
               <Link2 className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
               <span className="flex-1 truncate font-bold text-slate-800 dark:text-white">
-                {src?.data.title ?? 'Source'} → {tgt?.data.title ?? 'Target'}
+                {src?.data.title ?? (isBn ? 'উৎস' : 'Source')} → {tgt?.data.title ?? (isBn ? 'লক্ষ্য' : 'Target')}
               </span>
               <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             </div>
@@ -662,7 +673,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Pencil className="h-3.5 w-3.5 text-indigo-500" />
-                <span>Edit Label & Style</span>
+                <span>{isBn ? 'লেবেল ও স্টাইল এডিট' : 'Edit Label & Style'}</span>
               </button>
 
               <button
@@ -673,7 +684,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 }}
                 className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                <span>Animated Flow</span>
+                <span>{isBn ? 'অ্যানিমেটেড ফ্লো' : 'Animated Flow'}</span>
                 {edge.animated && <Check className="h-3.5 w-3.5 text-indigo-500" />}
               </button>
 
@@ -685,7 +696,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 }}
                 className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                <span>Dashed Connector</span>
+                <span>{isBn ? 'ড্যাশড সংযোগ লাইন' : 'Dashed Connector'}</span>
                 {isDashed && <Check className="h-3.5 w-3.5 text-indigo-500" />}
               </button>
 
@@ -700,13 +711,13 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <ArrowLeftRight className="h-3.5 w-3.5 text-sky-500" />
-                <span>Reverse Direction</span>
+                <span>{tr('Reverse Direction')}</span>
               </button>
             </div>
 
             <div className="px-1 pt-0.5">
               <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Line Color
+                {tr('Line Color')}
               </span>
               <div className="flex items-center gap-2">
                 {EDGE_COLORS.map((swatch) => (
@@ -749,7 +760,7 @@ export function ContextMenu({ menu, onClose, onFitView, onAutoLayout }: ContextM
               className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Delete Connection</span>
+              <span>{tr('Delete Connection')}</span>
             </button>
           </div>
         );

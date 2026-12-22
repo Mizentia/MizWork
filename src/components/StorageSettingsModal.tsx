@@ -110,6 +110,7 @@ function SecretField({
   placeholder,
   hint,
   onGenerate,
+  isBn = false,
 }: {
   label: string;
   value: string;
@@ -117,6 +118,7 @@ function SecretField({
   placeholder: string;
   hint?: string;
   onGenerate?: () => void;
+  isBn?: boolean;
 }) {
   const [visible, setVisible] = useState(false);
 
@@ -133,7 +135,7 @@ function SecretField({
             className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/75 dark:hover:text-indigo-200"
           >
             <Sparkles className="h-2.5 w-2.5" />
-            Generate
+            {isBn ? 'তৈরি করুন' : 'Generate'}
           </button>
         )}
       </div>
@@ -197,7 +199,60 @@ export function StorageSettingsModal({
   const mergeCloudProjects = useWorkflowStore((s) => s.mergeCloudProjects);
   const markSyncedToCloud = useWorkflowStore((s) => s.markSyncedToCloud);
   const addToast = useWorkflowStore((s) => s.addToast);
-  const { t, n } = useT();
+  const { language, t, n } = useT();
+  const isBn = language === 'bn';
+
+  const providerLabelBn = (id: StorageProviderType) => {
+    if (!isBn) return PROVIDER_LABELS[id];
+    switch (id) {
+      case 'local':
+        return 'লোকাল ব্রাউজার';
+      case 'supabase':
+        return 'সুপাবেস';
+      case 'firebase':
+        return 'ফায়ারবেস RTDB';
+      case 'gdrive':
+        return 'গুগল ড্রাইভ';
+      case 'custom_api':
+        return 'কাস্টম REST API';
+    }
+  };
+
+  const providerMetaBn = (id: StorageProviderType, fallback: { label: string; tagline: string; badge: string }) => {
+    if (!isBn) return fallback;
+    switch (id) {
+      case 'local':
+        return {
+          label: 'লোকাল ব্রাউজার',
+          tagline: 'অফলাইন-ফার্স্ট ব্রাউজার স্টোরেজ ও স্ট্যাটিক স্ন্যাপশট লিংক',
+          badge: 'ডিফল্ট',
+        };
+      case 'supabase':
+        return {
+          label: 'সুপাবেস',
+          tagline: 'Postgres RPC + তাৎক্ষণিক রিভোক + লাইভ এডিটিং',
+          badge: 'পূর্ণ লাইভ',
+        };
+      case 'firebase':
+        return {
+          label: 'ফায়ারবেস RTDB',
+          tagline: 'রিয়েলটাইম JSON ডাটাবেস + লাইভ সিঙ্ক + নিরাপদ টোকেন',
+          badge: 'পূর্ণ লাইভ',
+        };
+      case 'gdrive':
+        return {
+          label: 'গুগল ড্রাইভ',
+          tagline: 'নিজের ড্রাইভ ফোল্ডার + OAuth + অ্যাক্সেস কন্ট্রোল',
+          badge: 'ক্লাউড ফাইল',
+        };
+      case 'custom_api':
+        return {
+          label: 'কাস্টম REST API',
+          tagline: 'যেকোনো Postgres, MongoDB বা Express সার্ভার যুক্ত করুন',
+          badge: 'সেলফ-হোস্ট',
+        };
+    }
+  };
 
   const [selectedTab, setSelectedTab] = useState<StorageProviderType>(activeProvider);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -569,7 +624,7 @@ export function StorageSettingsModal({
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-bold text-slate-700 dark:text-slate-200">{t('activeStorage')}</span>
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                {PROVIDER_LABELS[activeProvider]}
+                {providerLabelBn(activeProvider)}
               </span>
               {activeProvider !== 'local' && (
                 <span
@@ -581,12 +636,23 @@ export function StorageSettingsModal({
                       : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                   }`}
                 >
-                  {syncStatus === 'syncing' ? 'Syncing...' : syncStatus === 'error' ? 'Sync Error' : 'Ready'}
+                  {syncStatus === 'syncing'
+                    ? isBn
+                      ? 'সিঙ্ক হচ্ছে...'
+                      : 'Syncing...'
+                    : syncStatus === 'error'
+                    ? isBn
+                      ? 'সিঙ্ক ত্রুটি'
+                      : 'Sync Error'
+                    : isBn
+                    ? 'প্রস্তুত'
+                    : 'Ready'}
                 </span>
               )}
               {lastSyncedAt && activeProvider !== 'local' && (
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Last synced {new Date(lastSyncedAt).toLocaleTimeString()}
+                  {isBn ? 'সর্বশেষ সিঙ্ক' : 'Last synced'}{' '}
+                  {n(new Date(lastSyncedAt).toLocaleTimeString())}
                 </span>
               )}
             </div>
@@ -668,6 +734,7 @@ export function StorageSettingsModal({
               {PROVIDER_CARDS.map(({ id, label, tagline, badge, Icon }) => {
                 const isSelected = selectedTab === id;
                 const isCurrent = activeProvider === id;
+                const meta = providerMetaBn(id, { label, tagline, badge });
                 return (
                   <button
                     key={id}
@@ -700,15 +767,15 @@ export function StorageSettingsModal({
                             : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        {isCurrent ? 'Active' : badge}
+                        {isCurrent ? (isBn ? 'সক্রিয়' : 'Active') : meta.badge}
                       </span>
                     </div>
                     <div>
                       <span className="block text-xs font-bold text-slate-900 dark:text-white">
-                        {label}
+                        {meta.label}
                       </span>
                       <span className="mt-0.5 block text-[10px] leading-snug text-slate-500 dark:text-slate-400">
-                        {tagline}
+                        {meta.tagline}
                       </span>
                     </div>
                   </button>
@@ -724,14 +791,21 @@ export function StorageSettingsModal({
                 <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
                   <p className="font-bold text-slate-900 dark:text-white">
-                    Offline-First Local Browser Storage
+                    {isBn ? 'অফলাইন-ফার্স্ট লোকাল ব্রাউজার স্টোরেজ' : 'Offline-First Local Browser Storage'}
                   </p>
                   <p className="leading-relaxed">
-                    Your projects stay inside this browser&apos;s localStorage with zero accounts or
-                    cloud setup. You can still generate self-contained Static Snapshot share links
-                    (<code className="font-mono">#share=...</code>). To revoke links remotely or
-                    collaborate live, connect Supabase, Firebase, Google Drive, or your own API
-                    above.
+                    {isBn ? (
+                      <>
+                        আপনার প্রজেক্টগুলো কোনো অ্যাকাউন্ট বা ক্লাউড সেটআপ ছাড়াই এই ব্রাউজারে নিরাপদে সংরক্ষিত থাকে। তবুও আপনি স্ট্যাটিক স্ন্যাপশট শেয়ার লিংক (<code className="font-mono">#share=...</code>) তৈরি করতে পারবেন। দূর থেকে লিংক বন্ধ করতে বা লাইভ সিঙ্ক করতে ওপর থেকে সুপাবেস, ফায়ারবেস, গুগল ড্রাইভ বা নিজস্ব API যুক্ত করুন।
+                      </>
+                    ) : (
+                      <>
+                        Your projects stay inside this browser&apos;s localStorage with zero accounts or
+                        cloud setup. You can still generate self-contained Static Snapshot share links (
+                        <code className="font-mono">#share=...</code>). To revoke links remotely or
+                        collaborate live, connect Supabase, Firebase, Google Drive, or your own API above.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -742,7 +816,7 @@ export function StorageSettingsModal({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                 >
                   <HardDrive className="h-3.5 w-3.5" />
-                  Use Local Browser Storage
+                  {isBn ? 'লোকাল ব্রাউজার স্টোরেজ ব্যবহার করুন' : 'Use Local Browser Storage'}
                 </button>
               )}
             </div>
@@ -753,7 +827,7 @@ export function StorageSettingsModal({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Supabase Project URL
+                    {isBn ? 'সুপাবেস প্রজেক্ট URL' : 'Supabase Project URL'}
                   </label>
                   <input
                     type="url"
@@ -764,7 +838,8 @@ export function StorageSettingsModal({
                   />
                 </div>
                 <SecretField
-                  label="Anon / Publishable Key"
+                  isBn={isBn}
+                  label={isBn ? 'অ্যানন / পাবলিশেবল কী' : 'Anon / Publishable Key'}
                   value={supabaseCfg.anonKey}
                   onChange={(val) => updateSupabaseConfig({ anonKey: val })}
                   placeholder="eyJhbGciOi..."
@@ -772,11 +847,24 @@ export function StorageSettingsModal({
               </div>
 
               <SecretField
-                label="Owner Workspace Secret (Keeps Your Rows Private)"
+                isBn={isBn}
+                label={
+                  isBn
+                    ? 'ওনার ওয়ার্কস্পেস সিক্রেট (আপনার ডেটা ব্যক্তিগত রাখে)'
+                    : 'Owner Workspace Secret (Keeps Your Rows Private)'
+                }
                 value={supabaseCfg.ownerSecret}
                 onChange={(val) => updateSupabaseConfig({ ownerSecret: val })}
-                placeholder="Click Generate to create a strong workspace secret"
-                hint="SHA-256 hashed before calling Supabase RPCs. Never shared inside visitor #live= links."
+                placeholder={
+                  isBn
+                    ? 'শক্তিশালী সিক্রেট তৈরি করতে "তৈরি করুন" চাপুন'
+                    : 'Click Generate to create a strong workspace secret'
+                }
+                hint={
+                  isBn
+                    ? 'সুপাবেস RPC কল করার আগে SHA-256 হ্যাশ করা হয়। ভিজিটর লিংকে কখনো শেয়ার হয় না।'
+                    : 'SHA-256 hashed before calling Supabase RPCs. Never shared inside visitor #live= links.'
+                }
                 onGenerate={() => updateSupabaseConfig({ ownerSecret: generateOwnerSecret() })}
               />
 
@@ -789,7 +877,9 @@ export function StorageSettingsModal({
                 >
                   <span className="flex items-center gap-2">
                     <FileCode2 className="h-4 w-4 text-indigo-500" />
-                    Setup SQL Schema & Row-Level Security (Run Once in Supabase SQL Editor)
+                    {isBn
+                      ? 'SQL স্কিমা ও সিকিউরিটি সেটআপ (সুপাবেস SQL এডিটরে একবার রান করুন)'
+                      : 'Setup SQL Schema & Row-Level Security (Run Once in Supabase SQL Editor)'}
                   </span>
                   {guideOpen ? (
                     <ChevronDown className="h-4 w-4 text-slate-400" />
@@ -801,9 +891,18 @@ export function StorageSettingsModal({
                   <div className="space-y-2 border-t border-slate-100 p-3.5 dark:border-slate-800">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Creates <code className="font-mono">mizwork_projects</code> &{' '}
-                        <code className="font-mono">mizwork_shares</code> with RLS enabled and
-                        revocation enforced on your DB.
+                        {isBn ? (
+                          <>
+                            আপনার ডাটাবেসে RLS ও রিভোক সুরক্ষাসহ <code className="font-mono">mizwork_projects</code> ও{' '}
+                            <code className="font-mono">mizwork_shares</code> টেবিল তৈরি করে।
+                          </>
+                        ) : (
+                          <>
+                            Creates <code className="font-mono">mizwork_projects</code> &{' '}
+                            <code className="font-mono">mizwork_shares</code> with RLS enabled and
+                            revocation enforced on your DB.
+                          </>
+                        )}
                       </p>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -812,7 +911,7 @@ export function StorageSettingsModal({
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
                         >
                           <DownloadCloud className="h-3 w-3" />
-                          Download .sql
+                          {isBn ? '.sql ডাউনলোড' : 'Download .sql'}
                         </button>
                         <button
                           type="button"
@@ -824,7 +923,13 @@ export function StorageSettingsModal({
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
-                          {copiedKey === 'sql' ? 'Copied' : 'Copy SQL'}
+                          {copiedKey === 'sql'
+                            ? isBn
+                              ? 'কপি হয়েছে'
+                              : 'Copied'
+                            : isBn
+                            ? 'SQL কপি'
+                            : 'Copy SQL'}
                         </button>
                       </div>
                     </div>
@@ -842,7 +947,7 @@ export function StorageSettingsModal({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Firebase Realtime Database URL
+                    {isBn ? 'ফায়ারবেস রিয়েলটাইম ডাটাবেস URL' : 'Firebase Realtime Database URL'}
                   </label>
                   <input
                     type="url"
@@ -853,19 +958,37 @@ export function StorageSettingsModal({
                   />
                 </div>
                 <SecretField
-                  label="Auth / Database Secret Token (Optional)"
+                  isBn={isBn}
+                  label={
+                    isBn
+                      ? 'অথ / ডাটাবেস সিক্রেট টোকেন (ঐচ্ছিক)'
+                      : 'Auth / Database Secret Token (Optional)'
+                  }
                   value={firebaseCfg.authToken ?? ''}
                   onChange={(val) => updateFirebaseConfig({ authToken: val })}
-                  placeholder="Recommended if restoring revoked links"
-                  hint="Sent only from your browser on owner requests; never shared with visitors."
+                  placeholder={
+                    isBn
+                      ? 'বন্ধ করা লিংক পুনরুদ্ধারের জন্য সুপারিশকৃত'
+                      : 'Recommended if restoring revoked links'
+                  }
+                  hint={
+                    isBn
+                      ? 'শুধুমাত্র আপনার ব্রাউজার থেকে পাঠানো হয়; ভিজিটরদের সাথে কখনো শেয়ার হয় না।'
+                      : 'Sent only from your browser on owner requests; never shared with visitors.'
+                  }
                 />
               </div>
 
               <SecretField
-                label="Owner Workspace Secret"
+                isBn={isBn}
+                label={isBn ? 'ওনার ওয়ার্কস্পেস সিক্রেট' : 'Owner Workspace Secret'}
                 value={firebaseCfg.ownerSecret}
                 onChange={(val) => updateFirebaseConfig({ ownerSecret: val })}
-                placeholder="Click Generate to isolate /mizwork/owners/<hash>"
+                placeholder={
+                  isBn
+                    ? 'ব্যক্তিগত ডেটা পাথ তৈরি করতে "তৈরি করুন" চাপুন'
+                    : 'Click Generate to isolate /mizwork/owners/<hash>'
+                }
                 onGenerate={() => updateFirebaseConfig({ ownerSecret: generateOwnerSecret() })}
               />
 
@@ -877,7 +1000,9 @@ export function StorageSettingsModal({
                 >
                   <span className="flex items-center gap-2">
                     <ShieldCheck className="h-4 w-4 text-amber-500" />
-                    Firebase Realtime Database Security Rules (JSON)
+                    {isBn
+                      ? 'ফায়ারবেস রিয়েলটাইম ডাটাবেস সিকিউরিটি রুলস (JSON)'
+                      : 'Firebase Realtime Database Security Rules (JSON)'}
                   </span>
                   {guideOpen ? (
                     <ChevronDown className="h-4 w-4 text-slate-400" />
@@ -889,8 +1014,9 @@ export function StorageSettingsModal({
                   <div className="space-y-2 border-t border-slate-100 p-3.5 dark:border-slate-800">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Paste into Firebase Console → Realtime Database → Rules. Blocks directory
-                        listing and revoked shares natively.
+                        {isBn
+                          ? 'Firebase Console → Realtime Database → Rules-এ পেস্ট করুন। এটি ডিরেক্টরি লিস্টিং ও বন্ধ করা শেয়ার স্বয়ংক্রিয়ভাবে ব্লক করে।'
+                          : 'Paste into Firebase Console → Realtime Database → Rules. Blocks directory listing and revoked shares natively.'}
                       </p>
                       <button
                         type="button"
@@ -904,7 +1030,13 @@ export function StorageSettingsModal({
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
-                        {copiedKey === 'fb-rules' ? 'Copied' : 'Copy Rules'}
+                        {copiedKey === 'fb-rules'
+                          ? isBn
+                            ? 'কপি হয়েছে'
+                            : 'Copied'
+                          : isBn
+                          ? 'রুলস কপি'
+                          : 'Copy Rules'}
                       </button>
                     </div>
                     <pre className="max-h-52 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3 font-mono text-[10px] leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
@@ -921,7 +1053,7 @@ export function StorageSettingsModal({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Google OAuth Web Client ID
+                    {isBn ? 'গুগল OAuth ওয়েব ক্লায়েন্ট ID' : 'Google OAuth Web Client ID'}
                   </label>
                   <input
                     type="text"
@@ -932,11 +1064,20 @@ export function StorageSettingsModal({
                   />
                 </div>
                 <SecretField
-                  label="Google Cloud API Key (Starts with AIza...)"
+                  isBn={isBn}
+                  label={
+                    isBn
+                      ? 'গুগল ক্লাউড API কী (AIza... দিয়ে শুরু)'
+                      : 'Google Cloud API Key (Starts with AIza...)'
+                  }
                   value={gdriveCfg.apiKey ?? ''}
                   onChange={(val) => updateGoogleDriveConfig({ apiKey: val })}
-                  placeholder="AIzaSy... (NOT OAuth Client Secret)"
-                  hint="Required for public live share links. Create under Credentials → Create Credentials → API key (restrict to Google Drive API)."
+                  placeholder={isBn ? 'AIzaSy... (OAuth সিক্রেট নয়)' : 'AIzaSy... (NOT OAuth Client Secret)'}
+                  hint={
+                    isBn
+                      ? 'পাবলিক লাইভ শেয়ার লিংকের জন্য প্রয়োজন। Credentials → Create Credentials → API key থেকে তৈরি করুন।'
+                      : 'Required for public live share links. Create under Credentials → Create Credentials → API key (restrict to Google Drive API).'
+                  }
                 />
               </div>
 
@@ -962,12 +1103,25 @@ export function StorageSettingsModal({
                   {gdriveSignedIn ? (
                     <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
                       <CheckCircle2 className="h-4 w-4" />
-                      Authorized {gdriveCfg.userEmail ? `as ${gdriveCfg.userEmail}` : 'in Google Drive'}
+                      {isBn
+                        ? gdriveCfg.userEmail
+                          ? `${gdriveCfg.userEmail} হিসেবে অনুমোদিত`
+                          : 'গুগল ড্রাইভে অনুমোদিত'
+                        : `Authorized ${gdriveCfg.userEmail ? `as ${gdriveCfg.userEmail}` : 'in Google Drive'}`}
                     </span>
                   ) : (
                     <span className="text-slate-500 dark:text-slate-400">
-                      Not signed in yet (uses <code className="font-mono">drive.file</code> scope
-                      only for MizWork files)
+                      {isBn ? (
+                        <>
+                          এখনও সাইন ইন করা হয়নি (শুধুমাত্র MizWork ফাইলের জন্য{' '}
+                          <code className="font-mono">drive.file</code> ব্যবহৃত হয়)
+                        </>
+                      ) : (
+                        <>
+                          Not signed in yet (uses <code className="font-mono">drive.file</code> scope
+                          only for MizWork files)
+                        </>
+                      )}
                     </span>
                   )}
                 </div>
@@ -992,7 +1146,7 @@ export function StorageSettingsModal({
                       }}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      Sign Out
+                      {isBn ? 'সাইন আউট' : 'Sign Out'}
                     </button>
                   )}
                   <button
@@ -1006,7 +1160,13 @@ export function StorageSettingsModal({
                     ) : (
                       <KeyRound className="h-3.5 w-3.5" />
                     )}
-                    {gdriveSignedIn ? 'Reconnect Google' : 'Sign in with Google'}
+                    {gdriveSignedIn
+                      ? isBn
+                        ? 'গুগল পুনরায় কানেক্ট'
+                        : 'Reconnect Google'
+                      : isBn
+                      ? 'গুগল দিয়ে সাইন ইন'
+                      : 'Sign in with Google'}
                   </button>
                 </div>
               </div>
@@ -1019,7 +1179,9 @@ export function StorageSettingsModal({
                 >
                   <span className="flex items-center gap-2">
                     <Cloud className="h-4 w-4 text-sky-500" />
-                    Step-by-Step Google Drive Setup Guide (OAuth Client ID + AIza API Key)
+                    {isBn
+                      ? 'ধাপে ধাপে গুগল ড্রাইভ সেটআপ গাইড (OAuth ক্লায়েন্ট ID + API কী)'
+                      : 'Step-by-Step Google Drive Setup Guide (OAuth Client ID + AIza API Key)'}
                   </span>
                   {guideOpen ? (
                     <ChevronDown className="h-4 w-4 text-slate-400" />
@@ -1130,7 +1292,7 @@ export function StorageSettingsModal({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    API Base URL
+                    {isBn ? 'API বেস URL' : 'API Base URL'}
                   </label>
                   <input
                     type="url"
@@ -1141,10 +1303,11 @@ export function StorageSettingsModal({
                   />
                 </div>
                 <SecretField
-                  label="Owner Bearer API Key"
+                  isBn={isBn}
+                  label={isBn ? 'ওনার বিয়ারার API কী' : 'Owner Bearer API Key'}
                   value={customApiCfg.apiKey}
                   onChange={(val) => updateCustomApiConfig({ apiKey: val })}
-                  placeholder="Enter your server MIZWORK_API_KEY"
+                  placeholder={isBn ? 'সার্ভারের MIZWORK_API_KEY দিন' : 'Enter your server MIZWORK_API_KEY'}
                   onGenerate={() => updateCustomApiConfig({ apiKey: generateOwnerSecret() })}
                 />
               </div>
@@ -1157,7 +1320,9 @@ export function StorageSettingsModal({
                 >
                   <span className="flex items-center gap-2">
                     <Terminal className="h-4 w-4 text-emerald-500" />
-                    Open REST Contract & Node/Express Starter Server
+                    {isBn
+                      ? 'REST কন্ট্রাক্ট ও Node/Express স্টার্টার সার্ভার'
+                      : 'Open REST Contract & Node/Express Starter Server'}
                   </span>
                   {guideOpen ? (
                     <ChevronDown className="h-4 w-4 text-slate-400" />
@@ -1214,10 +1379,12 @@ export function StorageSettingsModal({
               >
                 <div>
                   <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    Auto-Sync Project Edits
+                    {isBn ? 'প্রজেক্ট এডিট অটো-সিঙ্ক' : 'Auto-Sync Project Edits'}
                   </span>
                   <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                    Automatically save changes to your connected storage
+                    {isBn
+                      ? 'আপনার সংযুক্ত স্টোরেজে পরিবর্তনগুলো স্বয়ংক্রিয়ভাবে সেভ হবে'
+                      : 'Automatically save changes to your connected storage'}
                   </span>
                 </div>
                 <span
@@ -1242,10 +1409,12 @@ export function StorageSettingsModal({
               >
                 <div>
                   <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    Remember Credentials
+                    {isBn ? 'লগইন তথ্য সংরক্ষণ করুন' : 'Remember Credentials'}
                   </span>
                   <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                    Persist keys locally (off = session memory only)
+                    {isBn
+                      ? 'লোকাল ব্রাউজারে কী সংরক্ষণ থাকবে (বন্ধ থাকলে শুধু সেশন মেমোরিতে)'
+                      : 'Persist keys locally (off = session memory only)'}
                   </span>
                 </div>
                 <span

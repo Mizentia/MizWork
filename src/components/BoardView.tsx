@@ -1199,7 +1199,7 @@ export function BoardView() {
                         <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-500 ring-3 ring-indigo-500/25 dark:bg-indigo-400" />
                         <div className="h-0.5 flex-1 rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-500 dark:from-indigo-400 dark:via-violet-400 dark:to-indigo-400" />
                         <span className="text-[9px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
-                          Drop here
+                          {language === 'bn' ? 'এখানে ছাড়ুন' : 'Drop here'}
                         </span>
                         <div className="h-0.5 flex-1 rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-500 dark:from-indigo-400 dark:via-violet-400 dark:to-indigo-400" />
                         <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-500 ring-3 ring-indigo-500/25 dark:bg-indigo-400" />
@@ -1214,7 +1214,7 @@ export function BoardView() {
                       className="mt-1 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 py-2 text-xs font-semibold text-slate-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500 dark:hover:text-indigo-400"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add Card
+                      {language === 'bn' ? 'কার্ড যোগ করুন' : 'Add Card'}
                     </button>
                   )}
                 </div>
