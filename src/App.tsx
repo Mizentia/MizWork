@@ -45,6 +45,7 @@ import {
   applyAttributeLocalization,
   startAttributeLocalizationObserver,
 } from './i18n/attributeLocalizer';
+import { getFirebaseShareLiveFeedKey } from './storage/adapters/firebaseAdapter';
 import {
   requestGoogleDriveOAuthToken,
   revokeGoogleDriveToken,
@@ -157,6 +158,7 @@ export default function App() {
   const ownerFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ownerFlushingRef = useRef(false);
   const ownerPullingRef = useRef(false);
+  const visitorPullingRef = useRef(false);
   const lastWrittenVisitorTsRef = useRef<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
   const { isIos, showInstallAction, promptInstall } = usePwaInstall();
@@ -565,65 +567,71 @@ export default function App() {
     async (manual = false) => {
       const cur = useWorkflowStore.getState().sharedSession;
       if (!cur || cur.mode !== 'live' || !cur.livePointer) return;
+      if (visitorPullingRef.current && !manual) return;
 
-      const res = await openLiveShareByPointer(
-        cur.livePointer,
-        cur.livePasscodeHash,
-        liveRawPasscodeRef.current
-      );
-      const stillSame =
-        useWorkflowStore.getState().sharedSession?.sourceHash === cur.sourceHash;
-      if (!stillSame) return;
+      visitorPullingRef.current = true;
+      try {
+        const res = await openLiveShareByPointer(
+          cur.livePointer,
+          cur.livePasscodeHash,
+          liveRawPasscodeRef.current
+        );
+        const stillSame =
+          useWorkflowStore.getState().sharedSession?.sourceHash === cur.sourceHash;
+        if (!stillSame) return;
 
-      if (!res.ok) {
-        if (res.status === 'revoked' || res.status === 'expired' || res.status === 'not_found') {
-          exitSharedSession();
-          setShareBootState({
-            status:
-              res.status === 'revoked'
-                ? 'revoked'
-                : res.status === 'expired'
-                ? 'expired'
-                : 'error',
-            projectName: res.projectName,
-            expiresAt: res.expiresAt,
-            message: res.message,
-            providerName: PROVIDER_LABELS[cur.livePointer.p],
-          });
-        } else if (manual) {
-          addToast({ message: res.message, type: 'error' });
+        if (!res.ok) {
+          if (res.status === 'revoked' || res.status === 'expired' || res.status === 'not_found') {
+            exitSharedSession();
+            setShareBootState({
+              status:
+                res.status === 'revoked'
+                  ? 'revoked'
+                  : res.status === 'expired'
+                  ? 'expired'
+                  : 'error',
+              projectName: res.projectName,
+              expiresAt: res.expiresAt,
+              message: res.message,
+              providerName: PROVIDER_LABELS[cur.livePointer.p],
+            });
+          } else if (manual) {
+            addToast({ message: res.message, type: 'error' });
+          }
+          return;
         }
-        return;
-      }
 
-      const currentLocalTs = useWorkflowStore.getState().projects[0]?.updatedAt;
-      const shouldUpdateProject =
-        Date.now() >= visitorDirtyUntilRef.current &&
-        res.project.updatedAt !== currentLocalTs;
+        const currentLocalTs = useWorkflowStore.getState().projects[0]?.updatedAt;
+        const shouldUpdateProject =
+          Date.now() >= visitorDirtyUntilRef.current &&
+          res.project.updatedAt !== currentLocalTs;
 
-      suppressVisitorWriteRef.current = true;
-      if (shouldUpdateProject) {
-        lastWrittenVisitorTsRef.current = res.project.updatedAt;
-      }
-      updateLiveSharedSession({
-        ...(shouldUpdateProject ? { project: res.project } : {}),
-        permissions: res.permissions,
-        meta: res.meta,
-        updatedAt: res.updatedAt,
-        supportsWriteBack: res.supportsWriteBack,
-      });
-      setTimeout(() => {
-        suppressVisitorWriteRef.current = false;
-      }, 100);
+        suppressVisitorWriteRef.current = true;
+        if (shouldUpdateProject) {
+          lastWrittenVisitorTsRef.current = res.project.updatedAt;
+        }
+        updateLiveSharedSession({
+          ...(shouldUpdateProject ? { project: res.project } : {}),
+          permissions: res.permissions,
+          meta: res.meta,
+          updatedAt: res.updatedAt,
+          supportsWriteBack: res.supportsWriteBack,
+        });
+        setTimeout(() => {
+          suppressVisitorWriteRef.current = false;
+        }, 100);
 
-      if (manual) {
-        addToast({ message: 'Synced live project & permissions', type: 'info' });
+        if (manual) {
+          addToast({ message: 'Synced live project & permissions', type: 'info' });
+        }
+      } finally {
+        visitorPullingRef.current = false;
       }
     },
     [exitSharedSession, updateLiveSharedSession, addToast]
   );
 
-  // Live visitor background poll (10s) & visibility return check for revocation/live updates
+  // Real-time live visitor sync: native Firebase RTDB SSE stream + fast 2.5s poll + focus/visibility sync
   useEffect(() => {
     if (
       !isShared ||
@@ -634,22 +642,63 @@ export default function App() {
       return;
     }
 
+    const pointer = sharedSession.livePointer;
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let sseInitialSkipped = false;
+
+    if (pointer.p === 'firebase' && typeof EventSource !== 'undefined') {
+      void getFirebaseShareLiveFeedKey(pointer.t).then((feedKey) => {
+        if (cancelled) return;
+        try {
+          const cleanBase = pointer.url.replace(/\/+$/, '');
+          const streamUrl = `${cleanBase}/mizwork/owners/${feedKey}/live.json`;
+          eventSource = new EventSource(streamUrl);
+          const handleStreamEvent = () => {
+            if (!sseInitialSkipped) {
+              sseInitialSkipped = true;
+              return;
+            }
+            if (!cancelled) {
+              void syncLiveSessionFromOrigin(false);
+            }
+          };
+          eventSource.addEventListener('put', handleStreamEvent);
+          eventSource.addEventListener('patch', handleStreamEvent);
+        } catch {
+          // Fallback to fast polling below if SSE is blocked
+        }
+      });
+    }
+
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         void syncLiveSessionFromOrigin(false);
       }
-    }, 10_000);
+    }, 2_500);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void syncLiveSessionFromOrigin(false);
       }
     };
+    const onFocusOrOnline = () => {
+      void syncLiveSessionFromOrigin(false);
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
 
     return () => {
+      cancelled = true;
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
     };
   }, [isShared, sharedSession?.mode, sharedSession?.livePointer, shareBootState.status, syncLiveSessionFromOrigin]);
 

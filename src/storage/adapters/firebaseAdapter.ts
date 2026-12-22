@@ -55,6 +55,7 @@ async function rtdbRequest<T>(
   const url = buildRtdbUrl(baseUrl, path, authToken);
   const res = await fetch(url, {
     method,
+    cache: 'no-store',
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -79,6 +80,10 @@ async function rtdbRequest<T>(
   }
 
   return { status: res.status, ok: true, data: parsed as T | null };
+}
+
+export async function getFirebaseShareLiveFeedKey(token: string): Promise<string> {
+  return sha256Hex(`mizwork-live-feed-v1:${token.trim()}`);
 }
 
 async function getFirebaseOwnerContext(config: StorageConfig) {
@@ -318,7 +323,7 @@ export const firebaseAdapter: StorageProviderAdapter = {
       throw new Error(putRes.errorMessage || 'Failed to save project to Firebase.');
     }
 
-    // Push updated project snapshot to any active shares of this project
+    // Push updated project snapshot to any active shares of this project (including View-Only shares)
     const idxRes = await rtdbRequest<Record<string, FirebaseIndexRecord>>(
       'GET',
       url,
@@ -327,18 +332,31 @@ export const firebaseAdapter: StorageProviderAdapter = {
       authToken
     );
     if (idxRes.ok && idxRes.data) {
+      const nowIso = new Date().toISOString();
       await Promise.allSettled(
         Object.values(idxRes.data)
           .filter((rec) => !rec.revoked && !rec.hasPasscode)
-          .map((rec) =>
-            rtdbRequest(
-              'PATCH',
-              url,
-              `mizwork/shares/${rec.token}`,
-              { project: stamped, updatedAt: new Date().toISOString() },
-              authToken
-            )
-          )
+          .map(async (rec) => {
+            const feedKey = await getFirebaseShareLiveFeedKey(rec.token);
+            await Promise.allSettled([
+              // Write to the dedicated per-share live feed (always permitted under standard RTDB rules, even for View-Only shares)
+              rtdbRequest(
+                'PUT',
+                url,
+                `mizwork/owners/${feedKey}/live`,
+                { project: stamped, updatedAt: stamped.updatedAt || nowIso },
+                authToken
+              ),
+              // Also update the share envelope directly when permitted (authToken or write-back enabled)
+              rtdbRequest(
+                'PUT',
+                url,
+                `mizwork/shares/${rec.token}/project`,
+                stamped,
+                authToken
+              ),
+            ]);
+          })
       );
     }
   },
@@ -354,9 +372,13 @@ export const firebaseAdapter: StorageProviderAdapter = {
     );
     if (idxRes.ok && idxRes.data) {
       await Promise.allSettled(
-        Object.keys(idxRes.data).map((token) =>
-          rtdbRequest('DELETE', url, `mizwork/shares/${token}`, undefined, authToken)
-        )
+        Object.keys(idxRes.data).map(async (token) => {
+          const feedKey = await getFirebaseShareLiveFeedKey(token);
+          await Promise.allSettled([
+            rtdbRequest('DELETE', url, `mizwork/shares/${token}`, undefined, authToken),
+            rtdbRequest('DELETE', url, `mizwork/owners/${feedKey}`, undefined, authToken),
+          ]);
+        })
       );
     }
     await rtdbRequest(
@@ -406,6 +428,17 @@ export const firebaseAdapter: StorageProviderAdapter = {
     const sharePut = await rtdbRequest('PUT', url, `mizwork/shares/${token}`, envelope, authToken);
     if (!sharePut.ok) {
       throw new Error(sharePut.errorMessage || 'Failed to publish Firebase live share.');
+    }
+
+    if (!encryptedProject) {
+      const feedKey = await getFirebaseShareLiveFeedKey(token);
+      await rtdbRequest(
+        'PUT',
+        url,
+        `mizwork/owners/${feedKey}/live`,
+        { project: input.project, updatedAt: input.project.updatedAt || now },
+        authToken
+      );
     }
 
     const indexRecord: FirebaseIndexRecord = {
@@ -543,12 +576,30 @@ export const firebaseAdapter: StorageProviderAdapter = {
     };
 
     await rtdbRequest('PUT', url, indexPath, updatedIndex, authToken);
+
+    const feedKey = await getFirebaseShareLiveFeedKey(input.token);
+    if (nextRevoked) {
+      await rtdbRequest('DELETE', url, `mizwork/owners/${feedKey}`, undefined, authToken);
+    } else if (!nextPasscodeHash && projectForShare) {
+      await rtdbRequest(
+        'PUT',
+        url,
+        `mizwork/owners/${feedKey}/live`,
+        { project: projectForShare, updatedAt: projectForShare.updatedAt || now },
+        authToken
+      );
+    }
+
     return indexToCloudShare(updatedIndex, url);
   },
 
   async deleteShare(config: StorageConfig, token: string, projectId: string): Promise<void> {
     const { url, ownerHash, authToken } = await getFirebaseOwnerContext(config);
-    await rtdbRequest('DELETE', url, `mizwork/shares/${token}`, undefined, authToken);
+    const feedKey = await getFirebaseShareLiveFeedKey(token);
+    await Promise.allSettled([
+      rtdbRequest('DELETE', url, `mizwork/shares/${token}`, undefined, authToken),
+      rtdbRequest('DELETE', url, `mizwork/owners/${feedKey}`, undefined, authToken),
+    ]);
     await rtdbRequest(
       'DELETE',
       url,
@@ -593,7 +644,27 @@ export const firebaseAdapter: StorageProviderAdapter = {
           message: 'Share link was not found or has been deleted.',
         };
       }
-      return await evaluateEnvelopeForVisitor(res.data, pointer, passcodeHash, true, rawPasscode);
+      let effectiveEnvelope = res.data;
+      if (!effectiveEnvelope.revoked && !effectiveEnvelope.encryptedProject) {
+        const feedKey = await getFirebaseShareLiveFeedKey(pointer.t);
+        const liveRes = await rtdbRequest<{ project?: Project; updatedAt?: string }>(
+          'GET',
+          pointer.url,
+          `mizwork/owners/${feedKey}/live`
+        );
+        if (liveRes.ok && liveRes.data?.project) {
+          const baseMs = Date.parse(effectiveEnvelope.project?.updatedAt || effectiveEnvelope.updatedAt || '') || 0;
+          const liveMs = Date.parse(liveRes.data.project.updatedAt || liveRes.data.updatedAt || '') || 0;
+          if (liveMs >= baseMs) {
+            effectiveEnvelope = {
+              ...effectiveEnvelope,
+              project: liveRes.data.project,
+              updatedAt: liveRes.data.updatedAt || liveRes.data.project.updatedAt || effectiveEnvelope.updatedAt,
+            };
+          }
+        }
+      }
+      return await evaluateEnvelopeForVisitor(effectiveEnvelope, pointer, passcodeHash, true, rawPasscode);
     } catch (err) {
       return {
         ok: false,
@@ -647,6 +718,14 @@ export const firebaseAdapter: StorageProviderAdapter = {
         message: writeRes.errorMessage || 'Firebase denied saving shared project.',
       };
     }
+
+    const feedKey = await getFirebaseShareLiveFeedKey(pointer.t);
+    await rtdbRequest(
+      'PUT',
+      pointer.url,
+      `mizwork/owners/${feedKey}/live`,
+      { project: stamped, updatedAt: stamped.updatedAt }
+    );
 
     return { ok: true, updatedAt: stamped.updatedAt };
   },
