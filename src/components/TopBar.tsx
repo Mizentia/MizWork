@@ -271,17 +271,17 @@ export function TopBar({
   };
 
   return (
-    <div className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-      <header className="flex h-14 items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-4">
+    <div className="@container/topbar shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <header className="flex h-14 items-center justify-between gap-1.5 px-2 @[540px]/topbar:gap-2 @[540px]/topbar:px-3 @[768px]/topbar:px-4">
         {/* Left: Sidebar Toggle + Brand + Breadcrumb + Progress */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden @[540px]/topbar:gap-1.5 @[768px]/topbar:gap-2">
           {!isShared && (
             <>
               <button
                 type="button"
                 onClick={onToggleSidebar}
                 aria-label="Toggle workspaces menu"
-                className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-xl p-1.5 text-slate-600 hover:bg-slate-100 @[540px]/topbar:p-2 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Menu className="h-5 w-5" />
               </button>
@@ -291,7 +291,7 @@ export function TopBar({
                 onClick={toggleSidebarCollapsed}
                 title={sidebarCollapsed ? 'Show Sidebar (Ctrl+B)' : 'Hide Sidebar (Ctrl+B)'}
                 aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-                className="hidden rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 lg:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                className="hidden shrink-0 rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 lg:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 {sidebarCollapsed ? (
                   <PanelLeftOpen className="h-4.5 w-4.5 text-indigo-500" />
@@ -307,28 +307,32 @@ export function TopBar({
             onClick={() => window.dispatchEvent(new CustomEvent('flowgrid:fit-view'))}
             title="MizWork — Fit Diagram View"
             aria-label="MizWork logo — fit diagram view"
-            className={`${!isShared && !sidebarCollapsed ? 'lg:hidden ' : ''}flex shrink-0 items-center rounded-xl py-0.5 pr-1 whitespace-nowrap transition hover:opacity-95`}
+            className={`${!isShared && !sidebarCollapsed ? 'lg:hidden ' : ''}flex shrink-0 items-center rounded-xl py-0.5 pr-0.5 whitespace-nowrap transition hover:opacity-95 @[660px]/topbar:pr-1`}
           >
-            <MizWorkLogo size="sm" showWordmark wordmarkClassName="hidden sm:inline-block" />
+            <MizWorkLogo
+              size="sm"
+              showWordmark
+              wordmarkClassName="hidden @[660px]/topbar:inline-block"
+            />
           </button>
 
           <span
-            className={`${!isShared && !sidebarCollapsed ? 'lg:hidden ' : ''}h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-800`}
+            className={`${!isShared && !sidebarCollapsed ? 'lg:hidden ' : ''}hidden h-5 w-px shrink-0 bg-slate-200 @[420px]/topbar:block dark:bg-slate-800`}
             aria-hidden="true"
           />
 
           <div className="min-w-0 flex-1 overflow-hidden">
             <div className="flex items-center gap-1 text-[11px] font-medium text-slate-400">
-              <span className="font-display shrink-0 font-bold text-indigo-600 sm:hidden dark:text-indigo-400">
+              <span className="font-display shrink-0 font-bold text-indigo-600 @[660px]/topbar:hidden dark:text-indigo-400">
                 MizWork
               </span>
-              <span className="shrink-0 sm:hidden" aria-hidden="true">
+              <span className="shrink-0 @[660px]/topbar:hidden" aria-hidden="true">
                 ·
               </span>
               <span className="truncate">{activeWorkspace?.name ?? 'Workspace'}</span>
             </div>
-            <div className="flex min-w-0 items-center gap-1.5">
-              <h1 className="font-display min-w-0 truncate text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+            <div className="flex min-w-0 items-center gap-1">
+              <h1 className="font-display min-w-0 truncate text-xs font-bold text-slate-900 @[480px]/topbar:text-sm @[768px]/topbar:text-base dark:text-white">
                 {activeProject?.name ?? 'Select a Project'}
               </h1>
               {activeProject && !isShared && (
@@ -337,7 +341,7 @@ export function TopBar({
                   onClick={onEditActiveProject}
                   title="Edit project details"
                   aria-label="Edit active project details"
-                  className="hidden shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 sm:inline-flex dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  className="hidden shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 @[640px]/topbar:inline-flex dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
@@ -346,7 +350,7 @@ export function TopBar({
           </div>
 
           {activeProject && perms.showProgressStats && projectStats.total > 0 && (
-            <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap 2xl:flex">
+            <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap @[1320px]/topbar:flex">
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 {n(projectStats.done)}/{n(projectStats.total)}{' '}
                 {language === 'bn' ? 'সম্পন্ন' : 'done'} · {n(projectStats.pct)}%
@@ -364,9 +368,7 @@ export function TopBar({
               type="button"
               onClick={onOpenStorageSettings}
               title={`Storage: ${PROVIDER_LABELS[storageProvider]} — click to configure BYOD cloud sync`}
-              className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition ${
-                !sidebarCollapsed && storageProvider === 'local' ? 'xl:inline-flex' : 'lg:inline-flex'
-              } ${
+              className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition @[980px]/topbar:inline-flex ${
                 storageProvider === 'local'
                   ? 'border-slate-200 bg-slate-50 text-emerald-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:hover:border-indigo-500/70 dark:hover:bg-slate-700/80 dark:hover:text-indigo-300'
                   : syncStatus === 'error'
@@ -379,7 +381,7 @@ export function TopBar({
               {storageProvider === 'local' ? (
                 <>
                   <HardDrive className="h-3 w-3" />
-                  <span className="hidden 2xl:inline">Local ·</span>
+                  <span className="hidden @[1320px]/topbar:inline">Local ·</span>
                   <CheckCheck className="h-3 w-3" />
                 </>
               ) : syncStatus === 'syncing' ? (
@@ -404,7 +406,7 @@ export function TopBar({
 
         {/* Center: Search & Filters (Desktop) */}
         {perms.showSearchAndFilters && (
-          <div className="hidden shrink-0 items-center gap-1.5 md:flex">
+          <div className="hidden shrink-0 items-center gap-1.5 @[1060px]/topbar:flex">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
@@ -413,7 +415,7 @@ export function TopBar({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search cards ( / )..."
-              className="w-32 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:w-44 focus:border-indigo-500 focus:bg-white lg:w-36 2xl:w-44 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
+              className="w-32 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:w-44 focus:border-indigo-500 focus:bg-white @[1220px]/topbar:w-36 @[1380px]/topbar:w-44 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
             {searchQuery && (
               <button
@@ -444,7 +446,7 @@ export function TopBar({
             value={priorityFilter}
             aria-label="Filter by priority"
             onChange={(e) => setPriorityFilter(e.target.value as PriorityFilter)}
-            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
+            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 @[1380px]/topbar:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
             <option value="all">{t('allPriority')}</option>
             <option value="urgent">{PRIORITY_LABELS_I18N[language].urgent}</option>
@@ -457,7 +459,7 @@ export function TopBar({
             value={cardTypeFilter}
             aria-label="Filter by card type"
             onChange={(e) => setCardTypeFilter(e.target.value as CardTypeFilter)}
-            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 2xl:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
+            className="hidden rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 @[1380px]/topbar:block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:focus:border-indigo-400"
           >
             <option value="all">{t('allTypes')}</option>
             {CARD_TEMPLATE_LIST.map((tpl) => (
@@ -480,10 +482,10 @@ export function TopBar({
         )}
 
         {/* Right: Undo/Redo + Share + Commands + View Switcher + Transfer Menu + Fullscreen + Theme */}
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-          {/* Undo / Redo (Desktop/Tablet header; also in mobile drawer on phones) */}
+        <div className="flex shrink-0 items-center gap-0.5 @[480px]/topbar:gap-1 @[1260px]/topbar:gap-1.5">
+          {/* Undo / Redo (Wide header; also in collapsible drawer on compact/mobile) */}
           {canUndoRedo && (
-            <div className="hidden items-center sm:flex">
+            <div className="hidden items-center @[780px]/topbar:flex">
               <button
                 type="button"
                 onClick={() => undo()}
@@ -507,14 +509,14 @@ export function TopBar({
             </div>
           )}
 
-          {/* Mobile Search & Filter Toggle */}
+          {/* Compact / Mobile Search & Filter Toggle */}
           {perms.showSearchAndFilters && (
             <button
               type="button"
               onClick={() => setMobileFiltersOpen((v) => !v)}
               title="Search & Filter"
               aria-label="Toggle search and filters"
-              className={`relative rounded-xl p-2 transition md:hidden ${
+              className={`relative rounded-xl p-1.5 transition @[540px]/topbar:p-2 @[1060px]/topbar:hidden ${
                 mobileFiltersOpen || hasActiveFilter
                   ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300'
                   : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
@@ -527,32 +529,40 @@ export function TopBar({
             </button>
           )}
 
-          {/* View Switcher */}
+          {/* View Switcher (Icon-only <540px -> Stacked Icon+Label 540..1259px -> Horizontal >=1260px) */}
           {perms.allowedViews === 'both' && (
             <div className="flex rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-800/80">
               <button
                 type="button"
                 onClick={() => setViewMode('diagram')}
-                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
+                title={t('diagram')}
+                aria-label={t('diagram')}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1.5 text-[10px] leading-none font-semibold transition @[540px]/topbar:px-2 @[540px]/topbar:py-1 @[1260px]/topbar:flex-row @[1260px]/topbar:gap-1.5 @[1260px]/topbar:px-2.5 @[1260px]/topbar:py-1.5 @[1260px]/topbar:text-xs ${
                   viewMode === 'diagram'
                     ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
                     : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                <Network className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t('diagram')}</span>
+                <Network className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden whitespace-nowrap @[540px]/topbar:inline">
+                  {t('diagram')}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('board')}
-                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:px-2.5 ${
+                title={t('board')}
+                aria-label={t('board')}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1.5 text-[10px] leading-none font-semibold transition @[540px]/topbar:px-2 @[540px]/topbar:py-1 @[1260px]/topbar:flex-row @[1260px]/topbar:gap-1.5 @[1260px]/topbar:px-2.5 @[1260px]/topbar:py-1.5 @[1260px]/topbar:text-xs ${
                   viewMode === 'board'
                     ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-900 dark:text-indigo-400'
                     : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                <Kanban className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t('board')}</span>
+                <Kanban className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden whitespace-nowrap @[540px]/topbar:inline">
+                  {t('board')}
+                </span>
               </button>
             </div>
           )}
@@ -569,7 +579,7 @@ export function TopBar({
           {!isShared && activeProject?.lockedReadOnly && (
             <span
               title={activeProject.lockedOriginLabel || 'Protected read-only reference'}
-              className="hidden items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700 sm:inline-flex dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300"
+              className="hidden items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700 @[860px]/topbar:inline-flex dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300"
             >
               <Lock className="h-3 w-3" />
               <span>{t('protectedBadge')}</span>
@@ -588,7 +598,20 @@ export function TopBar({
                   ? 'Login with Cloud Storage or Another Device'
                   : `Signed in (${PROVIDER_LABELS[storageProvider]}) — Approve another device or manage login`
               }
-              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+              aria-label={
+                sessionReauthRequired
+                  ? language === 'bn'
+                    ? 'রিলগইন'
+                    : 'Re-login'
+                  : storageProvider !== 'local'
+                  ? language === 'bn'
+                    ? 'অ্যাকাউন্ট'
+                    : 'Account'
+                  : language === 'bn'
+                  ? 'লগইন'
+                  : 'Login'
+              }
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1.5 text-[10px] leading-none font-semibold transition @[540px]/topbar:px-2 @[540px]/topbar:py-1 @[1260px]/topbar:flex-row @[1260px]/topbar:gap-1.5 @[1260px]/topbar:px-2.5 @[1260px]/topbar:py-1.5 @[1260px]/topbar:text-xs ${
                 sessionReauthRequired
                   ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                   : storageProvider !== 'local'
@@ -597,13 +620,13 @@ export function TopBar({
               }`}
             >
               {sessionReauthRequired ? (
-                <AlertTriangle className="h-3.5 w-3.5" />
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               ) : storageProvider !== 'local' ? (
-                <UserCheck className="h-3.5 w-3.5" />
+                <UserCheck className="h-3.5 w-3.5 shrink-0" />
               ) : (
-                <LogIn className="h-3.5 w-3.5" />
+                <LogIn className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden whitespace-nowrap @[540px]/topbar:inline">
                 {sessionReauthRequired
                   ? language === 'bn'
                     ? 'রিলগইন'
@@ -626,10 +649,10 @@ export function TopBar({
               onClick={onOpenShare}
               title="Share Project Link & Permissions"
               aria-label="Share project link"
-              className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:hover:bg-indigo-500"
+              className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-indigo-600 px-1.5 py-1.5 text-[10px] leading-none font-semibold text-white shadow-xs transition hover:bg-indigo-700 @[540px]/topbar:px-2 @[540px]/topbar:py-1 @[1260px]/topbar:flex-row @[1260px]/topbar:gap-1.5 @[1260px]/topbar:px-2.5 @[1260px]/topbar:py-1.5 @[1260px]/topbar:text-xs dark:hover:bg-indigo-500"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t('share')}</span>
+              <Share2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden whitespace-nowrap @[540px]/topbar:inline">{t('share')}</span>
             </button>
           )}
 
@@ -640,10 +663,10 @@ export function TopBar({
               onClick={onInstallApp}
               title="Install MizWork App"
               aria-label="Install MizWork App"
-              className="flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+              className="flex items-center justify-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 p-1.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-100 @[540px]/topbar:px-2 @[540px]/topbar:py-1.5 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
             >
-              <Smartphone className="h-3.5 w-3.5" />
-              <span className="hidden 2xl:inline">Install</span>
+              <Smartphone className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden whitespace-nowrap @[1360px]/topbar:inline">Install</span>
             </button>
           )}
 
@@ -653,7 +676,7 @@ export function TopBar({
             onClick={onOpenCommandPalette}
             title="Command Palette (Ctrl+K)"
             aria-label="Open command palette"
-            className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-500 transition hover:border-indigo-300 hover:text-indigo-600 lg:flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:bg-slate-700/80 dark:hover:text-indigo-300"
+            className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-500 transition hover:border-indigo-300 hover:text-indigo-600 @[1260px]/topbar:flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:bg-slate-700/80 dark:hover:text-indigo-300"
           >
             <Command className="h-3 w-3" />
             <span>K</span>
@@ -667,10 +690,10 @@ export function TopBar({
                 onClick={() => setTransferMenuOpen((v) => !v)}
                 title={isShared ? 'Download Project' : 'Import or Export Workflow'}
                 aria-label="Import or export project"
-                className="flex items-center gap-1 rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                className="flex items-center gap-0.5 rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 @[540px]/topbar:p-2 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               >
-                <Download className="h-4 w-4" />
-                <ChevronDown className="hidden h-3 w-3 sm:block" />
+                <Download className="h-4 w-4 shrink-0" />
+                <ChevronDown className="hidden h-3 w-3 @[820px]/topbar:block" />
               </button>
 
               {transferMenuOpen && (
@@ -734,7 +757,7 @@ export function TopBar({
             onClick={onToggleFullscreen}
             title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            className="hidden rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 sm:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="hidden rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 @[820px]/topbar:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             {isFullscreen ? (
               <Minimize className="h-4 w-4 text-indigo-500" />
@@ -748,7 +771,7 @@ export function TopBar({
             onClick={onOpenShortcuts}
             title="Keyboard Shortcuts (?)"
             aria-label="Show keyboard shortcuts"
-            className="hidden rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 sm:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="hidden rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 @[880px]/topbar:flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <Keyboard className="h-4 w-4" />
           </button>
@@ -759,10 +782,12 @@ export function TopBar({
               onClick={toggleLanguage}
               title={t('languageSwitchHint')}
               aria-label={t('languageSwitchHint')}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/70 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+              className="inline-flex flex-col items-center justify-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50 px-1.5 py-1.5 text-[10px] leading-none font-bold text-slate-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 @[540px]/topbar:px-2 @[540px]/topbar:py-1 @[1260px]/topbar:flex-row @[1260px]/topbar:gap-1 @[1260px]/topbar:px-2 @[1260px]/topbar:py-1.5 @[1260px]/topbar:text-[11px] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/70 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
             >
-              <Languages className="h-3.5 w-3.5 text-indigo-500" />
-              <span>{language === 'bn' ? 'বাংলা' : 'EN'}</span>
+              <Languages className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+              <span className="hidden whitespace-nowrap @[540px]/topbar:inline">
+                {language === 'bn' ? 'বাংলা' : 'EN'}
+              </span>
             </button>
           )}
 
@@ -772,7 +797,7 @@ export function TopBar({
               onClick={toggleDarkMode}
               title={darkMode ? 'Switch to Light Mode (T)' : 'Switch to Dark Mode (T)'}
               aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 @[540px]/topbar:p-2 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -878,9 +903,9 @@ export function TopBar({
         </div>
       )}
 
-      {/* Mobile Collapsible Search & Filter Bar */}
+      {/* Mobile / Compact Collapsible Search & Filter Bar */}
       {perms.showSearchAndFilters && mobileFiltersOpen && (
-        <div className="space-y-2 border-t border-slate-100 px-3 py-2.5 md:hidden dark:border-slate-800">
+        <div className="space-y-2 border-t border-slate-100 px-3 py-2.5 @[1060px]/topbar:hidden dark:border-slate-800">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
@@ -956,9 +981,9 @@ export function TopBar({
             </div>
           )}
 
-          {/* Mobile Quick Actions (Undo / Redo / Command Palette / Fullscreen) */}
+          {/* Mobile / Compact Quick Actions (Undo / Redo / Command Palette / Fullscreen) */}
           <div
-            className={`grid gap-1.5 border-t border-slate-100 pt-2 sm:hidden dark:border-slate-800 ${
+            className={`grid gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800 ${
               canUndoRedo ? 'grid-cols-4' : 'grid-cols-2'
             }`}
           >
