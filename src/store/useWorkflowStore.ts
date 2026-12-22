@@ -303,6 +303,9 @@ interface WorkflowState {
   // Selection & Diagram / Card actions
   setSelectedNodeId: (nodeId: string | null, openInspector?: boolean) => void;
   setSelectedEdgeId: (edgeId: string | null, openInspector?: boolean) => void;
+  lockCurrentSelection: () => void;
+  addNodeToSelection: (nodeId: string) => void;
+  toggleNodeInSelection: (nodeId: string) => void;
   hoverSelectNode: (nodeId: string | null) => void;
   hoverSelectEdge: (edgeId: string | null) => void;
   scheduleHoverDeselect: (delayMs?: number) => void;
@@ -949,12 +952,84 @@ export const useWorkflowStore = create<WorkflowState>()(
           );
         },
 
+        lockCurrentSelection: () => {
+          clearHoverDeselectTimer();
+          const state = get();
+          const curProj = state.projects.find((p) => p.id === state.activeProjectId);
+          const hasSelectedNode = Boolean(
+            state.selectedNodeId || curProj?.nodes.some((n) => n.selected)
+          );
+          if (hasSelectedNode && state.selectionSource !== 'explicit') {
+            set({ selectionSource: 'explicit' });
+          }
+        },
+
+        addNodeToSelection: (nodeId) => {
+          const perms = getPerms();
+          if (!perms.allowInspectDetails && !perms.allowEditCards) return;
+          clearHoverDeselectTimer();
+          set({
+            selectedNodeId: nodeId,
+            selectedEdgeId: null,
+            selectionSource: 'explicit',
+            inspectorOpen: false,
+          });
+          updateActiveProject(
+            (proj) => ({
+              ...proj,
+              nodes: proj.nodes.map((n) =>
+                n.id === nodeId && !n.selected ? { ...n, selected: true } : n
+              ),
+              edges: proj.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+            }),
+            { touchTimestamp: false }
+          );
+        },
+
+        toggleNodeInSelection: (nodeId) => {
+          const perms = getPerms();
+          if (!perms.allowInspectDetails && !perms.allowEditCards) return;
+          clearHoverDeselectTimer();
+          let nextPrimaryId: string | null = null;
+          let remainingCount = 0;
+
+          updateActiveProject(
+            (proj) => {
+              const nextNodes = proj.nodes.map((n) =>
+                n.id === nodeId ? { ...n, selected: !n.selected } : n
+              );
+              const selectedNodes = nextNodes.filter((n) => n.selected);
+              remainingCount = selectedNodes.length;
+              nextPrimaryId =
+                selectedNodes.find((n) => n.id === nodeId)?.id ??
+                selectedNodes[selectedNodes.length - 1]?.id ??
+                null;
+              return {
+                ...proj,
+                nodes: nextNodes,
+                edges: proj.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+              };
+            },
+            { touchTimestamp: false }
+          );
+
+          set({
+            selectedNodeId: nextPrimaryId,
+            selectedEdgeId: null,
+            selectionSource: remainingCount > 0 ? 'explicit' : null,
+            inspectorOpen: false,
+          });
+        },
+
         hoverSelectNode: (nodeId) => {
           const perms = getPerms();
           if (nodeId !== null && !perms.allowInspectDetails && !perms.allowEditCards) return;
           clearHoverDeselectTimer();
           const state = get();
           if (state.inspectorOpen) return;
+          const curProj = state.projects.find((p) => p.id === state.activeProjectId);
+          const selectedNodesCount = curProj ? curProj.nodes.filter((n) => n.selected).length : 0;
+          if (state.selectionSource === 'explicit' && selectedNodesCount >= 1) return;
           if (state.selectedNodeId === nodeId && state.selectedEdgeId === null) {
             if (nodeId !== null && state.selectionSource !== 'hover') {
               set({ selectionSource: 'hover' });

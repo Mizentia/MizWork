@@ -143,6 +143,9 @@ export function DiagramCanvas() {
   const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
+  const lockCurrentSelection = useWorkflowStore((s) => s.lockCurrentSelection);
+  const addNodeToSelection = useWorkflowStore((s) => s.addNodeToSelection);
+  const toggleNodeInSelection = useWorkflowStore((s) => s.toggleNodeInSelection);
   const hoverSelectNode = useWorkflowStore((s) => s.hoverSelectNode);
   const hoverSelectEdge = useWorkflowStore((s) => s.hoverSelectEdge);
   const scheduleHoverDeselect = useWorkflowStore((s) => s.scheduleHoverDeselect);
@@ -218,12 +221,15 @@ export function DiagramCanvas() {
   const suppressClickRef = useRef<{ nodeId: string; until: number } | null>(null);
   const touchActiveRef = useRef(false);
   const touchEndTimerRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const ctrlHeldRef = useRef(false);
   const touchTapRef = useRef<{
     id: number;
     nodeId: string;
     startX: number;
     startY: number;
     moved: boolean;
+    longPressed?: boolean;
   } | null>(null);
   const lastTouchTapRef = useRef<{ nodeId: string; until: number } | null>(null);
 
@@ -700,6 +706,33 @@ export function DiagramCanvas() {
     prevMeasuredHeightsRef.current.clear();
   }, [activeProjectId]);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta') {
+        ctrlHeldRef.current = true;
+        if (canInspect) {
+          lockCurrentSelection();
+        }
+      }
+    };
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta') {
+        ctrlHeldRef.current = false;
+      }
+    };
+    const handleBlur = () => {
+      ctrlHeldRef.current = false;
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [canInspect, lockCurrentSelection]);
+
   const handleNodesChange = useCallback(
     (changes: NodeChange<WorkflowNode>[]) => {
       const sup = suppressClickRef.current;
@@ -790,13 +823,17 @@ export function DiagramCanvas() {
         return;
       }
       cancelHoverDeselect();
+      if (event.ctrlKey || event.metaKey || ctrlHeldRef.current) {
+        addNodeToSelection(node.id);
+        return;
+      }
       hoverSelectNode(node.id);
     },
-    [canInspect, hoverSelectNode, cancelHoverDeselect]
+    [canInspect, hoverSelectNode, addNodeToSelection, cancelHoverDeselect]
   );
 
   const handleNodeMouseLeave: NodeMouseHandler<WorkflowNode> = useCallback(() => {
-    if (!canInspect || touchActiveRef.current) return;
+    if (!canInspect || touchActiveRef.current || ctrlHeldRef.current) return;
     if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
       return;
     }
@@ -816,10 +853,14 @@ export function DiagramCanvas() {
       }
       setContextMenu(null);
       if (!canInspect) return;
+      if (event.ctrlKey || event.metaKey || ctrlHeldRef.current) {
+        toggleNodeInSelection(node.id);
+        return;
+      }
       if (event.shiftKey) return;
       setSelectedNodeId(node.id, true);
     },
-    [setSelectedNodeId, canInspect]
+    [setSelectedNodeId, toggleNodeInSelection, canInspect]
   );
 
   const handleNodeDoubleClick: NodeMouseHandler<WorkflowNode> = useCallback(
@@ -993,57 +1034,96 @@ export function DiagramCanvas() {
     }
   }, []);
 
-  const handleTouchStartCapture = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
-    notifyUserActivity();
-    if (touchEndTimerRef.current !== null) {
-      window.clearTimeout(touchEndTimerRef.current);
-      touchEndTimerRef.current = null;
-    }
-    touchActiveRef.current = true;
-
-    if (e.touches.length !== 1) {
-      touchTapRef.current = null;
-      return;
-    }
-
-    const target = e.target as HTMLElement | null;
-    if (!target || target.closest('.nodrag, .react-flow__handle, button, input, textarea, select, a')) {
-      touchTapRef.current = null;
-      return;
-    }
-
-    const nodeEl = target.closest('.react-flow__node[data-id]') as HTMLElement | null;
-    const nodeId = nodeEl?.dataset.id;
-    if (!nodeId) {
-      touchTapRef.current = null;
-      return;
-    }
-
-    const t = e.touches[0];
-    touchTapRef.current = {
-      id: t.identifier,
-      nodeId,
-      startX: t.clientX,
-      startY: t.clientY,
-      moved: false,
-    };
-  }, []);
-
-  const handleTouchMoveCapture = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
-    notifyUserActivity();
-    const tap = touchTapRef.current;
-    if (!tap || tap.moved) return;
-
-    if (e.touches.length !== 1) {
-      tap.moved = true;
-      return;
-    }
-
-    const t = Array.from(e.touches).find((item) => item.identifier === tap.id);
-    if (!t || Math.hypot(t.clientX - tap.startX, t.clientY - tap.startY) > 6) {
-      tap.moved = true;
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
     }
   }, []);
+
+  const handleTouchStartCapture = useCallback(
+    (e: ReactTouchEvent<HTMLDivElement>) => {
+      notifyUserActivity();
+      clearLongPressTimer();
+      if (touchEndTimerRef.current !== null) {
+        window.clearTimeout(touchEndTimerRef.current);
+        touchEndTimerRef.current = null;
+      }
+      touchActiveRef.current = true;
+
+      if (e.touches.length !== 1) {
+        touchTapRef.current = null;
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (!target || target.closest('.nodrag, .react-flow__handle, button, input, textarea, select, a')) {
+        touchTapRef.current = null;
+        return;
+      }
+
+      const nodeEl = target.closest('.react-flow__node[data-id]') as HTMLElement | null;
+      const nodeId = nodeEl?.dataset.id;
+      if (!nodeId) {
+        touchTapRef.current = null;
+        return;
+      }
+
+      const t = e.touches[0];
+      const tapRecord = {
+        id: t.identifier,
+        nodeId,
+        startX: t.clientX,
+        startY: t.clientY,
+        moved: false,
+        longPressed: false,
+      };
+      touchTapRef.current = tapRecord;
+
+      if (canInspect) {
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          if (
+            touchTapRef.current === tapRecord &&
+            !tapRecord.moved &&
+            !isDraggingNodeRef.current
+          ) {
+            tapRecord.longPressed = true;
+            suppressClickRef.current = { nodeId, until: Date.now() + 550 };
+            setContextMenu(null);
+            toggleNodeInSelection(nodeId);
+            try {
+              navigator.vibrate?.(18);
+            } catch {
+              // Ignore vibration errors on unsupported browsers
+            }
+          }
+        }, 420);
+      }
+    },
+    [canInspect, clearLongPressTimer, toggleNodeInSelection]
+  );
+
+  const handleTouchMoveCapture = useCallback(
+    (e: ReactTouchEvent<HTMLDivElement>) => {
+      notifyUserActivity();
+      const tap = touchTapRef.current;
+      if (!tap || tap.moved) return;
+
+      if (e.touches.length !== 1) {
+        tap.moved = true;
+        clearLongPressTimer();
+        return;
+      }
+
+      const t = Array.from(e.touches).find((item) => item.identifier === tap.id);
+      if (!t || Math.hypot(t.clientX - tap.startX, t.clientY - tap.startY) > 6) {
+        tap.moved = true;
+        clearLongPressTimer();
+      }
+    },
+    [clearLongPressTimer]
+  );
 
   const scheduleTouchInactive = useCallback(() => {
     if (touchEndTimerRef.current !== null) {
@@ -1057,6 +1137,7 @@ export function DiagramCanvas() {
 
   const handleTouchEndCapture = useCallback(
     (e: ReactTouchEvent<HTMLDivElement>) => {
+      clearLongPressTimer();
       if (e.touches.length === 0) {
         scheduleTouchInactive();
       }
@@ -1067,6 +1148,10 @@ export function DiagramCanvas() {
       if (!t) return;
 
       touchTapRef.current = null;
+      if (tap.longPressed) {
+        lastTouchTapRef.current = { nodeId: tap.nodeId, until: Date.now() + 500 };
+        return;
+      }
       if (
         !tap.moved &&
         !isDraggingNodeRef.current &&
@@ -1079,10 +1164,11 @@ export function DiagramCanvas() {
         }
       }
     },
-    [scheduleTouchInactive, setSelectedNodeId, canInspect]
+    [clearLongPressTimer, scheduleTouchInactive, setSelectedNodeId, canInspect]
   );
 
   const handleTouchCancelCapture = useCallback(() => {
+    clearLongPressTimer();
     touchTapRef.current = null;
     isDraggingNodeRef.current = false;
     isPanningRef.current = false;
@@ -1102,6 +1188,7 @@ export function DiagramCanvas() {
 
   const handleNodeDragStart: OnNodeDrag<WorkflowNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
+      clearLongPressTimer();
       isDraggingNodeRef.current = true;
       syncCanvasInteractingAttr();
       acquireAnimationLock('canvas-drag');
