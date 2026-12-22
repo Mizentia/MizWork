@@ -147,6 +147,10 @@ function SharePermissionsEditor({
   supportsWriteBack,
   compact = false,
 }: SharePermissionsEditorProps) {
+  const { language } = useT();
+  const isBn = language === 'bn';
+  const tr = (text: string) => translateUiString(text, language);
+
   const updatePerm = (patch: Partial<SharePermissions>) => {
     const merged: SharePermissions = {
       ...permissions,
@@ -171,10 +175,14 @@ function SharePermissionsEditor({
     });
   };
 
-  const editorLabel = isLiveMode ? 'Live Editor' : 'Sandbox Editor';
+  const editorLabel = isLiveMode ? tr('Live Editor') : tr('Sandbox Editor');
   const editorDesc =
     isLiveMode && supportsWriteBack
-      ? 'Full edits sync live to your connected DB'
+      ? isBn
+        ? 'সব পরিবর্তন সরাসরি আপনার ডাটাবেসে লাইভ সিঙ্ক হবে'
+        : 'Full edits sync live to your connected DB'
+      : isBn
+      ? 'সম্পূর্ণ এডিট, ড্র্যাগ-ড্রপ, ডাউনলোড ও কপি করা যাবে'
       : 'Full edits, drag-drop, downloads & copy';
 
   return (
@@ -184,11 +192,11 @@ function SharePermissionsEditor({
         <div className="mb-2 flex items-center justify-between">
           <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             <Shield className="h-3.5 w-3.5 text-indigo-500" />
-            Access Role Preset
+            {isBn ? 'অ্যাক্সেস রোল প্রিসেট' : 'Access Role Preset'}
           </label>
           {permissions.role === 'custom' && (
             <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-              Custom Permissions
+              {isBn ? 'কাস্টম পারমিশন' : 'Custom Permissions'}
             </span>
           )}
         </div>
@@ -196,14 +204,14 @@ function SharePermissionsEditor({
           {[
             {
               id: 'viewer' as const,
-              label: 'View Only',
-              desc: 'Read-only canvas & inspect, no edits',
+              label: tr('View Only'),
+              desc: isBn ? 'শুধুমাত্র ক্যানভাস ও বিস্তারিত দেখা যাবে, এডিট নয়' : 'Read-only canvas & inspect, no edits',
               Icon: Eye,
             },
             {
               id: 'reviewer' as const,
-              label: 'Reviewer',
-              desc: 'Check tasks, pick decisions & export image',
+              label: tr('Reviewer'),
+              desc: isBn ? 'টাস্ক চেক, সিদ্ধান্ত নির্বাচন ও ছবি এক্সপোর্ট করা যাবে' : 'Check tasks, pick decisions & export image',
               Icon: CheckSquare,
             },
             {
@@ -251,12 +259,12 @@ function SharePermissionsEditor({
       {/* Interaction & Editing Permissions */}
       <div>
         <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Interaction & Editing Permissions
+          {tr('Interaction & Editing Permissions')}
         </h4>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <ToggleRow
-            label="Edit, Create & Delete Cards"
-            hint="Add, edit, connect, layout & remove cards"
+            label={tr('Edit, Create & Delete Cards')}
+            hint={isBn ? 'কার্ড যোগ, এডিট, সংযোগ, লেআউট ও ডিলিট করা যাবে' : 'Add, edit, connect, layout & remove cards'}
             checked={permissions.allowEditCards}
             onChange={(v) =>
               updatePerm({
@@ -272,35 +280,39 @@ function SharePermissionsEditor({
             }
           />
           <ToggleRow
-            label="Interactive Checklists & Status"
-            hint="Check subtasks, cycle status & pick decisions"
+            label={tr('Interactive Checklists & Status')}
+            hint={isBn ? 'সাবটাস্ক চেক, স্ট্যাটাস বদল ও সিদ্ধান্ত নেওয়া যাবে' : 'Check subtasks, cycle status & pick decisions'}
             checked={permissions.allowInteractiveCheck}
             onChange={(v) => updatePerm({ allowInteractiveCheck: v })}
           />
           <ToggleRow
-            label="Inspect Card & Link Details"
-            hint="Open side drawer to read full card content"
+            label={tr('Inspect Card & Link Details')}
+            hint={isBn ? 'সাইড ড্রয়ার খুলে কার্ডের সম্পূর্ণ তথ্য দেখা যাবে' : 'Open side drawer to read full card content'}
             checked={permissions.allowInspectDetails}
             onChange={(v) => updatePerm({ allowInspectDetails: v })}
           />
           <ToggleRow
-            label="Drag & Drop Cards / Columns"
-            hint="Move cards on diagram or between board columns"
+            label={tr('Drag & Drop Cards / Columns')}
+            hint={isBn ? 'ডায়াগ্রামে বা বোর্ড কলামে কার্ড সরানো যাবে' : 'Move cards on diagram or between board columns'}
             checked={permissions.allowDragAndDrop}
             onChange={(v) => updatePerm({ allowDragAndDrop: v })}
           />
           <ToggleRow
-            label="Pan & Zoom Canvas"
-            hint="Scroll, drag canvas & use zoom controls"
+            label={tr('Pan & Zoom Canvas')}
+            hint={isBn ? 'ক্যানভাস স্ক্রল, ড্র্যাগ ও জুম করা যাবে' : 'Scroll, drag canvas & use zoom controls'}
             checked={permissions.allowPanAndZoom}
             onChange={(v) => updatePerm({ allowPanAndZoom: v })}
           />
           {isLiveMode && (
             <ToggleRow
-              label="Sync Edits Back to Storage"
+              label={tr('Sync Edits Back to Storage')}
               hint={
                 supportsWriteBack
-                  ? 'Visitor changes save back to your connected database'
+                  ? isBn
+                    ? 'ভিজিটরের পরিবর্তন সরাসরি আপনার ডাটাবেসে সেভ হবে'
+                    : 'Visitor changes save back to your connected database'
+                  : isBn
+                  ? 'গুগল ড্রাইভ শেয়ার শুধুমাত্র দেখা/রিভিউ করার জন্য'
                   : 'Google Drive shares are view/review only (no write-back)'
               }
               checked={Boolean(supportsWriteBack && permissions.allowLiveWriteBack)}
@@ -314,18 +326,18 @@ function SharePermissionsEditor({
       {/* Downloads & Workspace Import Policy */}
       <div className="space-y-3">
         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Downloads &amp; Workspace Import Policy
+          {tr('Downloads & Workspace Import Policy')}
         </h4>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <ToggleRow
-            label="SVG / PNG Export"
-            hint="Download diagram image"
+            label={tr('SVG / PNG Export')}
+            hint={isBn ? 'ডায়াগ্রাম ছবি হিসেবে ডাউনলোড' : 'Download diagram image'}
             checked={permissions.allowDownloadImage}
             onChange={(v) => updatePerm({ allowDownloadImage: v })}
           />
           <ToggleRow
-            label="JSON Export"
-            hint="Download project JSON"
+            label={tr('JSON Export')}
+            hint={isBn ? 'প্রজেক্ট JSON ফাইল ডাউনলোড' : 'Download project JSON'}
             checked={permissions.allowDownloadJson}
             onChange={(v) => updatePerm({ allowDownloadJson: v })}
           />
@@ -333,25 +345,33 @@ function SharePermissionsEditor({
 
         <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/35">
           <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-            Save / Import into Visitor&apos;s Workspace (Local or Cloud Storage)
+            {isBn
+              ? 'ভিজিটরের ওয়ার্কস্পেসে সেভ / ইমপোর্ট নীতি (লোকাল বা ক্লাউড)'
+              : "Save / Import into Visitor's Workspace (Local or Cloud Storage)"}
           </label>
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
             {(
               [
                 {
                   value: 'none',
-                  label: 'No Import',
-                  desc: 'View in link only — cannot save to their storage',
+                  label: tr('No Import'),
+                  desc: isBn
+                    ? 'শুধু লিংকে দেখা যাবে — নিজের স্টোরেজে সেভ করা যাবে না'
+                    : 'View in link only — cannot save to their storage',
                 },
                 {
                   value: 'readonly_copy',
-                  label: 'Protected Keep',
-                  desc: 'Can keep in workspace, strictly read-only & no duplicate',
+                  label: tr('Protected Keep'),
+                  desc: isBn
+                    ? 'ওয়ার্কস্পেসে রাখা যাবে, তবে এডিট বা ডুপ্লিকেট করা যাবে না'
+                    : 'Can keep in workspace, strictly read-only & no duplicate',
                 },
                 {
                   value: 'full_clone',
-                  label: 'Full Clone',
-                  desc: 'Can import, edit, & duplicate freely in their storage',
+                  label: tr('Full Clone'),
+                  desc: isBn
+                    ? 'নিজের স্টোরেজে ইমপোর্ট, এডিট ও ডুপ্লিকেট করা যাবে'
+                    : 'Can import, edit, & duplicate freely in their storage',
                 },
               ] as { value: ShareImportMode; label: string; desc: string }[]
             ).map((opt) => {
@@ -390,20 +410,20 @@ function SharePermissionsEditor({
       {/* View, Theme & Interface Controls */}
       <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-800/30">
         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          View, Theme & Interface Controls
+          {tr('View, Theme & Interface Controls')}
         </h4>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Allowed Views
+              {tr('Allowed Views')}
             </label>
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
               {(
                 [
-                  { value: 'both', label: 'Both' },
-                  { value: 'diagram', label: 'Diagram' },
-                  { value: 'board', label: 'Board' },
+                  { value: 'both', label: tr('Both') },
+                  { value: 'diagram', label: tr('Diagram') },
+                  { value: 'board', label: tr('Board') },
                 ] as { value: ShareAllowedViews; label: string }[]
               ).map((opt) => (
                 <button
@@ -424,14 +444,14 @@ function SharePermissionsEditor({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Theme Mode
+              {tr('Theme Mode')}
             </label>
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
               {(
                 [
-                  { value: 'user', label: 'Visitor', Icon: Monitor },
-                  { value: 'light', label: 'Light', Icon: Sun },
-                  { value: 'dark', label: 'Dark', Icon: Moon },
+                  { value: 'user', label: tr('Visitor'), Icon: Monitor },
+                  { value: 'light', label: tr('Light'), Icon: Sun },
+                  { value: 'dark', label: tr('Dark'), Icon: Moon },
                 ] as { value: ShareThemeLock; label: string; Icon: typeof Monitor }[]
               ).map(({ value, label, Icon }) => (
                 <button
@@ -454,14 +474,14 @@ function SharePermissionsEditor({
           <div className="sm:col-span-2">
             <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <Languages className="h-3.5 w-3.5 text-indigo-500" />
-              Language Control
+              {tr('Language Control')}
             </label>
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
               {(
                 [
-                  { value: 'user', label: 'Both (Visitor Switch)' },
-                  { value: 'en', label: 'English Only' },
-                  { value: 'bn', label: 'বাংলা Only' },
+                  { value: 'user', label: tr('Both (Visitor Switch)') },
+                  { value: 'en', label: tr('English Only') },
+                  { value: 'bn', label: tr('বাংলা Only') },
                 ] as { value: ShareLanguageLock; label: string }[]
               ).map(({ value, label }) => (
                 <button
@@ -484,7 +504,7 @@ function SharePermissionsEditor({
         {permissions.allowedViews === 'both' && (
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Initial Landing View
+              {tr('Initial Landing View')}
             </label>
             <div className="inline-grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
               {(['diagram', 'board'] as const).map((view) => (
@@ -498,7 +518,7 @@ function SharePermissionsEditor({
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                   }`}
                 >
-                  {view}
+                  {view === 'diagram' ? tr('Diagram') : tr('Board')}
                 </button>
               ))}
             </div>
@@ -507,20 +527,20 @@ function SharePermissionsEditor({
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <ToggleRow
-            label="Search & Filters"
-            hint="Filter cards by status/type"
+            label={isBn ? 'সার্চ ও ফিল্টার' : 'Search & Filters'}
+            hint={isBn ? 'স্ট্যাটাস/ধরন অনুযায়ী কার্ড ফিল্টার' : 'Filter cards by status/type'}
             checked={permissions.showSearchAndFilters}
             onChange={(v) => updatePerm({ showSearchAndFilters: v })}
           />
           <ToggleRow
-            label="MiniMap"
-            hint="Show corner overview map"
+            label={isBn ? 'মিনিম্যাপ' : 'MiniMap'}
+            hint={isBn ? 'কোণায় ওভারভিউ ম্যাপ দেখাবে' : 'Show corner overview map'}
             checked={permissions.showMiniMap}
             onChange={(v) => updatePerm({ showMiniMap: v })}
           />
           <ToggleRow
-            label="Progress Stats"
-            hint="Show completion % badge"
+            label={isBn ? 'অগ্রগতির হিসাব' : 'Progress Stats'}
+            hint={isBn ? 'শতকরা অগ্রগতি ব্যাজ দেখাবে' : 'Show completion % badge'}
             checked={permissions.showProgressStats}
             onChange={(v) => updatePerm({ showProgressStats: v })}
           />
@@ -531,13 +551,13 @@ function SharePermissionsEditor({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Share Label (Optional)
+            {isBn ? 'শেয়ার লেবেল (ঐচ্ছিক)' : 'Share Label (Optional)'}
           </label>
           <input
             type="text"
             value={shareLabel}
             onChange={(e) => onShareLabelChange(e.target.value)}
-            placeholder="e.g., Client Review · Q1 Launch"
+            placeholder={tr('e.g., Client Review · Q1 Launch')}
             className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
           />
         </div>
@@ -545,16 +565,16 @@ function SharePermissionsEditor({
         <div>
           <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
             <Clock className="h-3.5 w-3.5 text-slate-400" />
-            Link Expiry
+            {isBn ? 'লিংকের মেয়াদ' : 'Link Expiry'}
           </label>
           <div className="flex flex-wrap gap-1">
             {(
               [
-                { value: 'never', label: 'Never' },
-                { value: '24h', label: '24h' },
-                { value: '7d', label: '7d' },
-                { value: '30d', label: '30d' },
-                { value: 'custom', label: 'Date' },
+                { value: 'never', label: isBn ? 'কখনো নয়' : 'Never' },
+                { value: '24h', label: isBn ? '২৪ ঘণ্টা' : '24h' },
+                { value: '7d', label: isBn ? '৭ দিন' : '7d' },
+                { value: '30d', label: isBn ? '৩০ দিন' : '30d' },
+                { value: 'custom', label: isBn ? 'তারিখ' : 'Date' },
               ] as { value: ExpiryPreset; label: string }[]
             ).map((opt) => (
               <button
@@ -895,7 +915,9 @@ export function ShareProjectModal({
                 id="share-project-title"
                 className="font-display truncate text-base font-bold text-slate-900 dark:text-white"
               >
-                Share &ldquo;{activeProject.name}&rdquo;
+                {language === 'bn'
+                  ? `“${activeProject.name}” শেয়ার করুন`
+                  : `Share “${activeProject.name}”`}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {t('shareModalSubtitle')}
@@ -978,12 +1000,14 @@ export function ShareProjectModal({
               </div>
               <div className="mx-auto max-w-md space-y-1.5">
                 <h4 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                  Connect Your Own Storage for Live Control
+                  {language === 'bn'
+                    ? 'লাইভ কন্ট্রোলের জন্য আপনার নিজস্ব স্টোরেজ যুক্ত করুন'
+                    : 'Connect Your Own Storage for Live Control'}
                 </h4>
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  MizWork never hosts your projects. Connect your own Supabase, Firebase, Google
-                  Drive, or REST server to get instant remote link revocation, live permission
-                  updates, passcode lock, and real-time collaboration.
+                  {language === 'bn'
+                    ? 'MizWork আপনার প্রজেক্ট হোস্ট করে না। তাৎক্ষণিক রিমোট লিংক রিভোক, লাইভ পারমিশন আপডেট, পাসকোড লক ও রিয়েল-টাইম কোলাবোরেশনের জন্য আপনার সুপাবেস, ফায়ারবেস, গুগল ড্রাইভ বা নিজস্ব API যুক্ত করুন।'
+                    : 'MizWork never hosts your projects. Connect your own Supabase, Firebase, Google Drive, or REST server to get instant remote link revocation, live permission updates, passcode lock, and real-time collaboration.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1014,7 +1038,9 @@ export function ShareProjectModal({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/30">
                 <span className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-200">
                   <Check className="h-3.5 w-3.5" />
-                  Publishing to your {PROVIDER_LABELS[storageProvider]} storage
+                  {language === 'bn'
+                    ? `আপনার ${PROVIDER_LABELS[storageProvider]} স্টোরেজে পাবলিশ হচ্ছে`
+                    : `Publishing to your ${PROVIDER_LABELS[storageProvider]} storage`}
                 </span>
                 <button
                   type="button"
@@ -1024,7 +1050,7 @@ export function ShareProjectModal({
                   }}
                   className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                 >
-                  Storage Settings
+                  {language === 'bn' ? 'স্টোরেজ সেটিংস' : 'Storage Settings'}
                 </button>
               </div>
 
@@ -1048,7 +1074,7 @@ export function ShareProjectModal({
               <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-800/30">
                 <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                   <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
-                  Passcode Protection (Optional)
+                  {language === 'bn' ? 'পাসকোড সুরক্ষা (ঐচ্ছিক)' : 'Passcode Protection (Optional)'}
                 </label>
                 <input
                   type="password"
@@ -1057,13 +1083,14 @@ export function ShareProjectModal({
                     setPublishedLiveUrl('');
                     setPasscode(e.target.value);
                   }}
-                  placeholder="Leave empty for direct link access, or enter a secret passcode"
+                  placeholder={tr('Leave empty for direct link access, or enter a secret passcode')}
                   autoComplete="new-password"
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-400"
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Hashed locally before storing in your database; visitors must enter the passcode
-                  to unlock this live link.
+                  {language === 'bn'
+                    ? 'ডাটাবেসে সেভ হওয়ার আগে লোকালি হ্যাশ করা হয়; লিংকটি খুলতে ভিজিটরকে এই পাসকোড দিতে হবে।'
+                    : 'Hashed locally before storing in your database; visitors must enter the passcode to unlock this live link.'}
                 </p>
               </div>
 
@@ -1096,11 +1123,22 @@ export function ShareProjectModal({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Revoke, restore, or edit permissions remotely for any live link of{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">
-                    {activeProject.name}
-                  </strong>
-                  .
+                  {language === 'bn' ? (
+                    <>
+                      <strong className="text-slate-700 dark:text-slate-200">
+                        {activeProject.name}
+                      </strong>
+                      -এর যেকোনো লাইভ লিংক দূর থেকেই বন্ধ, চালু বা পারমিশন পরিবর্তন করুন।
+                    </>
+                  ) : (
+                    <>
+                      Revoke, restore, or edit permissions remotely for any live link of{' '}
+                      <strong className="text-slate-700 dark:text-slate-200">
+                        {activeProject.name}
+                      </strong>
+                      .
+                    </>
+                  )}
                 </p>
                 <button
                   type="button"
@@ -1109,7 +1147,7 @@ export function ShareProjectModal({
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700"
                 >
                   <RefreshCw className={`h-3 w-3 ${loadingShares ? 'animate-spin' : ''}`} />
-                  Refresh
+                  {tr('Refresh')}
                 </button>
               </div>
 
@@ -1123,19 +1161,37 @@ export function ShareProjectModal({
               {loadingShares && managedShares.length === 0 ? (
                 <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-500 dark:text-slate-400">
                   <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
-                  Loading live links from {PROVIDER_LABELS[storageProvider]}...
+                  {language === 'bn'
+                    ? `${PROVIDER_LABELS[storageProvider]} থেকে লাইভ লিংক লোড হচ্ছে...`
+                    : `Loading live links from ${PROVIDER_LABELS[storageProvider]}...`}
                 </div>
               ) : managedShares.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  No live links created for this project yet. Switch to{' '}
-                  <button
-                    type="button"
-                    onClick={() => setLiveSubTab('create')}
-                    className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-                  >
-                    Create Link
-                  </button>{' '}
-                  to publish one.
+                  {language === 'bn' ? (
+                    <>
+                      এই প্রজেক্টের জন্য এখনও কোনো লাইভ লিংক তৈরি হয়নি। নতুন লিংক তৈরি করতে{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLiveSubTab('create')}
+                        className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                      >
+                        {t('createLink')}
+                      </button>{' '}
+                      ট্যাবে যান।
+                    </>
+                  ) : (
+                    <>
+                      No live links created for this project yet. Switch to{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLiveSubTab('create')}
+                        className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                      >
+                        Create Link
+                      </button>{' '}
+                      to publish one.
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1156,37 +1212,45 @@ export function ShareProjectModal({
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-xs font-bold text-slate-900 dark:text-white">
-                                {rec.shareLabel || 'Untitled Live Share'}
+                                {rec.shareLabel || (language === 'bn' ? 'শিরোনামহীন লাইভ শেয়ার' : 'Untitled Live Share')}
                               </span>
                               {rec.revoked ? (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                                   <Ban className="h-2.5 w-2.5" />
-                                  Revoked
+                                  {language === 'bn' ? 'বন্ধ করা' : 'Revoked'}
                                 </span>
                               ) : isExpired ? (
                                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                                  Expired
+                                  {language === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Expired'}
                                 </span>
                               ) : (
                                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                                  Active
+                                  {language === 'bn' ? 'সক্রিয়' : 'Active'}
                                 </span>
                               )}
                               {rec.hasPasscode && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
                                   <Lock className="h-2.5 w-2.5" />
-                                  Passcode
+                                  {language === 'bn' ? 'পাসকোড' : 'Passcode'}
                                 </span>
                               )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                              <span>Role: {SHARE_ROLE_LABELS[rec.permissions.role]}</span>
-                              <span>· Views: {rec.accessCount ?? 0}</span>
+                              <span>
+                                {language === 'bn' ? 'রোল:' : 'Role:'} {tr(SHARE_ROLE_LABELS[rec.permissions.role])}
+                              </span>
+                              <span>
+                                · {language === 'bn' ? 'ভিউ:' : 'Views:'} {n(rec.accessCount ?? 0)}
+                              </span>
                               {rec.permissions.allowLiveWriteBack && supportsWriteBack && (
-                                <span>· Live Sync ON</span>
+                                <span>· {language === 'bn' ? 'লাইভ সিঙ্ক চালু' : 'Live Sync ON'}</span>
                               )}
-                              {rec.expiresAt && <span>· Exp: {rec.expiresAt.slice(0, 10)}</span>}
+                              {rec.expiresAt && (
+                                <span>
+                                  · {language === 'bn' ? 'মেয়াদ:' : 'Exp:'} {n(rec.expiresAt.slice(0, 10))}
+                                </span>
+                              )}
                             </div>
                           </div>
 
@@ -1201,7 +1265,7 @@ export function ShareProjectModal({
                               ) : (
                                 <Copy className="h-3 w-3" />
                               )}
-                              {copiedId === rec.token ? 'Copied' : 'Copy'}
+                              {copiedId === rec.token ? tr('Copied') : tr('Copy')}
                             </button>
 
                             <button
@@ -1213,7 +1277,7 @@ export function ShareProjectModal({
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
                             >
                               <SlidersHorizontal className="h-3 w-3" />
-                              {isEditing ? 'Close' : 'Permissions'}
+                              {isEditing ? tr('Close') : language === 'bn' ? 'পারমিশন' : 'Permissions'}
                             </button>
 
                             <button
@@ -1229,12 +1293,12 @@ export function ShareProjectModal({
                               {rec.revoked ? (
                                 <>
                                   <RotateCcw className="h-3 w-3" />
-                                  Restore
+                                  {language === 'bn' ? 'পুনরায় চালু' : 'Restore'}
                                 </>
                               ) : (
                                 <>
                                   <Ban className="h-3 w-3" />
-                                  Revoke
+                                  {language === 'bn' ? 'বন্ধ করুন' : 'Revoke'}
                                 </>
                               )}
                             </button>
@@ -1407,27 +1471,46 @@ export function ShareProjectModal({
             {modeTab === 'live' ? (
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-700 dark:text-emerald-300">
                 <span>
-                  Live decentralized pointer ({activeUrl.length} chars) — revoke or change roles
-                  anytime in &ldquo;Manage Links&rdquo;
+                  {language === 'bn'
+                    ? `লাইভ ডিসেন্ট্রালাইজড লিংক (${n(activeUrl.length)} অক্ষর) — "লিংক ম্যানেজ" থেকে যেকোনো সময় বন্ধ বা রোল বদলানো যাবে`
+                    : `Live decentralized pointer (${activeUrl.length} chars) — revoke or change roles anytime in “Manage Links”`}
                 </span>
-                <span>Hosted on your {PROVIDER_LABELS[storageProvider]}</span>
+                <span>
+                  {language === 'bn'
+                    ? `আপনার ${PROVIDER_LABELS[storageProvider]}-এ হোস্ট করা`
+                    : `Hosted on your ${PROVIDER_LABELS[storageProvider]}`}
+                </span>
               </div>
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                   <span>
-                    {snapshotOutput.compressed ? 'Deflate compressed' : 'Base64URL encoded'} ·{' '}
-                    <strong>{sizeKb} KB</strong> · {activeProject.nodes.length} cards
+                    {language === 'bn' ? (
+                      <>
+                        {snapshotOutput.compressed ? 'কম্প্রেসড লিংক' : 'Base64URL এনকোডেড'} ·{' '}
+                        <strong>{n(sizeKb)} KB</strong> · {n(activeProject.nodes.length)}টি কার্ড
+                      </>
+                    ) : (
+                      <>
+                        {snapshotOutput.compressed ? 'Deflate compressed' : 'Base64URL encoded'} ·{' '}
+                        <strong>{sizeKb} KB</strong> · {activeProject.nodes.length} cards
+                      </>
+                    )}
                   </span>
-                  <span>Static snapshot link — cannot be revoked once shared</span>
+                  <span>
+                    {language === 'bn'
+                      ? 'স্ট্যাটিক স্ন্যাপশট লিংক — শেয়ার করার পর বন্ধ করা যাবে না'
+                      : 'Static snapshot link — cannot be revoked once shared'}
+                  </span>
                 </div>
 
                 {snapshotOutput.byteLength > 24000 && (
                   <div className="flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      This static link is over 24 KB; connect your own storage in Live mode to get a
-                      short revocable link.
+                      {language === 'bn'
+                        ? 'এই স্ট্যাটিক লিংকটি ২৪ KB-এর বেশি; ছোট ও নিয়ন্ত্রণযোগ্য লিংক পেতে লাইভ মোডে নিজস্ব স্টোরেজ যুক্ত করুন।'
+                        : 'This static link is over 24 KB; connect your own storage in Live mode to get a short revocable link.'}
                     </span>
                   </div>
                 )}
