@@ -2,11 +2,24 @@ import type { StorageProviderType } from '../types/storage';
 
 const OFFLINE_QUEUE_KEY = 'mizwork-offline-sync-queue-v1';
 
+export interface OfflineDeletedProjectMeta {
+  name: string;
+  color: string;
+  cardCount: number;
+  deletedAt: string;
+}
+
 export interface OfflineSyncQueueState {
   version: 1;
   provider: StorageProviderType;
+  /** Only cloud-origin projects (syncOrigin === 'cloud') modified while offline */
   dirtyProjectIds: string[];
+  /** Only cloud-origin projects (syncOrigin === 'cloud') deleted while offline */
   deletedProjectIds: string[];
+  /** Metadata for deleted cloud projects so confirmation modal can display them cleanly */
+  deletedProjectMeta: Record<string, OfflineDeletedProjectMeta>;
+  /** Snapshot of each cloud project's last-known cloud updatedAt before offline edit */
+  baselineUpdatedAt: Record<string, string>;
   workspacesDirty: boolean;
   updatedAt: string;
 }
@@ -17,6 +30,8 @@ function emptyQueue(provider: StorageProviderType = 'local'): OfflineSyncQueueSt
     provider,
     dirtyProjectIds: [],
     deletedProjectIds: [],
+    deletedProjectMeta: {},
+    baselineUpdatedAt: {},
     workspacesDirty: false,
     updatedAt: new Date().toISOString(),
   };
@@ -32,15 +47,53 @@ export function readOfflineSyncQueue(expectedProvider?: StorageProviderType): Of
     if (expectedProvider && provider !== expectedProvider) {
       return emptyQueue(expectedProvider);
     }
+    const dirtyProjectIds = Array.isArray(parsed.dirtyProjectIds)
+      ? Array.from(
+          new Set(
+            parsed.dirtyProjectIds.filter(
+              (id): id is string => typeof id === 'string' && id.trim().length > 0
+            )
+          )
+        )
+      : [];
+    const deletedProjectIds = Array.isArray(parsed.deletedProjectIds)
+      ? Array.from(
+          new Set(
+            parsed.deletedProjectIds.filter(
+              (id): id is string => typeof id === 'string' && id.trim().length > 0
+            )
+          )
+        )
+      : [];
+    const deletedProjectMeta: Record<string, OfflineDeletedProjectMeta> = {};
+    if (parsed.deletedProjectMeta && typeof parsed.deletedProjectMeta === 'object') {
+      for (const [k, v] of Object.entries(parsed.deletedProjectMeta)) {
+        if (v && typeof v === 'object' && typeof v.name === 'string') {
+          deletedProjectMeta[k] = {
+            name: v.name,
+            color: typeof v.color === 'string' ? v.color : '#6366f1',
+            cardCount: typeof v.cardCount === 'number' ? v.cardCount : 0,
+            deletedAt: typeof v.deletedAt === 'string' ? v.deletedAt : new Date().toISOString(),
+          };
+        }
+      }
+    }
+    const baselineUpdatedAt: Record<string, string> = {};
+    if (parsed.baselineUpdatedAt && typeof parsed.baselineUpdatedAt === 'object') {
+      for (const [k, v] of Object.entries(parsed.baselineUpdatedAt)) {
+        if (typeof v === 'string' && v.trim()) {
+          baselineUpdatedAt[k] = v;
+        }
+      }
+    }
+
     return {
       version: 1,
       provider,
-      dirtyProjectIds: Array.isArray(parsed.dirtyProjectIds)
-        ? Array.from(new Set(parsed.dirtyProjectIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
-        : [],
-      deletedProjectIds: Array.isArray(parsed.deletedProjectIds)
-        ? Array.from(new Set(parsed.deletedProjectIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
-        : [],
+      dirtyProjectIds,
+      deletedProjectIds,
+      deletedProjectMeta,
+      baselineUpdatedAt,
       workspacesDirty: Boolean(parsed.workspacesDirty),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
     };
@@ -53,6 +106,8 @@ export function writeOfflineSyncQueue(queue: {
   provider: StorageProviderType;
   dirtyProjectIds: Iterable<string>;
   deletedProjectIds: Iterable<string>;
+  deletedProjectMeta?: Record<string, OfflineDeletedProjectMeta>;
+  baselineUpdatedAt?: Record<string, string>;
   workspacesDirty: boolean;
 }): number {
   const dirty = Array.from(new Set(queue.dirtyProjectIds)).filter(Boolean);
@@ -66,11 +121,27 @@ export function writeOfflineSyncQueue(queue: {
       window.localStorage.removeItem(OFFLINE_QUEUE_KEY);
       return 0;
     }
+    const deletedSet = new Set(deleted);
+    const activeSet = new Set([...dirty, ...deleted]);
+    const cleanDeletedMeta: Record<string, OfflineDeletedProjectMeta> = {};
+    if (queue.deletedProjectMeta) {
+      for (const [id, meta] of Object.entries(queue.deletedProjectMeta)) {
+        if (deletedSet.has(id)) cleanDeletedMeta[id] = meta;
+      }
+    }
+    const cleanBaseline: Record<string, string> = {};
+    if (queue.baselineUpdatedAt) {
+      for (const [id, ts] of Object.entries(queue.baselineUpdatedAt)) {
+        if (activeSet.has(id) && ts) cleanBaseline[id] = ts;
+      }
+    }
     const payload: OfflineSyncQueueState = {
       version: 1,
       provider: queue.provider,
       dirtyProjectIds: dirty,
       deletedProjectIds: deleted,
+      deletedProjectMeta: cleanDeletedMeta,
+      baselineUpdatedAt: cleanBaseline,
       workspacesDirty: queue.workspacesDirty,
       updatedAt: new Date().toISOString(),
     };

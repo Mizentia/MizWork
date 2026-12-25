@@ -43,6 +43,7 @@ const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: string }
       { keys: ['Ctrl / ⌘', 'K'], label: 'Open Command Palette (Jump & Actions)' },
       { keys: ['Ctrl / ⌘', 'B'], label: 'Hide / Show Sidebar (also \\)' },
       { keys: ['F'], label: 'Toggle Fullscreen mode' },
+      { keys: ['P'], label: 'Toggle View-Only ↔ Edit mode (lock cards)' },
       { keys: ['V'], label: 'Switch Diagram ↔ Board view' },
       { keys: ['T'], label: 'Toggle Dark / Light theme' },
       { keys: ['/'], label: 'Focus filter search bar' },

@@ -404,6 +404,11 @@ export const BN_EXACT_PHRASES: Record<string, string> = {
   'Collapse All Cards to Default Size': 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনুন',
   'Show all': 'বিস্তারিত দেখুন',
   'Default size': 'সংক্ষিপ্ত করুন',
+  'Toggle View-Only ↔ Edit mode (lock cards)': 'ভিউ মোড ↔ এডিট মোড পরিবর্তন (কার্ড লক থাকবে)',
+  'View Mode': 'ভিউ মোড',
+  'Edit Mode': 'এডিট মোড',
+  'Switch to View-Only Mode (Lock Cards)': 'ভিউ মোড চালু করুন (কার্ড লক থাকবে)',
+  'Switch to Edit Mode': 'এডিট মোডে ফিরে যান',
 };
 
 /**

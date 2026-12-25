@@ -120,6 +120,7 @@ export function TopBar({
   const activeWorkspaceId = useWorkflowStore((s) => s.activeWorkspaceId);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
   const sidebarCollapsed = useWorkflowStore((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useWorkflowStore((s) => s.toggleSidebarCollapsed);
   const viewMode = useWorkflowStore((s) => s.viewMode);
@@ -185,7 +186,7 @@ export function TopBar({
     priorityFilter !== 'all' ||
     cardTypeFilter !== 'all';
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
   const isShared = Boolean(sharedSession);
   const canUndoRedo = perms.allowEditCards || perms.allowInteractiveCheck || perms.allowDragAndDrop;
   const showTransferMenu =

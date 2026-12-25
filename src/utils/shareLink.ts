@@ -49,6 +49,18 @@ export const FULL_LOCAL_PERMISSIONS: SharePermissions = {
   showProgressStats: true,
 };
 
+export const VIEW_ONLY_LOCAL_PERMISSIONS: SharePermissions = {
+  ...FULL_LOCAL_PERMISSIONS,
+  role: 'viewer',
+  allowEditCards: false,
+  allowInteractiveCheck: false,
+  allowDragAndDrop: false,
+  allowInspectDetails: true,
+  allowExpandedCards: true,
+  allowPanAndZoom: true,
+  allowLiveWriteBack: false,
+};
+
 export const ROLE_PRESET_PERMISSIONS: Record<
   Exclude<ShareRolePreset, 'custom'>,
   SharePermissions
@@ -152,8 +164,12 @@ export function detectRolePreset(perms: SharePermissions): ShareRolePreset {
   return 'custom';
 }
 
-export function getEffectivePermissions(sharedSession: ActiveShareSession | null): SharePermissions {
-  return sharedSession ? sharedSession.permissions : FULL_LOCAL_PERMISSIONS;
+export function getEffectivePermissions(
+  sharedSession: ActiveShareSession | null,
+  viewOnlyMode = false
+): SharePermissions {
+  if (sharedSession) return sharedSession.permissions;
+  return viewOnlyMode ? VIEW_ONLY_LOCAL_PERMISSIONS : FULL_LOCAL_PERMISSIONS;
 }
 
 export function isShareHash(hash: string): boolean {

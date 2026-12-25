@@ -64,6 +64,7 @@ const LEVEL_BADGE_STYLE = {
 function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNode>) {
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
   const expandAllCards = useWorkflowStore((s) => s.expandAllCards);
   const cardExpandOverride = useWorkflowStore((s) => s.expandedCardIds[id]);
   const toggleCardExpanded = useWorkflowStore((s) => s.toggleCardExpanded);
@@ -73,7 +74,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
   const updateCardData = useWorkflowStore((s) => s.updateCardData);
   const progressCtx = useContext(WorkflowProgressContext);
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
   const canInteractive = perms.allowEditCards || perms.allowInteractiveCheck;
   const canExpandCards = !sharedSession || Boolean(perms.allowExpandedCards);
   const isExpanded =

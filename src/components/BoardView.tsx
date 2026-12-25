@@ -19,9 +19,11 @@ import {
   ChevronsUpDown,
   Clock,
   ExternalLink,
+  Eye,
   GripHorizontal,
   GripVertical,
   Link2,
+  Pencil,
   Pin,
   Plus,
   Target,
@@ -100,11 +102,14 @@ export function BoardView() {
   const setStatusFilter = useWorkflowStore((s) => s.setStatusFilter);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
+  const toggleViewOnlyMode = useWorkflowStore((s) => s.toggleViewOnlyMode);
   const expandAllCards = useWorkflowStore((s) => s.expandAllCards);
   const expandedCardIds = useWorkflowStore((s) => s.expandedCardIds);
   const toggleExpandAllCards = useWorkflowStore((s) => s.toggleExpandAllCards);
   const toggleCardExpanded = useWorkflowStore((s) => s.toggleCardExpanded);
   const toggleSubtask = useWorkflowStore((s) => s.toggleSubtask);
+  const addToast = useWorkflowStore((s) => s.addToast);
   const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const hoverSelectNode = useWorkflowStore((s) => s.hoverSelectNode);
@@ -141,7 +146,8 @@ export function BoardView() {
     [projects, activeProjectId]
   );
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
+  const isShared = Boolean(sharedSession);
   const canInspect = perms.allowInspectDetails || perms.allowEditCards;
   const canInteractive = perms.allowEditCards || perms.allowInteractiveCheck;
   const canReorder = perms.allowDragAndDrop;
@@ -788,38 +794,86 @@ export function BoardView() {
             )}
           </div>
 
-          {canExpandCards && (
-            <button
-              type="button"
-              onClick={toggleExpandAllCards}
-              title={
-                expandAllCards
-                  ? language === 'bn'
-                    ? 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনুন'
-                    : 'Return all cards to default compact size'
-                  : language === 'bn'
-                  ? 'সব কার্ড এক্সপ্যান্ড করে সম্পূর্ণ তথ্য দেখুন'
-                  : 'Expand all cards to full height showing all details'
-              }
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition ${
-                expandAllCards
-                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-700/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/70'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300'
-              }`}
-            >
-              {expandAllCards ? (
-                <>
-                  <ChevronsDownUp className="h-3.5 w-3.5" />
-                  <span>{language === 'bn' ? 'ডিফল্ট সাইজ' : 'Default Size'}</span>
-                </>
-              ) : (
-                <>
-                  <ChevronsUpDown className="h-3.5 w-3.5" />
-                  <span>{language === 'bn' ? 'সব কার্ড বিস্তারিত' : 'Expand All Cards'}</span>
-                </>
-              )}
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {!isShared && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextViewOnly = !viewOnlyMode;
+                  toggleViewOnlyMode();
+                  addToast({
+                    message: nextViewOnly
+                      ? language === 'bn'
+                        ? 'ভিউ মোড চালু হয়েছে — কার্ড লক করা আছে (এডিট করতে P চাপুন)'
+                        : 'View-Only Mode enabled — cards locked against accidental moves (P)'
+                      : language === 'bn'
+                      ? 'এডিট মোড চালু হয়েছে (ভিউ মোডে যেতে P চাপুন)'
+                      : 'Edit Mode enabled (press P for View-Only Mode)',
+                    type: 'info',
+                  });
+                }}
+                title={
+                  viewOnlyMode
+                    ? language === 'bn'
+                      ? 'ভিউ মোড চালু আছে — এডিট মোডে ফিরতে ক্লিক করুন বা (P) চাপুন'
+                      : 'View-Only Mode ON — click or press (P) to return to Edit Mode'
+                    : language === 'bn'
+                    ? 'ভিউ মোডে যান — কার্ড নড়বে না, সহজে স্ক্রল করা যাবে (P)'
+                    : 'Switch to View-Only Mode — prevents accidental card moves (P)'
+                }
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  viewOnlyMode
+                    ? 'border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-700/80 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/70'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300'
+                }`}
+              >
+                {viewOnlyMode ? (
+                  <>
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>{language === 'bn' ? 'এডিট মোড' : 'Edit Mode'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>{language === 'bn' ? 'ভিউ মোড' : 'View Mode'}</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {canExpandCards && (
+              <button
+                type="button"
+                onClick={toggleExpandAllCards}
+                title={
+                  expandAllCards
+                    ? language === 'bn'
+                      ? 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনুন'
+                      : 'Return all cards to default compact size'
+                    : language === 'bn'
+                    ? 'সব কার্ড এক্সপ্যান্ড করে সম্পূর্ণ তথ্য দেখুন'
+                    : 'Expand all cards to full height showing all details'
+                }
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  expandAllCards
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-700/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/70'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300'
+                }`}
+              >
+                {expandAllCards ? (
+                  <>
+                    <ChevronsDownUp className="h-3.5 w-3.5" />
+                    <span>{language === 'bn' ? 'ডিফল্ট সাইজ' : 'Default Size'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronsUpDown className="h-3.5 w-3.5" />
+                    <span>{language === 'bn' ? 'সব কার্ড বিস্তারিত' : 'Expand All Cards'}</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

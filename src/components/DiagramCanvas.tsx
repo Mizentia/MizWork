@@ -41,9 +41,11 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Columns3,
+  Eye,
   Magnet,
   Map as MapIcon,
   Maximize2,
+  Pencil,
   Plus,
   Rows3,
   ShieldCheck,
@@ -132,6 +134,8 @@ export function DiagramCanvas() {
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
+  const toggleViewOnlyMode = useWorkflowStore((s) => s.toggleViewOnlyMode);
   const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
   const storeDragBoundedIds = useWorkflowStore((s) => s.dragBoundedIds);
   const storeDragBlockedIds = useWorkflowStore((s) => s.dragBlockedIds);
@@ -189,8 +193,9 @@ export function DiagramCanvas() {
     [projects, activeProjectId]
   );
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
   const isShared = Boolean(sharedSession);
+  const isLocalViewOnly = !isShared && viewOnlyMode;
   const canInspect = perms.allowInspectDetails || perms.allowEditCards;
   const canExpandCards = !isShared || Boolean(perms.allowExpandedCards);
 
@@ -1729,7 +1734,11 @@ export function DiagramCanvas() {
           (!isShared || canInspect) && (
           <Panel position="bottom-center" className="!mb-3 hidden lg:block">
             <div className="pointer-events-none rounded-full border border-slate-200/70 bg-white/75 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-xs backdrop-blur-sm dark:border-slate-800/80 dark:bg-slate-900/75 dark:text-slate-400">
-              {perms.allowEditCards
+              {isLocalViewOnly
+                ? language === 'bn'
+                  ? 'ভিউ মোড চালু · কার্ড লক করা আছে · এডিট মোডে ফিরতে P চাপুন'
+                  : 'View-Only Mode · Cards locked against accidental moves · Press P to edit'
+                : perms.allowEditCards
                 ? language === 'bn'
                   ? 'হোভার করে সিলেক্ট · ক্লিক করে এডিট · অ্যারো দিয়ে কার্ড ও লাইন নেভিগেট করুন'
                   : 'Hover to select · Click to edit · Arrows navigate cards & lines'
@@ -1807,6 +1816,57 @@ export function DiagramCanvas() {
                     <span className="hidden sm:inline">
                       {language === 'bn' ? 'ফিট ভিউ' : 'Fit View'}
                     </span>
+                  )}
+                </button>
+              )}
+
+              {!isShared && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextViewOnly = !viewOnlyMode;
+                    toggleViewOnlyMode();
+                    addToast({
+                      message: nextViewOnly
+                        ? language === 'bn'
+                          ? 'ভিউ মোড চালু হয়েছে — কার্ড লক করা আছে (এডিট করতে P চাপুন)'
+                          : 'View-Only Mode enabled — cards locked against accidental moves (P)'
+                        : language === 'bn'
+                        ? 'এডিট মোড চালু হয়েছে (ভিউ মোডে যেতে P চাপুন)'
+                        : 'Edit Mode enabled (press P for View-Only Mode)',
+                      type: 'info',
+                    });
+                  }}
+                  title={
+                    viewOnlyMode
+                      ? language === 'bn'
+                        ? 'ভিউ মোড চালু আছে — এডিট মোডে ফিরতে ক্লিক করুন বা (P) চাপুন'
+                        : 'View-Only Mode ON — click or press (P) to return to Edit Mode'
+                      : language === 'bn'
+                      ? 'ভিউ মোডে যান — কার্ড নড়বে না, সহজে স্ক্রল ও জুম করা যাবে (P)'
+                      : 'Switch to View-Only Mode — prevents accidental card moves (P)'
+                  }
+                  aria-label={viewOnlyMode ? 'Switch to Edit Mode (P)' : 'Switch to View-Only Mode (P)'}
+                  className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
+                    viewOnlyMode
+                      ? 'bg-sky-100 text-sky-700 ring-1 ring-sky-300/80 hover:bg-sky-200/80 dark:bg-sky-950/75 dark:text-sky-300 dark:ring-sky-700/70 dark:hover:bg-sky-900/70'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {viewOnlyMode ? (
+                    <>
+                      <Pencil className="h-3.5 w-3.5 shrink-0" />
+                      <span className="whitespace-nowrap">
+                        {language === 'bn' ? 'এডিট মোড' : 'Edit Mode'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden md:inline whitespace-nowrap">
+                        {language === 'bn' ? 'ভিউ মোড' : 'View Mode'}
+                      </span>
+                    </>
                   )}
                 </button>
               )}

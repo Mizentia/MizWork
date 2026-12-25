@@ -59,7 +59,12 @@ import {
   isValidDirectionalConnection,
   normalizeImportedProject,
 } from '../utils/projectValidation';
-import { clampDefaultView, FULL_LOCAL_PERMISSIONS, getEffectivePermissions } from '../utils/shareLink';
+import {
+  clampDefaultView,
+  FULL_LOCAL_PERMISSIONS,
+  getEffectivePermissions,
+  VIEW_ONLY_LOCAL_PERMISSIONS,
+} from '../utils/shareLink';
 import { computeSmartEdgeRoutes } from '../utils/smartEdgeRouter';
 
 const uid = (prefix: string) =>
@@ -99,6 +104,7 @@ type PersistedWorkflowState = Pick<
   | 'showMiniMap'
   | 'preventOverlap'
   | 'expandAllCards'
+  | 'viewOnlyMode'
   | 'sidebarCollapsed'
   | 'selectedNodeId'
   | 'selectedEdgeId'
@@ -269,6 +275,7 @@ interface WorkflowState {
   preventOverlap: boolean;
   expandAllCards: boolean;
   expandedCardIds: Record<string, boolean>;
+  viewOnlyMode: boolean;
   sidebarCollapsed: boolean;
   clipboardCard: WorkflowNode | null;
   lastCreatedCardType: CardType;
@@ -390,6 +397,8 @@ interface WorkflowState {
   setExpandAllCards: (expanded: boolean) => void;
   toggleCardExpanded: (nodeId: string) => void;
   resetExpandedCards: () => void;
+  toggleViewOnlyMode: () => void;
+  setViewOnlyMode: (viewOnly: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setSearchQuery: (q: string) => void;
@@ -428,6 +437,14 @@ interface WorkflowState {
   ) => void;
   saveCloudProjectAsLocal: (projectId: string) => string | null;
   saveCloudWorkspaceAsLocal: (workspaceId: string) => string | null;
+  restoreCloudProjectsFromRemote: (
+    targetProjectIds: string[],
+    remoteProjects: Project[],
+    options?: {
+      remoteWorkspaces?: Workspace[];
+      provider?: 'supabase' | 'firebase' | 'gdrive' | 'custom_api';
+    }
+  ) => { restored: number; removed: number };
   setLanguage: (language: 'en' | 'bn') => void;
   toggleLanguage: () => void;
   updateLiveSharedSession: (update: {
@@ -474,6 +491,9 @@ export const useWorkflowStore = create<WorkflowState>()(
             importMode: 'none' as const,
             allowLiveWriteBack: false,
           };
+        }
+        if (s.viewOnlyMode) {
+          return VIEW_ONLY_LOCAL_PERMISSIONS;
         }
         return FULL_LOCAL_PERMISSIONS;
       };
@@ -540,6 +560,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         preventOverlap: true,
         expandAllCards: false,
         expandedCardIds: {},
+        viewOnlyMode: false,
         sidebarCollapsed: false,
         clipboardCard: null,
         lastCreatedCardType: 'task',
@@ -648,6 +669,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             preventOverlap: typeof state.preventOverlap === 'boolean' ? state.preventOverlap : true,
             expandAllCards: typeof state.expandAllCards === 'boolean' ? state.expandAllCards : false,
             expandedCardIds: {},
+            viewOnlyMode: typeof state.viewOnlyMode === 'boolean' ? state.viewOnlyMode : false,
             sidebarCollapsed: typeof state.sidebarCollapsed === 'boolean' ? state.sidebarCollapsed : false,
           });
         },
@@ -2932,6 +2954,20 @@ export const useWorkflowStore = create<WorkflowState>()(
           set({ expandedCardIds: nextMap });
         },
         resetExpandedCards: () => set({ expandAllCards: false, expandedCardIds: {} }),
+        toggleViewOnlyMode: () => {
+          if (get().sharedSession) return;
+          set((s) => ({
+            viewOnlyMode: !s.viewOnlyMode,
+            ...(!s.viewOnlyMode ? { createCardModal: null } : {}),
+          }));
+        },
+        setViewOnlyMode: (viewOnlyMode) => {
+          if (get().sharedSession) return;
+          set({
+            viewOnlyMode,
+            ...(viewOnlyMode ? { createCardModal: null } : {}),
+          });
+        },
         toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
         setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
         setSearchQuery: (q) => set({ searchQuery: q }),
@@ -3388,6 +3424,108 @@ export const useWorkflowStore = create<WorkflowState>()(
           return localWs.name;
         },
 
+        restoreCloudProjectsFromRemote: (targetProjectIds, remoteProjects, options) => {
+          const state = get();
+          if (state.sharedSession || targetProjectIds.length === 0) {
+            return { restored: 0, removed: 0 };
+          }
+          const targetSet = new Set(targetProjectIds);
+          const provider = options?.provider;
+          const remoteById = new Map<string, Project>();
+          for (const rp of remoteProjects) {
+            if (rp && typeof rp.id === 'string' && rp.id.trim()) {
+              remoteById.set(rp.id.trim(), rp);
+            }
+          }
+
+          // Ensure any workspace referenced by restored cloud projects exists
+          const wsMap = new Map(state.workspaces.map((w) => [w.id, w]));
+          for (const rw of options?.remoteWorkspaces ?? []) {
+            if (rw && typeof rw.id === 'string' && rw.id.trim() && !wsMap.has(rw.id)) {
+              wsMap.set(rw.id, {
+                ...rw,
+                syncOrigin: 'cloud',
+                ...(provider ? { syncProvider: provider } : {}),
+              });
+            }
+          }
+          const nextWorkspaces = Array.from(wsMap.values());
+          const validWsIds = new Set(nextWorkspaces.map((w) => w.id));
+          const fallbackWsId = validWsIds.has(state.activeWorkspaceId)
+            ? state.activeWorkspaceId
+            : nextWorkspaces[0]?.id ?? INITIAL_WORKSPACES[0].id;
+
+          let restored = 0;
+          let removed = 0;
+          const handledIds = new Set<string>();
+
+          // 1. Update existing cloud projects in targetSet (NEVER touch non-target or local-only projects!)
+          const nextProjects: Project[] = [];
+          for (const proj of state.projects) {
+            if (!targetSet.has(proj.id)) {
+              nextProjects.push(proj);
+              continue;
+            }
+            handledIds.add(proj.id);
+            const remote = remoteById.get(proj.id);
+            if (remote) {
+              const resolvedWsId = validWsIds.has(remote.workspaceId)
+                ? remote.workspaceId
+                : fallbackWsId;
+              nextProjects.push({
+                ...remote,
+                workspaceId: resolvedWsId,
+                syncOrigin: 'cloud',
+                ...(provider ? { syncProvider: provider } : {}),
+              });
+              restored += 1;
+            } else if (proj.syncOrigin === 'cloud') {
+              // No longer exists on cloud -> remove stale offline cloud copy
+              removed += 1;
+            } else {
+              // Safety net: never drop a local-only project
+              nextProjects.push(proj);
+            }
+          }
+
+          // 2. Re-add cloud projects that were deleted locally while offline
+          for (const targetId of targetSet) {
+            if (handledIds.has(targetId)) continue;
+            const remote = remoteById.get(targetId);
+            if (!remote) continue;
+            const resolvedWsId = validWsIds.has(remote.workspaceId)
+              ? remote.workspaceId
+              : fallbackWsId;
+            nextProjects.push({
+              ...remote,
+              workspaceId: resolvedWsId,
+              syncOrigin: 'cloud',
+              ...(provider ? { syncProvider: provider } : {}),
+            });
+            restored += 1;
+          }
+
+          const activeStillExists = nextProjects.some((p) => p.id === state.activeProjectId);
+          const nextActiveProjectId = activeStillExists
+            ? state.activeProjectId
+            : nextProjects.find((p) => p.workspaceId === state.activeWorkspaceId)?.id ??
+              nextProjects[0]?.id ??
+              '';
+          const activeProjObj = nextProjects.find((p) => p.id === nextActiveProjectId);
+
+          lastTextEdit = null;
+          set({
+            workspaces: nextWorkspaces,
+            projects: nextProjects,
+            activeWorkspaceId: activeProjObj?.workspaceId ?? state.activeWorkspaceId,
+            activeProjectId: nextActiveProjectId,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            inspectorOpen: false,
+          });
+          return { restored, removed };
+        },
+
         mergeCloudProjects: (remoteProjects, options) => {
           const state = get();
           const remoteWorkspaces = options?.remoteWorkspaces ?? [];
@@ -3712,6 +3850,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         showMiniMap: state.showMiniMap,
         preventOverlap: state.preventOverlap,
         expandAllCards: state.expandAllCards,
+        viewOnlyMode: state.viewOnlyMode,
         sidebarCollapsed: state.sidebarCollapsed,
         selectedNodeId: state.selectedNodeId,
         selectedEdgeId: state.selectedEdgeId,

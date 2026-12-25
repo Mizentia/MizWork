@@ -4,6 +4,7 @@ import {
   ChevronsUpDown,
   Columns3,
   Database,
+  Eye,
   FileCode2,
   FileJson,
   FolderKanban,
@@ -15,6 +16,7 @@ import {
   Moon,
   Network,
   PanelLeft,
+  Pencil,
   Radio,
   Redo2,
   Rows3,
@@ -82,6 +84,8 @@ export function CommandPalette({
   const projects = useWorkflowStore((s) => s.projects);
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
+  const toggleViewOnlyMode = useWorkflowStore((s) => s.toggleViewOnlyMode);
   const viewMode = useWorkflowStore((s) => s.viewMode);
   const darkMode = useWorkflowStore((s) => s.darkMode);
   const sidebarCollapsed = useWorkflowStore((s) => s.sidebarCollapsed);
@@ -116,7 +120,7 @@ export function CommandPalette({
     [projects, activeProjectId]
   );
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
   const isShared = Boolean(sharedSession);
   const canInspect = perms.allowInspectDetails || perms.allowEditCards;
   const canExpandCards = !isShared || Boolean(perms.allowExpandedCards);
@@ -167,6 +171,28 @@ export function CommandPalette({
               shortcut: 'Ctrl+B',
               Icon: PanelLeft,
               run: () => onToggleSidebar(),
+            },
+          ]
+        : []),
+      ...(!isShared
+        ? [
+            {
+              id: 'act-toggle-view-only-mode',
+              group: 'Workspace & View',
+              label: viewOnlyMode
+                ? language === 'bn'
+                  ? 'এডিট মোডে ফিরে যান'
+                  : 'Switch to Edit Mode'
+                : language === 'bn'
+                ? 'ভিউ মোড চালু করুন (কার্ড লক থাকবে)'
+                : 'Switch to View-Only Mode (Lock Cards)',
+              subtitle:
+                language === 'bn'
+                  ? 'অসাবধানতাবশত কার্ড নড়াচড়া ও অপ্রয়োজনীয় সিঙ্ক বন্ধ রাখে'
+                  : 'Prevents accidental card drags while panning or zooming',
+              shortcut: 'P',
+              Icon: viewOnlyMode ? Pencil : Eye,
+              run: () => toggleViewOnlyMode(),
             },
           ]
         : []),
@@ -434,6 +460,8 @@ export function CommandPalette({
     preventOverlap,
     expandAllCards,
     toggleExpandAllCards,
+    viewOnlyMode,
+    toggleViewOnlyMode,
     openCreateCardModal,
     onOpenShare,
     onOpenStorageSettings,

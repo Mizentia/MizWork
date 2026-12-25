@@ -131,6 +131,7 @@ function SmartWorkflowEdgeComponent({
   const progressCtx = useContext(WorkflowProgressContext);
   const animationsActive = useAnimationStore((s) => s.animationsActive);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
   const { t, n } = useT();
   const route = routeMap.get(id);
   const rawUid = useId().replace(/:/g, '');
@@ -138,7 +139,7 @@ function SmartWorkflowEdgeComponent({
   const arrowMarkerId = `mw-edge-arrow-${rawUid}`;
   const progressPathRef = useRef<SVGPathElement>(null);
   const [frontierPt, setFrontierPt] = useState<{ x: number; y: number } | null>(null);
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
   const canInspectEdge = perms.allowInspectDetails || perms.allowEditCards;
   const hideTightArrow = shouldHideEdgeArrowhead(
     sourceX,

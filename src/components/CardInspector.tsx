@@ -44,6 +44,7 @@ export function CardInspector() {
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
   const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
   const focusTitleTick = useWorkflowStore((s) => s.focusTitleTick);
   const lastFocusTickRef = useRef(focusTitleTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
@@ -63,7 +64,7 @@ export function CardInspector() {
   const [connectTargetId, setConnectTargetId] = useState('');
   const [connectLabel, setConnectLabel] = useState('');
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId),

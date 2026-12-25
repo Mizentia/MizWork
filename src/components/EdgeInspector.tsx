@@ -36,6 +36,7 @@ export function EdgeInspector() {
   const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
   const focusTitleTick = useWorkflowStore((s) => s.focusTitleTick);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
   const setSelectedEdgeId = useWorkflowStore((s) => s.setSelectedEdgeId);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const updateEdge = useWorkflowStore((s) => s.updateEdge);
@@ -44,7 +45,7 @@ export function EdgeInspector() {
   const undo = useWorkflowStore((s) => s.undo);
   const addToast = useWorkflowStore((s) => s.addToast);
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId),

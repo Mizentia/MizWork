@@ -38,6 +38,10 @@ import { StorageSettingsModal } from './components/StorageSettingsModal';
 import { AccountLoginModal, type AccountModalTab } from './components/AccountLoginModal';
 import { AppLockOverlay } from './components/AppLockOverlay';
 import {
+  OfflineSyncConfirmModal,
+  type OfflineCloudDiffItem,
+} from './components/OfflineSyncConfirmModal';
+import {
   isOnboardingCompleted,
   WelcomeOnboardingModal,
 } from './components/WelcomeOnboardingModal';
@@ -59,6 +63,7 @@ import {
   isNavigatorOnline,
   readOfflineSyncQueue,
   writeOfflineSyncQueue,
+  type OfflineDeletedProjectMeta,
 } from './storage/offlineSyncQueue';
 import {
   formatProviderError,
@@ -69,7 +74,7 @@ import {
   saveLiveSharedProject,
 } from './storage/storageManager';
 import type { StorageProviderType } from './types/storage';
-import type { TaskStatus } from './types/workflow';
+import type { Project, TaskStatus, Workspace } from './types/workflow';
 import { isAppLockedRightNow } from './utils/appLock';
 import { sha256Hex } from './utils/crypto';
 import {
@@ -155,13 +160,39 @@ export default function App() {
   const suppressOwnerSyncRef = useRef(false);
   const suppressVisitorWriteRef = useRef(false);
   const visitorDirtyUntilRef = useRef(0);
-  const syncedProjectsMetaRef = useRef<Map<string, { updatedAt: string; syncOrigin?: 'local' | 'cloud' }>>(
-    new Map()
-  );
+  const syncedProjectsMetaRef = useRef<
+    Map<
+      string,
+      {
+        updatedAt: string;
+        syncOrigin?: 'local' | 'cloud';
+        name: string;
+        color: string;
+        cardCount: number;
+      }
+    >
+  >(new Map());
   const syncBaselineReadyRef = useRef(false);
+  // Online live-sync queue (used only while online)
   const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
   const deletedProjectIdsRef = useRef<Set<string>>(new Set());
   const workspacesDirtyRef = useRef(false);
+  // Persistent offline cloud-only confirmation queue (NEVER includes local-only projects)
+  const offlineCloudDirtyIdsRef = useRef<Set<string>>(new Set());
+  const offlineCloudDeletedIdsRef = useRef<Set<string>>(new Set());
+  const offlineCloudDeletedMetaRef = useRef<Record<string, OfflineDeletedProjectMeta>>({});
+  const offlineCloudBaselineRef = useRef<Record<string, string>>({});
+  const offlineCloudWorkspacesDirtyRef = useRef(false);
+  const offlineReviewRunningRef = useRef(false);
+  const offlinePromptOpenRef = useRef(false);
+  const [offlineSyncPrompt, setOfflineSyncPrompt] = useState<{
+    items: OfflineCloudDiffItem[];
+    workspacesDirty: boolean;
+    remoteProjects: Project[];
+    remoteWorkspaces: Workspace[];
+    provider: Exclude<StorageProviderType, 'local'>;
+  } | null>(null);
+  const [offlineSyncBusy, setOfflineSyncBusy] = useState<'sync' | 'discard' | null>(null);
   const ownerFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ownerFlushingRef = useRef(false);
   const ownerPullingRef = useRef(false);
@@ -178,6 +209,8 @@ export default function App() {
   const activeProjectId = useWorkflowStore((s) => s.activeProjectId);
   const projects = useWorkflowStore((s) => s.projects);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const viewOnlyMode = useWorkflowStore((s) => s.viewOnlyMode);
+  const toggleViewOnlyMode = useWorkflowStore((s) => s.toggleViewOnlyMode);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const selectedEdgeId = useWorkflowStore((s) => s.selectedEdgeId);
   const inspectorOpen = useWorkflowStore((s) => s.inspectorOpen);
@@ -232,8 +265,12 @@ export default function App() {
   const upsertSharedBookmark = useSharedBookmarksStore((s) => s.upsertFromSession);
   const markSharedBookmarkStatus = useSharedBookmarksStore((s) => s.markStatusByHash);
 
-  const perms = getEffectivePermissions(sharedSession);
+  const perms = getEffectivePermissions(sharedSession, viewOnlyMode);
   const isShared = Boolean(sharedSession);
+
+  useEffect(() => {
+    offlinePromptOpenRef.current = Boolean(offlineSyncPrompt);
+  }, [offlineSyncPrompt]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId),
@@ -249,9 +286,11 @@ export default function App() {
     const prov = useStorageStore.getState().provider;
     const count = writeOfflineSyncQueue({
       provider: prov,
-      dirtyProjectIds: dirtyProjectIdsRef.current,
-      deletedProjectIds: deletedProjectIdsRef.current,
-      workspacesDirty: workspacesDirtyRef.current,
+      dirtyProjectIds: offlineCloudDirtyIdsRef.current,
+      deletedProjectIds: offlineCloudDeletedIdsRef.current,
+      deletedProjectMeta: offlineCloudDeletedMetaRef.current,
+      baselineUpdatedAt: offlineCloudBaselineRef.current,
+      workspacesDirty: offlineCloudWorkspacesDirtyRef.current,
     });
     setPendingOfflineCount(count);
     return count;
@@ -276,6 +315,7 @@ export default function App() {
         storageModalOpen ||
         accountModalOpen ||
         sidebarOpen ||
+        Boolean(offlineSyncPrompt) ||
         shareBootState.status !== 'idle' ||
         deviceBootState.status !== 'idle'
     );
@@ -291,6 +331,7 @@ export default function App() {
     storageModalOpen,
     accountModalOpen,
     sidebarOpen,
+    offlineSyncPrompt,
     shareBootState.status,
     deviceBootState.status,
   ]);
@@ -304,9 +345,24 @@ export default function App() {
 
   const refreshOwnerSyncBaseline = useCallback(() => {
     const state = useWorkflowStore.getState();
-    const nextMap = new Map<string, { updatedAt: string; syncOrigin?: 'local' | 'cloud' }>();
+    const nextMap = new Map<
+      string,
+      {
+        updatedAt: string;
+        syncOrigin?: 'local' | 'cloud';
+        name: string;
+        color: string;
+        cardCount: number;
+      }
+    >();
     for (const p of state.projects) {
-      nextMap.set(p.id, { updatedAt: p.updatedAt, syncOrigin: p.syncOrigin });
+      nextMap.set(p.id, {
+        updatedAt: p.updatedAt,
+        syncOrigin: p.syncOrigin,
+        name: p.name,
+        color: p.color,
+        cardCount: p.nodes.length,
+      });
     }
     syncedProjectsMetaRef.current = nextMap;
     prevWorkspacesSignatureRef.current = JSON.stringify(
@@ -864,10 +920,284 @@ export default function App() {
     addToast,
   ]);
 
-  // Bulletproof Offline-First Owner Auto-Push Flush (persistent localStorage queue — survives offline reloads!)
+  const clearOfflineCloudQueueRefs = useCallback(() => {
+    offlineCloudDirtyIdsRef.current.clear();
+    offlineCloudDeletedIdsRef.current.clear();
+    offlineCloudDeletedMetaRef.current = {};
+    offlineCloudBaselineRef.current = {};
+    offlineCloudWorkspacesDirtyRef.current = false;
+    clearOfflineSyncQueue();
+    setPendingOfflineCount(0);
+  }, [setPendingOfflineCount]);
+
+  // Check cloud storage for mismatches on offline-modified CLOUD projects and ask user to confirm or discard
+  const prepareOfflineCloudReview = useCallback(async () => {
+    if (offlineReviewRunningRef.current || offlinePromptOpenRef.current) return;
+    if (!isNavigatorOnline()) return;
+    if (useWorkflowStore.getState().sharedSession) return;
+
+    const latestCfg = useStorageStore.getState().getConfig();
+    const latestAdapter = getStorageAdapter(latestCfg.provider);
+    if (
+      latestCfg.provider === 'local' ||
+      !latestAdapter ||
+      !isProviderConfigured(latestCfg)
+    ) {
+      return;
+    }
+
+    const dirtyIds = Array.from(offlineCloudDirtyIdsRef.current);
+    const deletedIds = Array.from(offlineCloudDeletedIdsRef.current);
+    const wsDirty = offlineCloudWorkspacesDirtyRef.current;
+
+    if (dirtyIds.length === 0 && deletedIds.length === 0 && !wsDirty) {
+      return;
+    }
+
+    offlineReviewRunningRef.current = true;
+    try {
+      const [remoteProjects, remoteWorkspaces] = await Promise.all([
+        latestAdapter.listProjects(latestCfg),
+        latestAdapter.listWorkspaces
+          ? latestAdapter.listWorkspaces(latestCfg).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const remoteById = new Map<string, Project>();
+      for (const rp of remoteProjects) {
+        if (rp && typeof rp.id === 'string' && rp.id.trim()) {
+          remoteById.set(rp.id.trim(), rp);
+        }
+      }
+
+      const wfState = useWorkflowStore.getState();
+      const items: OfflineCloudDiffItem[] = [];
+
+      for (const projId of dirtyIds) {
+        const localProj = wfState.projects.find((p) => p.id === projId);
+        // Only cloud-origin projects belong in this confirmation flow
+        if (!localProj || localProj.syncOrigin !== 'cloud' || localProj.lockedReadOnly) {
+          offlineCloudDirtyIdsRef.current.delete(projId);
+          continue;
+        }
+        const remoteProj = remoteById.get(projId);
+        // Skip only if remote copy already has the exact same timestamp and card count
+        if (
+          remoteProj &&
+          remoteProj.updatedAt === localProj.updatedAt &&
+          remoteProj.nodes.length === localProj.nodes.length
+        ) {
+          offlineCloudDirtyIdsRef.current.delete(projId);
+          continue;
+        }
+        const baselineTs = offlineCloudBaselineRef.current[projId];
+        const cloudAlsoChanged = Boolean(
+          baselineTs && remoteProj?.updatedAt && remoteProj.updatedAt !== baselineTs
+        );
+        items.push({
+          projectId: projId,
+          name: localProj.name,
+          color: localProj.color || '#6366f1',
+          changeType: 'modified',
+          localCardCount: localProj.nodes.length,
+          cloudCardCount: remoteProj ? remoteProj.nodes.length : null,
+          localUpdatedAt: localProj.updatedAt,
+          cloudUpdatedAt: remoteProj?.updatedAt,
+          cloudAlsoChanged,
+        });
+      }
+
+      for (const delId of deletedIds) {
+        const remoteProj = remoteById.get(delId);
+        if (!remoteProj) {
+          // Already gone from cloud too
+          offlineCloudDeletedIdsRef.current.delete(delId);
+          continue;
+        }
+        const meta = offlineCloudDeletedMetaRef.current[delId];
+        items.push({
+          projectId: delId,
+          name: meta?.name || remoteProj.name,
+          color: meta?.color || remoteProj.color || '#6366f1',
+          changeType: 'deleted',
+          localCardCount: 0,
+          cloudCardCount: remoteProj.nodes.length,
+          localUpdatedAt: meta?.deletedAt,
+          cloudUpdatedAt: remoteProj.updatedAt,
+        });
+      }
+
+      persistOwnerQueue();
+
+      if (items.length === 0 && !wsDirty) {
+        clearOfflineCloudQueueRefs();
+        setSyncState('synced', null);
+        return;
+      }
+
+      setOfflineSyncPrompt({
+        items,
+        workspacesDirty: wsDirty,
+        remoteProjects,
+        remoteWorkspaces,
+        provider: latestCfg.provider as Exclude<StorageProviderType, 'local'>,
+      });
+    } catch {
+      // If cloud fetch fails right as connection flickers back, stay queued and retry on next online/focus
+    } finally {
+      offlineReviewRunningRef.current = false;
+    }
+  }, [persistOwnerQueue, clearOfflineCloudQueueRefs, setSyncState]);
+
+  const handleConfirmOfflineCloudSync = useCallback(async () => {
+    const prompt = offlineSyncPrompt;
+    if (!prompt) return;
+
+    const latestCfg = useStorageStore.getState().getConfig();
+    const latestAdapter = getStorageAdapter(latestCfg.provider);
+    if (
+      latestCfg.provider === 'local' ||
+      !latestAdapter ||
+      !isProviderConfigured(latestCfg)
+    ) {
+      setOfflineSyncPrompt(null);
+      return;
+    }
+
+    setOfflineSyncBusy('sync');
+    setSyncState('syncing', null);
+    try {
+      const wfState = useWorkflowStore.getState();
+      const wsById = new Map(wfState.workspaces.map((w) => [w.id, w]));
+      const pushedProjectIds: string[] = [];
+      const pushedWorkspaceIds = new Set<string>();
+
+      for (const item of prompt.items) {
+        if (item.changeType === 'modified') {
+          const proj = wfState.projects.find((p) => p.id === item.projectId);
+          if (!proj || proj.syncOrigin !== 'cloud' || proj.lockedReadOnly) continue;
+          const ws = wsById.get(proj.workspaceId);
+          const enrichedProj = ws
+            ? {
+                ...proj,
+                workspaceMeta: {
+                  id: ws.id,
+                  name: ws.name,
+                  icon: ws.icon,
+                  color: ws.color,
+                  description: ws.description,
+                },
+              }
+            : proj;
+          await latestAdapter.saveProject(latestCfg, enrichedProj);
+          syncedProjectsMetaRef.current.set(proj.id, {
+            updatedAt: proj.updatedAt,
+            syncOrigin: 'cloud',
+            name: proj.name,
+            color: proj.color,
+            cardCount: proj.nodes.length,
+          });
+          pushedProjectIds.push(proj.id);
+          pushedWorkspaceIds.add(proj.workspaceId);
+        } else if (item.changeType === 'deleted') {
+          await latestAdapter.deleteProject(latestCfg, item.projectId);
+          syncedProjectsMetaRef.current.delete(item.projectId);
+        }
+      }
+
+      if (
+        (prompt.workspacesDirty || pushedProjectIds.length > 0 || prompt.items.some((i) => i.changeType === 'deleted')) &&
+        latestAdapter.saveWorkspaces
+      ) {
+        const cloudWorkspaces = useWorkflowStore
+          .getState()
+          .workspaces.filter((w) => w.syncOrigin === 'cloud' || pushedWorkspaceIds.has(w.id));
+        if (cloudWorkspaces.length > 0) {
+          await latestAdapter.saveWorkspaces(latestCfg, cloudWorkspaces);
+        }
+      }
+
+      clearOfflineCloudQueueRefs();
+      handleWithSuppressedSync(() => {
+        if (pushedProjectIds.length > 0) {
+          useWorkflowStore
+            .getState()
+            .markSyncedToCloud(prompt.provider, {
+              projectIds: pushedProjectIds,
+              workspaceIds: Array.from(pushedWorkspaceIds),
+            });
+        }
+      });
+
+      setOfflineSyncPrompt(null);
+      setSyncState('synced', null);
+      const lang = useWorkflowStore.getState().language;
+      addToast({
+        message:
+          lang === 'bn'
+            ? `অফলাইনে পরিবর্তিত ক্লাউড প্রজেক্টগুলো ${PROVIDER_LABELS[prompt.provider]}-এ সিঙ্ক হয়েছে`
+            : `Synced confirmed offline changes to ${PROVIDER_LABELS[prompt.provider]}`,
+        type: 'success',
+      });
+    } catch (err) {
+      const msg = formatProviderError(err, 'Failed to sync offline cloud changes.');
+      setSyncState('error', msg);
+      addToast({ message: msg, type: 'error' });
+    } finally {
+      setOfflineSyncBusy(null);
+    }
+  }, [
+    offlineSyncPrompt,
+    clearOfflineCloudQueueRefs,
+    handleWithSuppressedSync,
+    setSyncState,
+    addToast,
+  ]);
+
+  const handleCancelOfflineCloudSync = useCallback(async () => {
+    const prompt = offlineSyncPrompt;
+    if (!prompt) return;
+
+    setOfflineSyncBusy('discard');
+    try {
+      const targetProjectIds = prompt.items.map((item) => item.projectId);
+      handleWithSuppressedSync(() => {
+        useWorkflowStore.getState().restoreCloudProjectsFromRemote(
+          targetProjectIds,
+          prompt.remoteProjects,
+          {
+            remoteWorkspaces: prompt.remoteWorkspaces,
+            provider: prompt.provider,
+          }
+        );
+      });
+
+      clearOfflineCloudQueueRefs();
+      setOfflineSyncPrompt(null);
+      setSyncState('synced', null);
+      const lang = useWorkflowStore.getState().language;
+      addToast({
+        message:
+          lang === 'bn'
+            ? 'অফলাইন পরিবর্তন বাতিল করে ক্লাউডের মূল ভার্সন ফিরিয়ে আনা হয়েছে (লোকাল প্রজেক্ট অপরিবর্তিত রয়েছে)'
+            : 'Discarded offline cloud edits and restored cloud versions (local projects untouched)',
+        type: 'info',
+      });
+    } finally {
+      setOfflineSyncBusy(null);
+    }
+  }, [
+    offlineSyncPrompt,
+    handleWithSuppressedSync,
+    clearOfflineCloudQueueRefs,
+    setSyncState,
+    addToast,
+  ]);
+
+  // Online Owner Auto-Push Flush (only runs when online; offline cloud edits ALWAYS wait for user confirmation!)
   const flushPendingOwnerChanges = useCallback(
-    async (options?: { notifySynced?: boolean }) => {
-      if (ownerFlushingRef.current) return;
+    async () => {
+      if (ownerFlushingRef.current || offlinePromptOpenRef.current) return;
       if (ownerFlushTimerRef.current !== null) {
         clearTimeout(ownerFlushTimerRef.current);
         ownerFlushTimerRef.current = null;
@@ -890,14 +1220,24 @@ export default function App() {
       const wsDirty = workspacesDirtyRef.current;
       const totalQueued = dirtyIds.length + deleteIds.length + (wsDirty ? 1 : 0);
 
-      if (totalQueued === 0) {
-        clearOfflineSyncQueue();
-        setPendingOfflineCount(0);
-        return;
-      }
+      if (totalQueued === 0) return;
 
-      // If browser is offline, keep changes safely persisted in localStorage queue until internet returns
+      // If browser just went offline, move cloud-origin items into the persistent offline confirmation queue!
       if (!isNavigatorOnline()) {
+        const wfState = useWorkflowStore.getState();
+        for (const id of dirtyIds) {
+          const p = wfState.projects.find((proj) => proj.id === id);
+          if (p && p.syncOrigin === 'cloud' && !p.lockedReadOnly) {
+            offlineCloudDirtyIdsRef.current.add(id);
+          }
+        }
+        for (const id of deleteIds) {
+          offlineCloudDeletedIdsRef.current.add(id);
+        }
+        if (wsDirty) offlineCloudWorkspacesDirtyRef.current = true;
+        dirtyProjectIdsRef.current.clear();
+        deletedProjectIdsRef.current.clear();
+        workspacesDirtyRef.current = false;
         persistOwnerQueue();
         setSyncState('offline', null);
         return;
@@ -917,7 +1257,7 @@ export default function App() {
 
         for (const projId of dirtyIds) {
           const proj = wfState.projects.find((p) => p.id === projId);
-          if (!proj || proj.lockedReadOnly) continue;
+          if (!proj || proj.lockedReadOnly || proj.syncOrigin === 'local') continue;
           const ws = wsById.get(proj.workspaceId);
           const enrichedProj = ws
             ? {
@@ -935,6 +1275,9 @@ export default function App() {
           syncedProjectsMetaRef.current.set(proj.id, {
             updatedAt: proj.updatedAt,
             syncOrigin: 'cloud',
+            name: proj.name,
+            color: proj.color,
+            cardCount: proj.nodes.length,
           });
           pushedProjectIds.push(proj.id);
           pushedWorkspaceIds.add(proj.workspaceId);
@@ -968,34 +1311,34 @@ export default function App() {
           }, 80);
         }
 
-        persistOwnerQueue();
         setSyncState('synced', null);
-        if (options?.notifySynced && totalQueued > 0) {
-          const lang = useWorkflowStore.getState().language;
-          addToast({
-            message:
-              lang === 'bn'
-                ? `ইন্টারনেট ফিরে এসেছে — অফলাইনে করা সব পরিবর্তন ${PROVIDER_LABELS[latestCfg.provider]}-এ সিঙ্ক হয়েছে`
-                : `Back online — synced offline changes to ${PROVIDER_LABELS[latestCfg.provider]}`,
-            type: 'success',
-          });
-        }
       } catch (err) {
-        // Re-queue failed items persistently so they automatically sync when connection stabilizes
-        dirtyIds.forEach((id) => dirtyProjectIdsRef.current.add(id));
-        deleteIds.forEach((id) => deletedProjectIdsRef.current.add(id));
-        if (wsDirty) workspacesDirtyRef.current = true;
-        persistOwnerQueue();
         if (!isNavigatorOnline()) {
+          // Network dropped mid-push: move cloud projects to persistent offline confirmation queue!
+          const wfState = useWorkflowStore.getState();
+          for (const id of dirtyIds) {
+            const p = wfState.projects.find((proj) => proj.id === id);
+            if (p && p.syncOrigin === 'cloud' && !p.lockedReadOnly) {
+              offlineCloudDirtyIdsRef.current.add(id);
+            }
+          }
+          for (const id of deleteIds) {
+            offlineCloudDeletedIdsRef.current.add(id);
+          }
+          if (wsDirty) offlineCloudWorkspacesDirtyRef.current = true;
+          persistOwnerQueue();
           setSyncState('offline', null);
         } else {
+          dirtyIds.forEach((id) => dirtyProjectIdsRef.current.add(id));
+          deleteIds.forEach((id) => deletedProjectIdsRef.current.add(id));
+          if (wsDirty) workspacesDirtyRef.current = true;
           setSyncState('error', formatProviderError(err, 'Cloud auto-sync failed.'));
         }
       } finally {
         ownerFlushingRef.current = false;
-        // If more edits arrived while flushing and we're online, schedule an immediate follow-up flush
         if (
           isNavigatorOnline() &&
+          !offlinePromptOpenRef.current &&
           (dirtyProjectIdsRef.current.size > 0 ||
             deletedProjectIdsRef.current.size > 0 ||
             workspacesDirtyRef.current)
@@ -1007,17 +1350,17 @@ export default function App() {
         }
       }
     },
-    [setSyncState, persistOwnerQueue, setPendingOfflineCount, addToast]
+    [setSyncState, persistOwnerQueue]
   );
 
   const scheduleOwnerFlush = useCallback(
     (delayMs = 500) => {
-      persistOwnerQueue();
       if (!isNavigatorOnline()) {
+        persistOwnerQueue();
         setSyncState('offline', null);
         return;
       }
-      if (ownerFlushingRef.current) return;
+      if (ownerFlushingRef.current || offlinePromptOpenRef.current) return;
       if (ownerFlushTimerRef.current !== null) return;
       setSyncState('syncing', null);
       ownerFlushTimerRef.current = setTimeout(() => {
@@ -1039,8 +1382,8 @@ export default function App() {
         addToast({
           message:
             lang === 'bn'
-              ? 'অফলাইন মোড চালু — আপনার সব কাজ লোকাল স্টোরেজে সেভ হচ্ছে, ইন্টারনেট এলে অটো-সিঙ্ক হবে'
-              : 'Offline mode — all edits save locally and will auto-sync when back online',
+              ? 'অফলাইন মোড চালু — লোকাল প্রজেক্ট স্বাভাবিকভাবে সেভ হবে, আর ক্লাউড প্রজেক্টে পরিবর্তন করলে নেট ফিরলে কনফার্মেশন দেখাবে'
+              : 'Offline mode — local projects save normally; cloud project edits will ask for confirmation when back online',
           type: 'info',
         });
       }
@@ -1048,12 +1391,18 @@ export default function App() {
 
     const handleOnline = () => {
       setOnlineStatus(true);
-      const hasPending =
+      const hasOfflineCloudPending =
+        offlineCloudDirtyIdsRef.current.size > 0 ||
+        offlineCloudDeletedIdsRef.current.size > 0 ||
+        offlineCloudWorkspacesDirtyRef.current;
+      if (hasOfflineCloudPending) {
+        void prepareOfflineCloudReview();
+      } else if (
         dirtyProjectIdsRef.current.size > 0 ||
         deletedProjectIdsRef.current.size > 0 ||
-        workspacesDirtyRef.current;
-      if (hasPending) {
-        void flushPendingOwnerChanges({ notifySynced: true });
+        workspacesDirtyRef.current
+      ) {
+        void flushPendingOwnerChanges();
       }
     };
 
@@ -1064,25 +1413,33 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
-  }, [setOnlineStatus, persistOwnerQueue, flushPendingOwnerChanges, addToast]);
+  }, [setOnlineStatus, persistOwnerQueue, prepareOfflineCloudReview, flushPendingOwnerChanges, addToast]);
 
-  // Hydrate persistent offline sync queue whenever provider initializes or changes
+  // Hydrate persistent offline cloud queue whenever provider initializes or changes
   useEffect(() => {
     if (ownerFlushTimerRef.current !== null) {
       clearTimeout(ownerFlushTimerRef.current);
       ownerFlushTimerRef.current = null;
     }
+    dirtyProjectIdsRef.current.clear();
+    deletedProjectIdsRef.current.clear();
+    workspacesDirtyRef.current = false;
 
     if (storageProvider === 'local') {
-      dirtyProjectIdsRef.current.clear();
-      deletedProjectIdsRef.current.clear();
-      workspacesDirtyRef.current = false;
+      offlineCloudDirtyIdsRef.current.clear();
+      offlineCloudDeletedIdsRef.current.clear();
+      offlineCloudDeletedMetaRef.current = {};
+      offlineCloudBaselineRef.current = {};
+      offlineCloudWorkspacesDirtyRef.current = false;
+      setOfflineSyncPrompt(null);
       setPendingOfflineCount(0);
     } else {
       const savedQueue = readOfflineSyncQueue(storageProvider);
-      dirtyProjectIdsRef.current = new Set(savedQueue.dirtyProjectIds);
-      deletedProjectIdsRef.current = new Set(savedQueue.deletedProjectIds);
-      workspacesDirtyRef.current = savedQueue.workspacesDirty;
+      offlineCloudDirtyIdsRef.current = new Set(savedQueue.dirtyProjectIds);
+      offlineCloudDeletedIdsRef.current = new Set(savedQueue.deletedProjectIds);
+      offlineCloudDeletedMetaRef.current = { ...savedQueue.deletedProjectMeta };
+      offlineCloudBaselineRef.current = { ...savedQueue.baselineUpdatedAt };
+      offlineCloudWorkspacesDirtyRef.current = savedQueue.workspacesDirty;
       const pending =
         savedQueue.dirtyProjectIds.length +
         savedQueue.deletedProjectIds.length +
@@ -1090,16 +1447,22 @@ export default function App() {
       setPendingOfflineCount(pending);
       if (pending > 0) {
         if (isNavigatorOnline()) {
-          scheduleOwnerFlush(600);
+          void prepareOfflineCloudReview();
         } else {
           setSyncState('offline', null);
         }
       }
     }
     refreshOwnerSyncBaseline();
-  }, [storageProvider, refreshOwnerSyncBaseline, setPendingOfflineCount, scheduleOwnerFlush, setSyncState]);
+  }, [
+    storageProvider,
+    refreshOwnerSyncBaseline,
+    setPendingOfflineCount,
+    prepareOfflineCloudReview,
+    setSyncState,
+  ]);
 
-  // Detect ANY project additions, edits, moves, or deletions across ALL projects (not just activeProject)
+  // Detect project additions, edits, or deletions — keeping Local-Only projects separate from Cloud projects!
   useEffect(() => {
     if (
       isShared ||
@@ -1121,27 +1484,52 @@ export default function App() {
       return;
     }
 
+    const onlineNow = isNavigatorOnline();
     const prevMap = syncedProjectsMetaRef.current;
     const currentIds = new Set<string>();
-    let hasChanges = false;
+    let hasOnlineChanges = false;
+    let hasOfflineCloudChanges = false;
 
     for (const proj of projects) {
       currentIds.add(proj.id);
       const prev = prevMap.get(proj.id);
       if (!prev) {
-        // Brand-new project (created via addProject / addWorkspace / duplicateProject)
-        prevMap.set(proj.id, { updatedAt: proj.updatedAt, syncOrigin: proj.syncOrigin });
-        if (!proj.lockedReadOnly) {
+        // Brand-new project created
+        prevMap.set(proj.id, {
+          updatedAt: proj.updatedAt,
+          syncOrigin: proj.syncOrigin,
+          name: proj.name,
+          color: proj.color,
+          cardCount: proj.nodes.length,
+        });
+        // Local-only projects (created offline or explicitly marked 'local') NEVER auto-push or trigger cloud confirmation!
+        if (!proj.lockedReadOnly && proj.syncOrigin !== 'local' && onlineNow) {
           dirtyProjectIdsRef.current.add(proj.id);
           deletedProjectIdsRef.current.delete(proj.id);
-          hasChanges = true;
+          hasOnlineChanges = true;
         }
       } else if (prev.updatedAt !== proj.updatedAt) {
-        // Existing project was modified (cards added/edited/dragged/connected/deleted, renamed, etc.)
-        prevMap.set(proj.id, { updatedAt: proj.updatedAt, syncOrigin: proj.syncOrigin });
-        if (!proj.lockedReadOnly) {
-          dirtyProjectIdsRef.current.add(proj.id);
-          hasChanges = true;
+        // Existing project modified
+        const preEditUpdatedAt = prev.updatedAt;
+        prevMap.set(proj.id, {
+          updatedAt: proj.updatedAt,
+          syncOrigin: proj.syncOrigin,
+          name: proj.name,
+          color: proj.color,
+          cardCount: proj.nodes.length,
+        });
+        if (!proj.lockedReadOnly && proj.syncOrigin === 'cloud') {
+          if (!onlineNow || offlineCloudDirtyIdsRef.current.has(proj.id) || offlinePromptOpenRef.current) {
+            // Cloud project edited offline (or already awaiting offline confirmation) -> persist in offline cloud queue!
+            if (!offlineCloudBaselineRef.current[proj.id]) {
+              offlineCloudBaselineRef.current[proj.id] = preEditUpdatedAt;
+            }
+            offlineCloudDirtyIdsRef.current.add(proj.id);
+            hasOfflineCloudChanges = true;
+          } else {
+            dirtyProjectIdsRef.current.add(proj.id);
+            hasOnlineChanges = true;
+          }
         }
       }
     }
@@ -1151,13 +1539,31 @@ export default function App() {
         prevMap.delete(prevId);
         dirtyProjectIdsRef.current.delete(prevId);
         if (prevMeta.syncOrigin === 'cloud') {
-          deletedProjectIdsRef.current.add(prevId);
-          hasChanges = true;
+          if (!onlineNow || offlinePromptOpenRef.current) {
+            offlineCloudDirtyIdsRef.current.delete(prevId);
+            offlineCloudDeletedIdsRef.current.add(prevId);
+            offlineCloudDeletedMetaRef.current[prevId] = {
+              name: prevMeta.name,
+              color: prevMeta.color,
+              cardCount: prevMeta.cardCount,
+              deletedAt: new Date().toISOString(),
+            };
+            hasOfflineCloudChanges = true;
+          } else {
+            deletedProjectIdsRef.current.add(prevId);
+            hasOnlineChanges = true;
+          }
         }
       }
     }
 
-    if (hasChanges) {
+    if (hasOfflineCloudChanges) {
+      persistOwnerQueue();
+      if (!onlineNow) {
+        setSyncState('offline', null);
+      }
+    }
+    if (hasOnlineChanges && onlineNow) {
       scheduleOwnerFlush(500);
     }
   }, [
@@ -1168,6 +1574,8 @@ export default function App() {
     projects,
     getStorageConfig,
     refreshOwnerSyncBaseline,
+    persistOwnerQueue,
+    setSyncState,
     scheduleOwnerFlush,
   ]);
 
@@ -1203,11 +1611,21 @@ export default function App() {
     const adapter = getStorageAdapter(cfg.provider);
     if (!adapter || !isProviderConfigured(cfg)) return;
 
+    const hasCloudWorkspace = workspaces.some((w) => w.syncOrigin === 'cloud');
+    if (!isNavigatorOnline()) {
+      if (hasCloudWorkspace) {
+        offlineCloudWorkspacesDirtyRef.current = true;
+        persistOwnerQueue();
+        setSyncState('offline', null);
+      }
+      return;
+    }
+
     workspacesDirtyRef.current = true;
-    // For adapters without a dedicated workspaces table (Supabase/Custom API), re-push affected projects so workspaceMeta stays synced
+    // For adapters without a dedicated workspaces table (Supabase/Custom API), re-push affected cloud projects so workspaceMeta stays synced
     if (!adapter.saveWorkspaces) {
       for (const p of useWorkflowStore.getState().projects) {
-        if (!p.lockedReadOnly) {
+        if (!p.lockedReadOnly && p.syncOrigin === 'cloud') {
           dirtyProjectIdsRef.current.add(p.id);
         }
       }
@@ -1220,6 +1638,8 @@ export default function App() {
     autoSync,
     workspaces,
     getStorageConfig,
+    persistOwnerQueue,
+    setSyncState,
     scheduleOwnerFlush,
   ]);
 
@@ -1239,6 +1659,11 @@ export default function App() {
         !isNavigatorOnline() ||
         ownerPullingRef.current ||
         ownerFlushingRef.current ||
+        offlinePromptOpenRef.current ||
+        offlineReviewRunningRef.current ||
+        offlineCloudDirtyIdsRef.current.size > 0 ||
+        offlineCloudDeletedIdsRef.current.size > 0 ||
+        offlineCloudWorkspacesDirtyRef.current ||
         dirtyProjectIdsRef.current.size > 0 ||
         deletedProjectIdsRef.current.size > 0 ||
         workspacesDirtyRef.current ||
@@ -1270,6 +1695,10 @@ export default function App() {
         // Re-check dirty state after async fetch so we never clobber edits made during the fetch
         if (
           ownerFlushingRef.current ||
+          offlinePromptOpenRef.current ||
+          offlineCloudDirtyIdsRef.current.size > 0 ||
+          offlineCloudDeletedIdsRef.current.size > 0 ||
+          offlineCloudWorkspacesDirtyRef.current ||
           dirtyProjectIdsRef.current.size > 0 ||
           deletedProjectIdsRef.current.size > 0 ||
           workspacesDirtyRef.current ||
@@ -1334,6 +1763,14 @@ export default function App() {
     };
 
     const onFocusOrOnline = () => {
+      const hasOfflineCloudPending =
+        offlineCloudDirtyIdsRef.current.size > 0 ||
+        offlineCloudDeletedIdsRef.current.size > 0 ||
+        offlineCloudWorkspacesDirtyRef.current;
+      if (hasOfflineCloudPending) {
+        void prepareOfflineCloudReview();
+        return;
+      }
       void flushPendingOwnerChanges();
       void pullCloudUpdates();
     };
@@ -1355,6 +1792,7 @@ export default function App() {
     storageProvider,
     autoSync,
     flushPendingOwnerChanges,
+    prepareOfflineCloudReview,
     handleWithSuppressedSync,
     clearAllCredentials,
     addToast,
@@ -1503,6 +1941,7 @@ export default function App() {
         createCardModal ||
         shareModalOpen ||
         storageModalOpen ||
+        Boolean(offlineSyncPrompt) ||
         shareBootState.status !== 'idle'
       ) {
         return;
@@ -1802,6 +2241,24 @@ export default function App() {
         handleToggleFullscreen();
         return;
       }
+      if (keyLower === 'p' && !e.shiftKey) {
+        if (isShared) return;
+        e.preventDefault();
+        const nextViewOnly = !useWorkflowStore.getState().viewOnlyMode;
+        toggleViewOnlyMode();
+        const lang = useWorkflowStore.getState().language;
+        addToast({
+          message: nextViewOnly
+            ? lang === 'bn'
+              ? 'ভিউ মোড চালু হয়েছে — কার্ড লক করা আছে (এডিট করতে P চাপুন)'
+              : 'View-Only Mode enabled — cards locked against accidental moves (P)'
+            : lang === 'bn'
+            ? 'এডিট মোড চালু হয়েছে (ভিউ মোডে যেতে P চাপুন)'
+            : 'Edit Mode enabled (press P for View-Only Mode)',
+          type: 'info',
+        });
+        return;
+      }
       if (keyLower === 'v' && !e.shiftKey) {
         if (perms.allowedViews !== 'both') return;
         e.preventDefault();
@@ -1868,9 +2325,11 @@ export default function App() {
     createCardModal,
     shareModalOpen,
     storageModalOpen,
+    offlineSyncPrompt,
     shareBootState.status,
     isShared,
     perms,
+    toggleViewOnlyMode,
     selectedNodeId,
     selectedEdgeId,
     inspectorOpen,
@@ -2377,6 +2836,18 @@ export default function App() {
       />
 
       {appLocked && <AppLockOverlay onUnlocked={() => setAppLocked(false)} />}
+
+      <OfflineSyncConfirmModal
+        open={Boolean(offlineSyncPrompt) && !isShared}
+        providerLabel={
+          offlineSyncPrompt ? PROVIDER_LABELS[offlineSyncPrompt.provider] : PROVIDER_LABELS[storageProvider]
+        }
+        items={offlineSyncPrompt?.items ?? []}
+        workspacesDirty={Boolean(offlineSyncPrompt?.workspacesDirty)}
+        busyAction={offlineSyncBusy}
+        onConfirmSync={() => void handleConfirmOfflineCloudSync()}
+        onCancelRestoreCloud={() => void handleCancelOfflineCloudSync()}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmState)}
