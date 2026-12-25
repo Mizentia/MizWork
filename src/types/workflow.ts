@@ -160,6 +160,7 @@ export interface SharePermissions {
   allowEditCards: boolean;
   allowInteractiveCheck: boolean;
   allowInspectDetails: boolean;
+  allowExpandedCards?: boolean;
   allowDragAndDrop: boolean;
   allowPanAndZoom: boolean;
   allowDownloadJson: boolean;

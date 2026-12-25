@@ -482,7 +482,8 @@ export function StorageSettingsModal({
         await adapter.saveWorkspaces(cfg, workspaces);
       }
       const wsById = new Map(workspaces.map((w) => [w.id, w]));
-      for (const proj of projects) {
+      const pushableProjects = projects.filter((p) => !p.lockedReadOnly);
+      for (const proj of pushableProjects) {
         const ws = wsById.get(proj.workspaceId);
         const enriched = ws
           ? {
@@ -498,13 +499,15 @@ export function StorageSettingsModal({
           : proj;
         await adapter.saveProject(cfg, enriched);
       }
-      markSyncedToCloud(selectedTab);
+      markSyncedToCloud(selectedTab, {
+        projectIds: pushableProjects.map((p) => p.id),
+      });
       setProvider(selectedTab);
       saveCurrentAccountToProfiles(selectedTab);
       setConnectionVerified(true);
       setSyncState('synced', null);
       addToast({
-        message: `Pushed ${workspaces.length} workspace(s) & ${projects.length} project(s) to ${PROVIDER_LABELS[selectedTab]}`,
+        message: `Pushed ${workspaces.length} workspace(s) & ${pushableProjects.length} project(s) to ${PROVIDER_LABELS[selectedTab]}`,
         type: 'success',
       });
     } catch (err) {

@@ -398,6 +398,12 @@ export const BN_EXACT_PHRASES: Record<string, string> = {
   'Item name (e.g., Figma Kit)': 'আইটেমের নাম (যেমন: ডিজাইন কিট)',
   'Group (optional)': 'গ্রুপ (ঐচ্ছিক)',
   'Detail, owner, or location...': 'বিবরণ, দায়িত্বপ্রাপ্ত বা অবস্থান...',
+  'Shared With Me': 'শেয়ার করা প্রজেক্ট',
+  'Full Detailed Cards (Auto-Height)': 'বিস্তারিত কার্ড ভিউ (পূর্ণ উচ্চতা)',
+  'Expand All Cards to Full Height': 'সব কার্ড এক্সপ্যান্ড করে পূর্ণ তথ্য দেখুন',
+  'Collapse All Cards to Default Size': 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনুন',
+  'Show all': 'বিস্তারিত দেখুন',
+  'Default size': 'সংক্ষিপ্ত করুন',
 };
 
 /**

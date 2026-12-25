@@ -98,6 +98,7 @@ type PersistedWorkflowState = Pick<
   | 'snapToGrid'
   | 'showMiniMap'
   | 'preventOverlap'
+  | 'expandAllCards'
   | 'sidebarCollapsed'
   | 'selectedNodeId'
   | 'selectedEdgeId'
@@ -237,6 +238,8 @@ interface SavedLocalBackup {
   darkMode: boolean;
   language: 'en' | 'bn';
   showMiniMap: boolean;
+  expandAllCards: boolean;
+  expandedCardIds: Record<string, boolean>;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
   history: Record<string, ProjectHistoryEntry>;
@@ -264,6 +267,8 @@ interface WorkflowState {
   snapToGrid: boolean;
   showMiniMap: boolean;
   preventOverlap: boolean;
+  expandAllCards: boolean;
+  expandedCardIds: Record<string, boolean>;
   sidebarCollapsed: boolean;
   clipboardCard: WorkflowNode | null;
   lastCreatedCardType: CardType;
@@ -322,6 +327,7 @@ interface WorkflowState {
     movedNodeIds: string[];
   };
   fixAllOverlaps: () => number;
+  separateOverlapsForDisplay: () => number;
   onNodesChange: (changes: NodeChange<WorkflowNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<WorkflowEdge>[]) => void;
   onConnect: (connection: Connection) => void;
@@ -380,6 +386,10 @@ interface WorkflowState {
   toggleSnapToGrid: () => void;
   toggleShowMiniMap: () => void;
   togglePreventOverlap: () => void;
+  toggleExpandAllCards: () => void;
+  setExpandAllCards: (expanded: boolean) => void;
+  toggleCardExpanded: (nodeId: string) => void;
+  resetExpandedCards: () => void;
   toggleSidebarCollapsed: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setSearchQuery: (q: string) => void;
@@ -528,6 +538,8 @@ export const useWorkflowStore = create<WorkflowState>()(
         snapToGrid: true,
         showMiniMap: true,
         preventOverlap: true,
+        expandAllCards: false,
+        expandedCardIds: {},
         sidebarCollapsed: false,
         clipboardCard: null,
         lastCreatedCardType: 'task',
@@ -634,6 +646,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             snapToGrid: typeof state.snapToGrid === 'boolean' ? state.snapToGrid : true,
             showMiniMap: typeof state.showMiniMap === 'boolean' ? state.showMiniMap : true,
             preventOverlap: typeof state.preventOverlap === 'boolean' ? state.preventOverlap : true,
+            expandAllCards: typeof state.expandAllCards === 'boolean' ? state.expandAllCards : false,
+            expandedCardIds: {},
             sidebarCollapsed: typeof state.sidebarCollapsed === 'boolean' ? state.sidebarCollapsed : false,
           });
         },
@@ -649,6 +663,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             selectedNodeId: null,
             selectedEdgeId: null,
             inspectorOpen: false,
+            expandedCardIds: {},
           });
         },
 
@@ -760,6 +775,7 @@ export const useWorkflowStore = create<WorkflowState>()(
             selectedNodeId: null,
             selectedEdgeId: null,
             inspectorOpen: false,
+            expandedCardIds: {},
           });
         },
 
@@ -1395,6 +1411,25 @@ export const useWorkflowStore = create<WorkflowState>()(
             ...p,
             nodes,
           }));
+          return adjustedCount;
+        },
+
+        separateOverlapsForDisplay: () => {
+          const { projects, activeProjectId, snapToGrid } = get();
+          const proj = projects.find((p) => p.id === activeProjectId);
+          if (!proj || proj.nodes.length < 2) return 0;
+
+          const grid = snapToGrid ? 16 : undefined;
+          const { nodes, adjustedCount } = resolveAllOverlaps(proj.nodes, 24, grid);
+          if (adjustedCount === 0) return 0;
+
+          updateActiveProject(
+            (p) => ({
+              ...p,
+              nodes,
+            }),
+            { touchTimestamp: false }
+          );
           return adjustedCount;
         },
 
@@ -2604,7 +2639,7 @@ export const useWorkflowStore = create<WorkflowState>()(
           set({ layoutDirection: dir });
 
           updateActiveProject((proj) => {
-            const laidOut = computeAutoLayout(proj.nodes, proj.edges, dir);
+            const laidOut = computeAutoLayout(proj.nodes, proj.edges, dir, get().expandAllCards);
             return {
               ...proj,
               nodes: laidOut.nodes,
@@ -2864,6 +2899,39 @@ export const useWorkflowStore = create<WorkflowState>()(
           set((s) => ({ showMiniMap: !s.showMiniMap }));
         },
         togglePreventOverlap: () => set((s) => ({ preventOverlap: !s.preventOverlap })),
+        toggleExpandAllCards: () => {
+          const s = get();
+          if (s.sharedSession && !s.sharedSession.permissions.allowExpandedCards) return;
+          set({
+            expandAllCards: !s.expandAllCards,
+            expandedCardIds: {},
+          });
+        },
+        setExpandAllCards: (expanded) => {
+          const s = get();
+          if (s.sharedSession && !s.sharedSession.permissions.allowExpandedCards) return;
+          set({
+            expandAllCards: expanded,
+            expandedCardIds: {},
+          });
+        },
+        toggleCardExpanded: (nodeId) => {
+          const s = get();
+          if (s.sharedSession && !s.sharedSession.permissions.allowExpandedCards) return;
+          const currentVal =
+            typeof s.expandedCardIds[nodeId] === 'boolean'
+              ? s.expandedCardIds[nodeId]
+              : s.expandAllCards;
+          const nextVal = !currentVal;
+          const nextMap = { ...s.expandedCardIds };
+          if (nextVal === s.expandAllCards) {
+            delete nextMap[nodeId];
+          } else {
+            nextMap[nodeId] = nextVal;
+          }
+          set({ expandedCardIds: nextMap });
+        },
+        resetExpandedCards: () => set({ expandAllCards: false, expandedCardIds: {} }),
         toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
         setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
         setSearchQuery: (q) => set({ searchQuery: q }),
@@ -2969,6 +3037,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             darkMode: current.darkMode,
             language: current.language,
             showMiniMap: current.showMiniMap,
+            expandAllCards: current.expandAllCards,
+            expandedCardIds: current.expandedCardIds,
             selectedNodeId: current.selectedNodeId,
             selectedEdgeId: current.selectedEdgeId,
             history: current.history,
@@ -3012,6 +3082,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             darkMode: nextDarkMode,
             language: nextLanguage,
             showMiniMap: permissions.showMiniMap,
+            expandAllCards: Boolean(permissions.allowExpandedCards),
+            expandedCardIds: {},
             selectedNodeId: null,
             selectedEdgeId: null,
             inspectorOpen: false,
@@ -3050,6 +3122,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             darkMode: savedLocalBackup.darkMode,
             language: savedLocalBackup.language,
             showMiniMap: savedLocalBackup.showMiniMap,
+            expandAllCards: savedLocalBackup.expandAllCards,
+            expandedCardIds: savedLocalBackup.expandedCardIds,
             selectedNodeId: savedLocalBackup.selectedNodeId,
             selectedEdgeId: savedLocalBackup.selectedEdgeId,
             inspectorOpen: false,
@@ -3145,6 +3219,8 @@ export const useWorkflowStore = create<WorkflowState>()(
             darkMode: savedLocalBackup.darkMode,
             language: savedLocalBackup.language,
             showMiniMap: savedLocalBackup.showMiniMap,
+            expandAllCards: savedLocalBackup.expandAllCards,
+            expandedCardIds: savedLocalBackup.expandedCardIds,
             selectedNodeId: null,
             selectedEdgeId: null,
             inspectorOpen: false,
@@ -3587,12 +3663,22 @@ export const useWorkflowStore = create<WorkflowState>()(
               : {}),
           };
 
+          const prevAllowExpand = Boolean(current.sharedSession.permissions.allowExpandedCards);
+          const nextAllowExpand = Boolean(nextPerms.allowExpandedCards);
+          const nextExpandPatch =
+            nextAllowExpand !== prevAllowExpand
+              ? { expandAllCards: nextAllowExpand, expandedCardIds: {} }
+              : !nextAllowExpand
+              ? { expandAllCards: false, expandedCardIds: {} }
+              : {};
+
           set({
             projects: [nextProject],
             viewMode: nextViewMode,
             darkMode: nextDarkMode,
             language: nextLanguage,
             showMiniMap: nextPerms.showMiniMap,
+            ...nextExpandPatch,
             sharedSession: nextSession,
           });
         },
@@ -3625,6 +3711,7 @@ export const useWorkflowStore = create<WorkflowState>()(
         snapToGrid: state.snapToGrid,
         showMiniMap: state.showMiniMap,
         preventOverlap: state.preventOverlap,
+        expandAllCards: state.expandAllCards,
         sidebarCollapsed: state.sidebarCollapsed,
         selectedNodeId: state.selectedNodeId,
         selectedEdgeId: state.selectedEdgeId,

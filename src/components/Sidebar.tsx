@@ -3,18 +3,23 @@ import {
   Cloud,
   Copy,
   DownloadCloud,
+  ExternalLink,
   FolderKanban,
   HardDrive,
   Languages,
   Layers,
+  Link2,
   Loader2,
   Lock,
   MoreHorizontal,
   Pencil,
   Plus,
+  Radio,
+  ShieldCheck,
   Smartphone,
   Trash2,
   UploadCloud,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useT } from '../i18n/translations';
@@ -23,9 +28,10 @@ import {
   getStorageAdapter,
   isProviderConfigured,
 } from '../storage/storageManager';
+import { useSharedBookmarksStore } from '../store/useSharedBookmarksStore';
 import { useStorageStore } from '../store/useStorageStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
-import { PROVIDER_LABELS } from '../utils/shareLink';
+import { PROVIDER_LABELS, SHARE_ROLE_LABELS } from '../utils/shareLink';
 import { WORKSPACE_ICON_MAP, type ModalState } from './CreateModal';
 import { MizWorkLogo } from './MizWorkLogo';
 
@@ -43,6 +49,7 @@ interface SidebarProps {
   onOpenModal: (modal: ModalState) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
   onOpenStorageSettings: () => void;
+  onOpenSharedBookmark: (sourceHash: string) => void;
   showInstallAction?: boolean;
   onInstallApp?: () => void;
 }
@@ -53,6 +60,7 @@ export function Sidebar({
   onOpenModal,
   onRequestConfirm,
   onOpenStorageSettings,
+  onOpenSharedBookmark,
   showInstallAction = false,
   onInstallApp,
 }: SidebarProps) {
@@ -72,8 +80,12 @@ export function Sidebar({
   const toggleLanguage = useWorkflowStore((s) => s.toggleLanguage);
   const addToast = useWorkflowStore((s) => s.addToast);
   const storageProvider = useStorageStore((s) => s.provider);
+  const isOnline = useStorageStore((s) => s.isOnline);
+  const pendingOfflineCount = useStorageStore((s) => s.pendingOfflineCount);
   const getStorageConfig = useStorageStore((s) => s.getConfig);
   const setSyncState = useStorageStore((s) => s.setSyncState);
+  const sharedBookmarks = useSharedBookmarksStore((s) => s.bookmarks);
+  const removeSharedBookmark = useSharedBookmarksStore((s) => s.removeBookmark);
   const { language, t, n } = useT();
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [expandedTrayKey, setExpandedTrayKey] = useState<string | null>(null);
@@ -201,7 +213,7 @@ export function Sidebar({
     }
     const ws = workspaces.find((w) => w.id === workspaceId);
     if (!ws) return;
-    const wsProjs = projects.filter((p) => p.workspaceId === workspaceId);
+    const wsProjs = projects.filter((p) => p.workspaceId === workspaceId && !p.lockedReadOnly);
 
     setSyncingItemId(workspaceId);
     setSyncState('syncing', null);
@@ -250,7 +262,7 @@ export function Sidebar({
       return;
     }
     const proj = projects.find((p) => p.id === projectId);
-    if (!proj) return;
+    if (!proj || proj.lockedReadOnly) return;
     const ws = workspaces.find((w) => w.id === proj.workspaceId);
 
     setSyncingItemId(projectId);
@@ -735,7 +747,7 @@ export function Sidebar({
                               </button>
                             )}
 
-                            {proj.syncOrigin !== 'cloud' && isRemoteConnected && (
+                            {!proj.lockedReadOnly && proj.syncOrigin !== 'cloud' && isRemoteConnected && (
                               <button
                                 type="button"
                                 disabled={syncingItemId === proj.id}
@@ -864,6 +876,152 @@ export function Sidebar({
               )}
             </div>
           </div>
+
+          {/* Shared With Me (Encrypted Local Bookmarks — Owner-Controlled Redirect Only) */}
+          {sharedBookmarks.length > 0 && (
+            <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800/80">
+              <div className="mb-2 flex items-center justify-between px-1">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" />
+                  {language === 'bn' ? 'শেয়ার করা প্রজেক্ট' : 'Shared With Me'}
+                </span>
+                <span
+                  title={
+                    language === 'bn'
+                      ? 'ব্রাউজারে এনক্রিপ্টেড অবস্থায় সংরক্ষিত — ক্লিক করলে মূল শেয়ার লিংকে ওপেন হবে'
+                      : 'Encrypted in local browser — clicking redirects to owner share link'
+                  }
+                  className="inline-flex items-center gap-0.5 rounded-full bg-indigo-50 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300"
+                >
+                  <Lock className="h-2.5 w-2.5" />
+                  {n(sharedBookmarks.length)}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                {sharedBookmarks.map((bm) => {
+                  const isExpired =
+                    bm.status === 'expired' ||
+                    Boolean(
+                      bm.expiresAt &&
+                        Number.isFinite(Date.parse(bm.expiresAt)) &&
+                        Date.now() > Date.parse(bm.expiresAt)
+                    );
+                  const isRevoked = bm.status === 'revoked';
+                  const roleLabel =
+                    language === 'bn'
+                      ? bm.role === 'viewer'
+                        ? 'শুধু দেখা'
+                        : bm.role === 'reviewer'
+                        ? 'রিভিউয়ার'
+                        : bm.role === 'editor'
+                        ? 'এডিটর'
+                        : 'কাস্টম'
+                      : SHARE_ROLE_LABELS[bm.role];
+
+                  return (
+                    <div
+                      key={bm.id}
+                      className="group relative flex items-center gap-1 rounded-xl border border-slate-200/70 bg-slate-50/70 pr-1 text-xs transition hover:border-indigo-300 hover:bg-indigo-50/50 dark:border-slate-800/80 dark:bg-slate-800/35 dark:hover:border-indigo-700/70 dark:hover:bg-indigo-950/35"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeTray();
+                          onClose();
+                          onOpenSharedBookmark(bm.sourceHash);
+                        }}
+                        title={
+                          language === 'bn'
+                            ? `"${bm.projectName}" খুলুন (মূল শেয়ার লিংকে রিডাইরেক্ট হবে)`
+                            : `Open "${bm.projectName}" (redirects to live share link)`
+                        }
+                        className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pr-1 pl-2.5 text-left"
+                      >
+                        <span
+                          className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white shadow-2xs"
+                          style={{ backgroundColor: bm.color || '#6366f1' }}
+                        >
+                          {bm.mode === 'live' ? (
+                            <Radio className="h-3.5 w-3.5" />
+                          ) : (
+                            <Link2 className="h-3.5 w-3.5" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1">
+                            <p className="min-w-0 flex-1 truncate font-semibold text-slate-700 dark:text-slate-200">
+                              {bm.projectName}
+                            </p>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0 text-slate-400 opacity-0 transition group-hover:opacity-100" />
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
+                            <span className="inline-flex items-center gap-0.5 font-medium text-indigo-600 dark:text-indigo-400">
+                              {bm.mode === 'live'
+                                ? language === 'bn'
+                                  ? 'লাইভ'
+                                  : 'Live'
+                                : language === 'bn'
+                                ? 'স্ন্যাপশট'
+                                : 'Snapshot'}
+                            </span>
+                            <span>· {roleLabel}</span>
+                            <span>
+                              · {n(bm.cardCount)} {t('cardsCount')}
+                            </span>
+                            {isRevoked && (
+                              <span className="rounded bg-rose-100 px-1 py-0.2 text-[9px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                                {language === 'bn' ? 'বন্ধ' : 'Revoked'}
+                              </span>
+                            )}
+                            {!isRevoked && isExpired && (
+                              <span className="rounded bg-amber-100 px-1 py-0.2 text-[9px] font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                                {language === 'bn' ? 'মেয়াদ শেষ' : 'Expired'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRequestConfirm({
+                            title:
+                              language === 'bn'
+                                ? `"${bm.projectName}" তালিকা থেকে সরাবেন?`
+                                : `Remove "${bm.projectName}" from your list?`,
+                            description:
+                              language === 'bn'
+                                ? 'এটি শুধুমাত্র আপনার ব্রাউজারের সংরক্ষিত শেয়ার তালিকা থেকে সরে যাবে। মূল লিংক থাকলে পরে আবার খুলতে পারবেন।'
+                                : 'This only removes the saved shortcut from your browser. You can still reopen it later if you have the original share link.',
+                            confirmLabel: language === 'bn' ? 'তালিকা থেকে সরান' : 'Remove',
+                            variant: 'warning',
+                            onConfirm: () => {
+                              void removeSharedBookmark(bm.id);
+                              addToast({
+                                message:
+                                  language === 'bn'
+                                    ? `"${bm.projectName}" শেয়ার তালিকা থেকে সরানো হয়েছে`
+                                    : `Removed "${bm.projectName}" from shared list`,
+                                type: 'info',
+                              });
+                            },
+                          });
+                        }}
+                        title={language === 'bn' ? 'তালিকা থেকে সরান' : 'Remove from shared list'}
+                        aria-label={`Remove ${bm.projectName}`}
+                        className="rounded-lg p-1.5 text-slate-400 opacity-75 transition hover:bg-rose-50 hover:text-rose-500 hover:opacity-100 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -875,18 +1033,32 @@ export function Sidebar({
               onOpenStorageSettings();
             }}
             className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              storageProvider === 'local'
+              !isOnline
+                ? 'border-amber-200 bg-amber-50/80 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200'
+                : storageProvider === 'local'
                 ? 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-indigo-300 hover:bg-slate-100/80 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200 dark:hover:border-indigo-500/70 dark:hover:bg-slate-800 dark:hover:text-indigo-300'
                 : 'border-indigo-200 bg-indigo-50/80 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:border-indigo-700 dark:hover:bg-indigo-900/75'
             }`}
           >
             <span className="flex items-center gap-1.5 truncate">
-              {storageProvider === 'local' ? (
+              {!isOnline ? (
+                <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              ) : storageProvider === 'local' ? (
                 <HardDrive className="h-3.5 w-3.5 shrink-0" />
               ) : (
                 <Cloud className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span className="truncate">{t('storageAndSync')}</span>
+              <span className="truncate">
+                {!isOnline
+                  ? language === 'bn'
+                    ? pendingOfflineCount > 0
+                      ? `অফলাইন (${n(pendingOfflineCount)}টি সিঙ্ক বাকি)`
+                      : 'অফলাইন · লোকাল মোড'
+                    : pendingOfflineCount > 0
+                    ? `Offline (${pendingOfflineCount} pending sync)`
+                    : 'Offline · Local Mode'
+                  : t('storageAndSync')}
+              </span>
             </span>
             <span className="shrink-0 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-900 dark:text-slate-300">
               {language === 'bn'

@@ -45,6 +45,7 @@ import {
   Undo2,
   Upload,
   UserCheck,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { CARD_TEMPLATE_LIST, getCardTemplate } from '../config/cardTemplates';
@@ -145,6 +146,8 @@ export function TopBar({
 
   const storageProvider = useStorageStore((s) => s.provider);
   const syncStatus = useStorageStore((s) => s.syncStatus);
+  const isOnline = useStorageStore((s) => s.isOnline);
+  const pendingOfflineCount = useStorageStore((s) => s.pendingOfflineCount);
   const getStorageConfig = useStorageStore((s) => s.getConfig);
   const sessionReauthRequired = needsSessionReauth(getStorageConfig());
 
@@ -440,9 +443,17 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenStorageSettings}
-              title={`Storage: ${PROVIDER_LABELS[storageProvider]} — click to configure BYOD cloud sync`}
+              title={
+                !isOnline
+                  ? language === 'bn'
+                    ? 'অফলাইন মোড — সব কাজ লোকালি সেভ হচ্ছে, ইন্টারনেট এলে অটো-সিঙ্ক হবে'
+                    : 'Offline mode — all changes save locally and auto-sync when online'
+                  : `Storage: ${PROVIDER_LABELS[storageProvider]} — click to configure BYOD cloud sync`
+              }
               className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition @[980px]/topbar:inline-flex ${
-                storageProvider === 'local'
+                !isOnline
+                  ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300'
+                  : storageProvider === 'local'
                   ? 'border-slate-200 bg-slate-50 text-emerald-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:hover:border-indigo-500/70 dark:hover:bg-slate-700/80 dark:hover:text-indigo-300'
                   : syncStatus === 'error'
                   ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/75'
@@ -451,7 +462,20 @@ export function TopBar({
                   : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/75'
               }`}
             >
-              {storageProvider === 'local' ? (
+              {!isOnline ? (
+                <>
+                  <WifiOff className="h-3 w-3" />
+                  <span>
+                    {pendingOfflineCount > 0
+                      ? language === 'bn'
+                        ? `অফলাইন · ${n(pendingOfflineCount)}টি বাকি`
+                        : `Offline · ${pendingOfflineCount} pending`
+                      : language === 'bn'
+                      ? 'অফলাইন · লোকাল'
+                      : 'Offline · Local'}
+                  </span>
+                </>
+              ) : storageProvider === 'local' ? (
                 <>
                   <HardDrive className="h-3 w-3" />
                   <span className="hidden @[1320px]/topbar:inline">
@@ -941,6 +965,11 @@ export function TopBar({
             <span className="hidden rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 sm:inline dark:bg-slate-900/70 dark:text-slate-300">
               {perms.allowDragAndDrop ? 'Drag ON' : 'Drag Locked'}
             </span>
+            {perms.allowExpandedCards && (
+              <span className="hidden rounded-md bg-indigo-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 sm:inline dark:bg-indigo-900/50 dark:text-indigo-200">
+                {language === 'bn' ? 'বিস্তারিত কার্ড চালু' : 'Full Cards ON'}
+              </span>
+            )}
             {perms.themeMode !== 'user' && (
               <span className="hidden rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 md:inline dark:bg-slate-900/70 dark:text-slate-300">
                 {perms.themeMode === 'dark' ? 'Dark Locked' : 'Light Locked'}

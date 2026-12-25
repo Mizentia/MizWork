@@ -38,6 +38,8 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceAround,
   CheckCheck,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Columns3,
   Magnet,
   Map as MapIcon,
@@ -157,11 +159,15 @@ export function DiagramCanvas() {
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
   const snapToGrid = useWorkflowStore((s) => s.snapToGrid);
   const showMiniMap = useWorkflowStore((s) => s.showMiniMap);
+  const expandAllCards = useWorkflowStore((s) => s.expandAllCards);
+  const expandedCardIds = useWorkflowStore((s) => s.expandedCardIds);
   const { language, t, n } = useT();
   const preventOverlap = useWorkflowStore((s) => s.preventOverlap);
   const toggleSnapToGrid = useWorkflowStore((s) => s.toggleSnapToGrid);
   const toggleShowMiniMap = useWorkflowStore((s) => s.toggleShowMiniMap);
   const togglePreventOverlap = useWorkflowStore((s) => s.togglePreventOverlap);
+  const toggleExpandAllCards = useWorkflowStore((s) => s.toggleExpandAllCards);
+  const separateOverlapsForDisplay = useWorkflowStore((s) => s.separateOverlapsForDisplay);
   const alignSelectedNodes = useWorkflowStore((s) => s.alignSelectedNodes);
   const distributeSelectedNodes = useWorkflowStore((s) => s.distributeSelectedNodes);
   const updateSelectedNodesStatus = useWorkflowStore((s) => s.updateSelectedNodesStatus);
@@ -186,6 +192,7 @@ export function DiagramCanvas() {
   const perms = getEffectivePermissions(sharedSession);
   const isShared = Boolean(sharedSession);
   const canInspect = perms.allowInspectDetails || perms.allowEditCards;
+  const canExpandCards = !isShared || Boolean(perms.allowExpandedCards);
 
   const nodeTypes = useMemo(() => ({ workflowCard: WorkflowCardNode }), []);
   const edgeTypes = useMemo(
@@ -707,6 +714,32 @@ export function DiagramCanvas() {
   useEffect(() => {
     prevMeasuredHeightsRef.current.clear();
   }, [activeProjectId]);
+
+  // When cards expand (globally or individually), cleanly separate any vertical overlaps after DOM measurement
+  const expandedCountKey = useMemo(() => {
+    const individualOn = Object.values(expandedCardIds).filter(Boolean).length;
+    return `${expandAllCards ? 1 : 0}:${individualOn}`;
+  }, [expandAllCards, expandedCardIds]);
+
+  useEffect(() => {
+    const hasAnyExpanded =
+      expandAllCards || Object.values(expandedCardIds).some(Boolean);
+    if (!hasAnyExpanded || !canExpandCards || !preventOverlap) return;
+    const timer = window.setTimeout(() => {
+      if (!isDraggingNodeRef.current) {
+        separateOverlapsForDisplay();
+      }
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [
+    expandedCountKey,
+    activeProjectId,
+    expandAllCards,
+    expandedCardIds,
+    canExpandCards,
+    preventOverlap,
+    separateOverlapsForDisplay,
+  ]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1708,7 +1741,7 @@ export function DiagramCanvas() {
         )}
 
         {/* Floating Drag-and-Drop Card Palette & Studio Toolbar */}
-        {(perms.allowEditCards || perms.allowPanAndZoom || perms.showMiniMap) && (
+        {(perms.allowEditCards || perms.allowPanAndZoom || perms.showMiniMap || canExpandCards) && (
           <Panel position="top-center" className="!mt-2.5 max-w-[calc(100vw-16px)] sm:!mt-3">
             <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1 shadow-lg sm:gap-1 sm:bg-white/90 sm:p-1.5 sm:backdrop-blur-md dark:border-slate-800 dark:bg-slate-900 sm:dark:bg-slate-900/90">
               {perms.allowEditCards && (
@@ -1775,6 +1808,55 @@ export function DiagramCanvas() {
                       {language === 'bn' ? 'ফিট ভিউ' : 'Fit View'}
                     </span>
                   )}
+                </button>
+              )}
+
+              {canExpandCards && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextExpanded = !expandAllCards;
+                    toggleExpandAllCards();
+                    addToast({
+                      message: nextExpanded
+                        ? language === 'bn'
+                          ? 'সব কার্ড পূর্ণ উচ্চতায় বিস্তারিত দেখানো হচ্ছে'
+                          : 'Expanded all cards to full height'
+                        : language === 'bn'
+                        ? 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনা হয়েছে'
+                        : 'Returned all cards to default size',
+                      type: 'info',
+                    });
+                  }}
+                  title={
+                    expandAllCards
+                      ? language === 'bn'
+                        ? 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনুন'
+                        : 'Return all cards to default size'
+                      : language === 'bn'
+                      ? 'সব কার্ড এক্সপ্যান্ড করে সম্পূর্ণ তথ্য দেখুন'
+                      : 'Expand all cards to show full details'
+                  }
+                  className={`flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
+                    expandAllCards
+                      ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {expandAllCards ? (
+                    <ChevronsDownUp className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronsUpDown className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="hidden md:inline whitespace-nowrap">
+                    {expandAllCards
+                      ? language === 'bn'
+                        ? 'ডিফল্ট সাইজ'
+                        : 'Compact'
+                      : language === 'bn'
+                      ? 'সব বিস্তারিত'
+                      : 'Full Cards'}
+                  </span>
                 </button>
               )}
 

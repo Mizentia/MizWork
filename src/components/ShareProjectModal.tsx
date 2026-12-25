@@ -292,6 +292,16 @@ function SharePermissionsEditor({
             onChange={(v) => updatePerm({ allowInspectDetails: v })}
           />
           <ToggleRow
+            label={isBn ? 'বিস্তারিত কার্ড ভিউ (পূর্ণ উচ্চতা)' : 'Full Detailed Cards (Auto-Height)'}
+            hint={
+              isBn
+                ? 'সাইড ভিউ বন্ধ থাকলেও কার্ড লম্বা হয়ে সব চেকবক্স, ট্যাগ ও তথ্য দেখাবে'
+                : 'Expand cards to full height showing all checkboxes, tags & details even without side drawer'
+            }
+            checked={Boolean(permissions.allowExpandedCards)}
+            onChange={(v) => updatePerm({ allowExpandedCards: v })}
+          />
+          <ToggleRow
             label={tr('Drag & Drop Cards / Columns')}
             hint={isBn ? 'ডায়াগ্রামে বা বোর্ড কলামে কার্ড সরানো যাবে' : 'Move cards on diagram or between board columns'}
             checked={permissions.allowDragAndDrop}

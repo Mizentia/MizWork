@@ -1,4 +1,5 @@
-const CACHE_NAME = 'mizwork-pwa-v2';
+const CACHE_NAME = 'mizwork-pwa-v3';
+const RUNTIME_CACHE = 'mizwork-runtime-v3';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -26,7 +27,12 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith('mizwork-pwa-') && key !== CACHE_NAME)
+            .filter(
+              (key) =>
+                (key.startsWith('mizwork-pwa-') || key.startsWith('mizwork-runtime-')) &&
+                key !== CACHE_NAME &&
+                key !== RUNTIME_CACHE
+            )
             .map((key) => caches.delete(key))
         )
       )
@@ -39,6 +45,31 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+
+  // Cache Google Fonts stylesheets & font files for smooth offline typography
+  if (
+    url.origin === 'https://fonts.googleapis.com' ||
+    url.origin === 'https://fonts.gstatic.com'
+  ) {
+    event.respondWith(
+      caches.open(RUNTIME_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          const networkPromise = fetch(request)
+            .then((response) => {
+              if (response && (response.ok || response.type === 'opaque')) {
+                cache.put(request, response.clone());
+              }
+              return response;
+            })
+            .catch(() => cached || new Response('', { status: 204 }));
+          return cached || networkPromise;
+        })
+      )
+    );
+    return;
+  }
+
+  // Only intercept same-origin requests beyond fonts (never cache cloud DB APIs)
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
@@ -53,12 +84,12 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() =>
           caches
-            .match('./index.html')
-            .then((cached) => cached || caches.match('./'))
+            .match('./index.html', { ignoreSearch: true })
+            .then((cached) => cached || caches.match('./', { ignoreSearch: true }))
             .then(
               (res) =>
                 res ||
-                new Response('Offline', {
+                new Response('Offline — open MizWork once online to cache app assets.', {
                   status: 503,
                   statusText: 'Offline',
                   headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -69,8 +100,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Cache-first for Vite hashed build assets (/assets/...), stale-while-revalidate for others
+  const isHashedAsset = url.pathname.includes('/assets/');
   event.respondWith(
     caches.match(request).then((cached) => {
+      if (cached && isHashedAsset) {
+        return cached;
+      }
+
       const networkFetch = fetch(request)
         .then((response) => {
           if (response && response.ok && response.type === 'basic') {

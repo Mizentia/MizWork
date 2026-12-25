@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronsDownUp,
+  ChevronsUpDown,
   Columns3,
   Database,
   FileCode2,
@@ -8,10 +10,12 @@ import {
   Image as ImageIcon,
   Kanban,
   Keyboard,
+  Link2,
   Maximize,
   Moon,
   Network,
   PanelLeft,
+  Radio,
   Redo2,
   Rows3,
   Search,
@@ -28,6 +32,7 @@ import {
 } from '../config/cardTemplates';
 import { translateUiString } from '../i18n/bnDictionary';
 import { CARD_TYPE_LABELS_I18N, STATUS_LABELS_I18N, useT } from '../i18n/translations';
+import { useSharedBookmarksStore } from '../store/useSharedBookmarksStore';
 import { useWorkflowStore } from '../store/useWorkflowStore';
 import {
   downloadProjectPng,
@@ -52,6 +57,7 @@ interface CommandPaletteProps {
   onToggleSidebar: () => void;
   onOpenShare: () => void;
   onOpenStorageSettings: () => void;
+  onOpenSharedBookmark?: (sourceHash: string) => void;
   onToggleFullscreen: () => void;
   onOpenShortcuts: () => void;
 }
@@ -62,6 +68,7 @@ export function CommandPalette({
   onToggleSidebar,
   onOpenShare,
   onOpenStorageSettings,
+  onOpenSharedBookmark,
   onToggleFullscreen,
   onOpenShortcuts,
 }: CommandPaletteProps) {
@@ -79,6 +86,9 @@ export function CommandPalette({
   const darkMode = useWorkflowStore((s) => s.darkMode);
   const sidebarCollapsed = useWorkflowStore((s) => s.sidebarCollapsed);
   const preventOverlap = useWorkflowStore((s) => s.preventOverlap);
+  const expandAllCards = useWorkflowStore((s) => s.expandAllCards);
+  const toggleExpandAllCards = useWorkflowStore((s) => s.toggleExpandAllCards);
+  const sharedBookmarks = useSharedBookmarksStore((s) => s.bookmarks);
   const setActiveProject = useWorkflowStore((s) => s.setActiveProject);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const requestPanToSelected = useWorkflowStore((s) => s.requestPanToSelected);
@@ -109,6 +119,7 @@ export function CommandPalette({
   const perms = getEffectivePermissions(sharedSession);
   const isShared = Boolean(sharedSession);
   const canInspect = perms.allowInspectDetails || perms.allowEditCards;
+  const canExpandCards = !isShared || Boolean(perms.allowExpandedCards);
   const canUndoRedo = perms.allowEditCards || perms.allowInteractiveCheck || perms.allowDragAndDrop;
 
   const items = useMemo<CommandItem[]>(() => {
@@ -156,6 +167,27 @@ export function CommandPalette({
               shortcut: 'Ctrl+B',
               Icon: PanelLeft,
               run: () => onToggleSidebar(),
+            },
+          ]
+        : []),
+      ...(canExpandCards
+        ? [
+            {
+              id: 'act-toggle-expand-cards',
+              group: 'Workspace & View',
+              label: expandAllCards
+                ? language === 'bn'
+                  ? 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনুন'
+                  : 'Collapse All Cards to Default Size'
+                : language === 'bn'
+                ? 'সব কার্ড এক্সপ্যান্ড করে পূর্ণ তথ্য দেখুন'
+                : 'Expand All Cards to Full Height',
+              subtitle:
+                language === 'bn'
+                  ? 'কার্ড না খুলেই সব চেকবক্স, ট্যাগ ও বিবরণ দেখুন'
+                  : 'Show all checkboxes, tags & full details directly on cards',
+              Icon: expandAllCards ? ChevronsDownUp : ChevronsUpDown,
+              run: () => toggleExpandAllCards(),
             },
           ]
         : []),
@@ -369,23 +401,43 @@ export function CommandPalette({
           })
         );
 
-    return [...actions, ...projectItems, ...cardItems];
+    const sharedBookmarkItems: CommandItem[] =
+      isShared || !onOpenSharedBookmark
+        ? []
+        : sharedBookmarks.map((bm) => ({
+            id: `shared-bm-${bm.id}`,
+            group: 'Shared With Me',
+            label: bm.projectName,
+            subtitle:
+              language === 'bn'
+                ? `${bm.mode === 'live' ? 'লাইভ শেয়ার' : 'স্ন্যাপশট'} · ${n(bm.cardCount)}টি কার্ড · মূল লিংকে খুলবে`
+                : `${bm.mode === 'live' ? 'Live Share' : 'Snapshot'} · ${bm.cardCount} cards · Opens via share link`,
+            Icon: bm.mode === 'live' ? Radio : Link2,
+            run: () => onOpenSharedBookmark(bm.sourceHash),
+          }));
+
+    return [...actions, ...projectItems, ...sharedBookmarkItems, ...cardItems];
   }, [
     workspaces,
     projects,
+    sharedBookmarks,
     activeProject,
     activeProjectId,
     isShared,
     perms,
     canInspect,
+    canExpandCards,
     canUndoRedo,
     viewMode,
     darkMode,
     sidebarCollapsed,
     preventOverlap,
+    expandAllCards,
+    toggleExpandAllCards,
     openCreateCardModal,
     onOpenShare,
     onOpenStorageSettings,
+    onOpenSharedBookmark,
     autoLayout,
     fixAllOverlaps,
     onToggleSidebar,

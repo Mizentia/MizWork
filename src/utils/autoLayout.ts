@@ -6,44 +6,83 @@ const ROW_GAP = 48;
 const START_X = 60;
 const START_Y = 60;
 
-export function estimateCardHeight(node: WorkflowNode): number {
+export function estimateCardHeight(node: WorkflowNode, expanded = false): number {
   const { data } = node;
   let height = 98;
   const type = data.cardType ?? 'task';
 
   if (data.description?.trim()) {
-    height += type === 'note' ? 66 : 38;
+    if (expanded) {
+      const lines = Math.max(2, Math.ceil(data.description.trim().length / 32));
+      height += Math.min(480, lines * 18 + 10);
+    } else {
+      height += type === 'note' ? 66 : 38;
+    }
   }
 
   if (type === 'task') {
     if (data.estimate?.trim()) height += 22;
     if (data.subtasks && data.subtasks.length > 0) {
-      height += 44 + Math.min(2, data.subtasks.length) * 20;
+      const count = expanded ? data.subtasks.length : Math.min(3, data.subtasks.length);
+      height += 44 + count * 26;
     }
   } else if (type === 'research') {
     if (data.researchQuestion?.trim()) height += 44;
     if (data.keyFindings && data.keyFindings.length > 0) {
-      height += 18 + Math.min(3, data.keyFindings.length) * 18;
+      const count = expanded ? data.keyFindings.length : Math.min(3, data.keyFindings.length);
+      height += 18 + count * (expanded ? 28 : 18);
     }
-    if (data.links && data.links.length > 0) height += 24;
+    if (data.subtasks && data.subtasks.length > 0) {
+      const count = expanded ? data.subtasks.length : Math.min(3, data.subtasks.length);
+      height += 44 + count * 26;
+    }
+    if (data.links && data.links.length > 0) {
+      height += expanded ? 20 + data.links.length * 24 : 24;
+    }
   } else if (type === 'organize') {
     if (data.hubCategory?.trim()) height += 22;
     if (data.organizedItems && data.organizedItems.length > 0) {
-      height += 18 + Math.min(3, data.organizedItems.length) * 26;
+      const count = expanded ? data.organizedItems.length : Math.min(3, data.organizedItems.length);
+      height += 18 + count * (expanded ? 38 : 26);
     }
-    if (data.links && data.links.length > 0) height += 24;
+    if (data.subtasks && data.subtasks.length > 0) {
+      const count = expanded ? data.subtasks.length : Math.min(3, data.subtasks.length);
+      height += 44 + count * 26;
+    }
+    if (data.links && data.links.length > 0) {
+      height += expanded ? 20 + data.links.length * 24 : 24;
+    }
   } else if (type === 'milestone') {
     if (data.milestoneMetric?.trim()) height += 38;
-    if (data.subtasks && data.subtasks.length > 0) height += 44;
-    if (data.links && data.links.length > 0) height += 22;
+    if (data.subtasks && data.subtasks.length > 0) {
+      const count = expanded ? data.subtasks.length : Math.min(3, data.subtasks.length);
+      height += 44 + count * 26;
+    }
+    if (data.links && data.links.length > 0) {
+      height += expanded ? 20 + data.links.length * 24 : 22;
+    }
   } else if (type === 'decision') {
-    if (data.decisionOptions && data.decisionOptions.length > 0) height += 36;
-    if (data.subtasks && data.subtasks.length > 0) height += 36;
+    if (data.decisionOptions && data.decisionOptions.length > 0) {
+      const optRows = expanded ? Math.ceil(data.decisionOptions.length / 2) : 1;
+      height += 22 + optRows * 26;
+    }
+    if (data.subtasks && data.subtasks.length > 0) {
+      const count = expanded ? data.subtasks.length : Math.min(3, data.subtasks.length);
+      height += 44 + count * 26;
+    }
   } else if (type === 'note') {
-    if (data.links && data.links.length > 0) height += 26;
+    if (data.subtasks && data.subtasks.length > 0) {
+      const count = expanded ? data.subtasks.length : Math.min(3, data.subtasks.length);
+      height += 44 + count * 26;
+    }
+    if (data.links && data.links.length > 0) {
+      height += expanded ? 20 + data.links.length * 24 : 26;
+    }
   }
 
-  if (data.tags && data.tags.length > 0) height += 28;
+  if (data.tags && data.tags.length > 0) {
+    height += expanded ? Math.ceil(data.tags.length / 3) * 24 + 8 : 28;
+  }
   if (type !== 'note' && (data.assignee || data.dueDate)) {
     height += 40;
   } else if (type === 'note' && data.assignee) {
@@ -53,11 +92,11 @@ export function estimateCardHeight(node: WorkflowNode): number {
   return height;
 }
 
-function getNodeHeight(node: WorkflowNode): number {
+function getNodeHeight(node: WorkflowNode, expanded = false): number {
   const measured = node.measured?.height;
   return typeof measured === 'number' && Number.isFinite(measured) && measured > 0
     ? measured
-    : estimateCardHeight(node);
+    : estimateCardHeight(node, expanded);
 }
 
 /**
@@ -68,7 +107,8 @@ function getNodeHeight(node: WorkflowNode): number {
 export function computeAutoLayout(
   nodes: WorkflowNode[],
   edges: WorkflowEdge[],
-  direction: LayoutDirection = 'LR'
+  direction: LayoutDirection = 'LR',
+  expanded = false
 ): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
   if (nodes.length === 0) return { nodes, edges };
 
@@ -194,7 +234,7 @@ export function computeAutoLayout(
   if (direction === 'LR') {
     const layerHeights = sortedLayers.map((layerIdx) => {
       const group = layers.get(layerIdx)!;
-      const sumH = group.reduce((acc, n) => acc + getNodeHeight(n), 0);
+      const sumH = group.reduce((acc, n) => acc + getNodeHeight(n, expanded), 0);
       return sumH + Math.max(0, group.length - 1) * ROW_GAP;
     });
     const maxColHeight = Math.max(...layerHeights, 0);
@@ -207,7 +247,7 @@ export function computeAutoLayout(
 
       group.forEach((node) => {
         positioned.set(node.id, { x: Math.round(x), y: Math.round(currentY) });
-        currentY += getNodeHeight(node) + ROW_GAP;
+        currentY += getNodeHeight(node, expanded) + ROW_GAP;
       });
     });
   } else {
@@ -222,7 +262,7 @@ export function computeAutoLayout(
       const group = layers.get(layerIdx)!;
       const rowWidth = layerWidths[idx];
       let currentX = START_X + (maxRowWidth - rowWidth) / 2;
-      const rowMaxH = Math.max(...group.map(getNodeHeight), 120);
+      const rowMaxH = Math.max(...group.map((n) => getNodeHeight(n, expanded)), 120);
 
       group.forEach((node) => {
         positioned.set(node.id, { x: Math.round(currentX), y: Math.round(currentY) });

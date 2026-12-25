@@ -11,9 +11,14 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Clock,
+  ExternalLink,
   GripHorizontal,
   GripVertical,
   Link2,
@@ -95,6 +100,11 @@ export function BoardView() {
   const setStatusFilter = useWorkflowStore((s) => s.setStatusFilter);
   const selectedNodeId = useWorkflowStore((s) => s.selectedNodeId);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const expandAllCards = useWorkflowStore((s) => s.expandAllCards);
+  const expandedCardIds = useWorkflowStore((s) => s.expandedCardIds);
+  const toggleExpandAllCards = useWorkflowStore((s) => s.toggleExpandAllCards);
+  const toggleCardExpanded = useWorkflowStore((s) => s.toggleCardExpanded);
+  const toggleSubtask = useWorkflowStore((s) => s.toggleSubtask);
   const panToNodeTick = useWorkflowStore((s) => s.panToNodeTick);
   const setSelectedNodeId = useWorkflowStore((s) => s.setSelectedNodeId);
   const hoverSelectNode = useWorkflowStore((s) => s.hoverSelectNode);
@@ -136,6 +146,7 @@ export function BoardView() {
   const canInteractive = perms.allowEditCards || perms.allowInteractiveCheck;
   const canReorder = perms.allowDragAndDrop;
   const canMoveStatusArrows = perms.allowEditCards || perms.allowInteractiveCheck || perms.allowDragAndDrop;
+  const canExpandCards = !sharedSession || Boolean(perms.allowExpandedCards);
 
   const flushScroll = useCallback(() => {
     if (scrollSaveTimerRef.current !== null) {
@@ -377,7 +388,7 @@ export function BoardView() {
     if (!canReorder) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement;
-    if (!fromGrip && target.closest('button')) return;
+    if (!fromGrip && target.closest('button, input, label, a')) return;
     if (fromGrip) e.stopPropagation();
 
     setContextMenu(null);
@@ -540,7 +551,7 @@ export function BoardView() {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (statusFilter !== 'all') return;
     const target = e.target as HTMLElement;
-    if (!fromGrip && target.closest('button')) return;
+    if (!fromGrip && target.closest('button, input, label, a')) return;
     if (fromGrip) e.stopPropagation();
 
     setContextMenu(null);
@@ -741,29 +752,74 @@ export function BoardView() {
       data-board-interacting={activeDrag || isPanning ? 'true' : undefined}
       className="flex h-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950"
     >
-      {hasActiveFilter && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-indigo-50/70 px-3 py-2 text-xs text-slate-700 sm:px-6 dark:border-slate-800 dark:bg-indigo-950/30 dark:text-slate-200">
-          <span>
-            Showing <strong>{filteredNodes.length}</strong> of {activeProject.nodes.length} cards
-          </span>
-          <div className="flex items-center gap-3">
-            {statusFilter !== 'all' && (
-              <button
-                type="button"
-                onClick={() => setStatusFilter('all')}
-                className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-              >
-                Show all columns
-              </button>
+      {(hasActiveFilter || canExpandCards) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/80 px-3 py-2 text-xs text-slate-700 sm:px-6 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-200">
+          <div className="flex flex-wrap items-center gap-2">
+            {hasActiveFilter ? (
+              <>
+                <span>
+                  {language === 'bn' ? 'দেখানো হচ্ছে' : 'Showing'}{' '}
+                  <strong>{n(filteredNodes.length)}</strong> {language === 'bn' ? 'এর মধ্যে' : 'of'}{' '}
+                  {n(activeProject.nodes.length)} {language === 'bn' ? 'টি কার্ড' : 'cards'}
+                </span>
+                {statusFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('all')}
+                    className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    {language === 'bn' ? 'সব কলাম দেখুন' : 'Show all columns'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  {language === 'bn' ? 'ফিল্টার মুছুন' : 'Clear filters'}
+                </button>
+              </>
+            ) : (
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {language === 'bn'
+                  ? `মোট ${n(activeProject.nodes.length)}টি কার্ড`
+                  : `${activeProject.nodes.length} cards on board`}
+              </span>
             )}
+          </div>
+
+          {canExpandCards && (
             <button
               type="button"
-              onClick={clearFilters}
-              className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+              onClick={toggleExpandAllCards}
+              title={
+                expandAllCards
+                  ? language === 'bn'
+                    ? 'সব কার্ড ডিফল্ট সাইজে ফিরিয়ে আনুন'
+                    : 'Return all cards to default compact size'
+                  : language === 'bn'
+                  ? 'সব কার্ড এক্সপ্যান্ড করে সম্পূর্ণ তথ্য দেখুন'
+                  : 'Expand all cards to full height showing all details'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition ${
+                expandAllCards
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-700/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/70'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/70 dark:hover:text-indigo-300'
+              }`}
             >
-              Clear filters
+              {expandAllCards ? (
+                <>
+                  <ChevronsDownUp className="h-3.5 w-3.5" />
+                  <span>{language === 'bn' ? 'ডিফল্ট সাইজ' : 'Default Size'}</span>
+                </>
+              ) : (
+                <>
+                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                  <span>{language === 'bn' ? 'সব কার্ড বিস্তারিত' : 'Expand All Cards'}</span>
+                </>
+              )}
             </button>
-          </div>
+          )}
         </div>
       )}
 
@@ -887,13 +943,33 @@ export function BoardView() {
                     const prio = PRIORITY_BADGE[node.data.priority] ?? PRIORITY_BADGE.medium;
                     const overdue = tpl.usesDueDate && isOverdue(node.data.dueDate, node.data.status);
                     const tags = node.data.tags ?? [];
-                    const findingsCount = node.data.keyFindings?.length ?? 0;
-                    const organizedCount = node.data.organizedItems?.length ?? 0;
-                    const linksCount = node.data.links?.length ?? 0;
+                    const subtasks = node.data.subtasks ?? [];
+                    const keyFindings = node.data.keyFindings ?? [];
+                    const organizedItems = node.data.organizedItems ?? [];
+                    const decisionOptions = node.data.decisionOptions ?? [];
+                    const links = node.data.links ?? [];
+                    const findingsCount = keyFindings.length;
+                    const organizedCount = organizedItems.length;
+                    const linksCount = links.length;
                     const noteMeta = NOTE_TONE_META[node.data.noteTone ?? 'info'];
                     const isNote = node.data.cardType === 'note';
                     const isResearch = node.data.cardType === 'research';
+                    const isOrganize = node.data.cardType === 'organize';
                     const isDecision = node.data.cardType === 'decision';
+                    const isCardExpanded =
+                      canExpandCards &&
+                      (typeof expandedCardIds[node.id] === 'boolean'
+                        ? expandedCardIds[node.id]
+                        : expandAllCards);
+                    const hasExpandableDetails =
+                      subtasks.length > 0 ||
+                      tags.length > 3 ||
+                      findingsCount > 0 ||
+                      organizedCount > 0 ||
+                      decisionOptions.length > 0 ||
+                      linksCount > 0 ||
+                      Boolean(node.data.researchQuestion?.trim()) ||
+                      (node.data.description?.trim().length ?? 0) > (isNote ? 110 : 65);
                     const isBeingDragged =
                       activeDrag?.kind === 'card' && activeDrag.nodeId === node.id;
 
@@ -1043,9 +1119,24 @@ export function BoardView() {
                           </h4>
 
                           {node.data.description && (
-                            <p className={`mt-1 text-xs text-slate-500 dark:text-slate-400 ${isNote ? 'line-clamp-3' : 'line-clamp-2'}`}>
+                            <p
+                              className={`mt-1 text-xs text-slate-500 dark:text-slate-400 ${
+                                isCardExpanded
+                                  ? 'whitespace-pre-wrap break-words leading-relaxed text-slate-600 dark:text-slate-300'
+                                  : isNote
+                                  ? 'line-clamp-3'
+                                  : 'line-clamp-2'
+                              }`}
+                            >
                               {node.data.description}
                             </p>
+                          )}
+
+                          {/* Expanded Full Card Details (Board View) */}
+                          {isCardExpanded && isResearch && node.data.researchQuestion && (
+                            <div className="mt-2 rounded-xl border border-violet-200/70 bg-violet-50/70 px-2.5 py-1.5 text-[11px] italic leading-snug text-violet-900 dark:border-violet-800/60 dark:bg-violet-950/35 dark:text-violet-200">
+                              “{node.data.researchQuestion}”
+                            </div>
                           )}
 
                           {/* Category-specific concise badge row */}
@@ -1054,9 +1145,11 @@ export function BoardView() {
                           (node.data.cardType === 'task' && node.data.estimate) ? (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               {node.data.cardType === 'milestone' && node.data.milestoneMetric && (
-                                <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                                  <Target className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">{node.data.milestoneMetric}</span>
+                                <span className="inline-flex max-w-full items-start gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                  <Target className="mt-0.5 h-3 w-3 shrink-0" />
+                                  <span className={isCardExpanded ? 'whitespace-pre-wrap break-words' : 'truncate'}>
+                                    {node.data.milestoneMetric}
+                                  </span>
                                 </span>
                               )}
                               {isDecision && node.data.decisionOutcome && (
@@ -1074,9 +1167,153 @@ export function BoardView() {
                             </div>
                           ) : null}
 
+                          {isCardExpanded && isResearch && keyFindings.length > 0 && (
+                            <div className="mt-2.5 space-y-1">
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                {language === 'bn' ? 'মূল ফাইন্ডিংস' : 'Key Findings'}
+                              </span>
+                              {keyFindings.map((finding, idx) => (
+                                <div
+                                  key={`${idx}-${finding}`}
+                                  className="flex items-start gap-1.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300"
+                                >
+                                  <span
+                                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: accentColor }}
+                                  />
+                                  <span className="whitespace-pre-wrap break-words">{finding}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {isCardExpanded && isOrganize && organizedItems.length > 0 && (
+                            <div className="mt-2.5 space-y-1">
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                {language === 'bn' ? 'গোছানো আইটেম' : 'Organized Items'} ({n(organizedItems.length)})
+                              </span>
+                              {organizedItems.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-2 py-1 text-[11px] dark:bg-slate-800/70"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <span className="block break-words font-semibold text-slate-700 dark:text-slate-200">
+                                      {item.label}
+                                    </span>
+                                    {item.detail && (
+                                      <span className="block whitespace-pre-wrap break-words text-[10px] text-slate-400">
+                                        {item.detail}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {item.group && (
+                                    <span className="shrink-0 rounded bg-teal-50 px-1.5 py-0.5 text-[9px] font-bold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                                      {item.group}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {isCardExpanded && isDecision && decisionOptions.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap gap-1">
+                              {decisionOptions.map((opt) => {
+                                const chosen = node.data.decisionOutcome === opt;
+                                return (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    disabled={!canInteractive}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (canInteractive) {
+                                        updateCardData(node.id, { decisionOutcome: chosen ? '' : opt });
+                                      }
+                                    }}
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                                      chosen
+                                        ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
+                                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-amber-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {chosen && <Check className="h-2.5 w-2.5 shrink-0" />}
+                                    <span className="break-words text-left">{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {isCardExpanded && subtasks.length > 0 && (
+                            <div className="mt-2.5">
+                              <div className="mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                                <div
+                                  className="h-full rounded-full transition-[width,background-color] duration-300"
+                                  style={{
+                                    width: `${completion.percent}%`,
+                                    backgroundColor: completion.isComplete ? '#10b981' : accentColor,
+                                  }}
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                {subtasks.map((st) => (
+                                  <label
+                                    key={st.id}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={`flex items-start gap-1.5 rounded-lg bg-slate-50/90 px-2 py-1 text-[11px] dark:bg-slate-800/60 ${
+                                      canInteractive
+                                        ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800'
+                                        : 'cursor-default opacity-90'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={st.done}
+                                      disabled={!canInteractive}
+                                      onChange={() => {
+                                        if (canInteractive) toggleSubtask(node.id, st.id);
+                                      }}
+                                      style={{ accentColor: completion.isComplete ? '#10b981' : accentColor }}
+                                      className="mt-0.5 h-3 w-3 shrink-0 rounded disabled:cursor-default"
+                                    />
+                                    <span
+                                      className={`break-words leading-snug ${
+                                        st.done
+                                          ? 'text-slate-400 line-through'
+                                          : 'text-slate-700 dark:text-slate-200'
+                                      }`}
+                                    >
+                                      {st.title}
+                                    </span>
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {isCardExpanded && links.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap gap-1">
+                              {links.map((lk) => (
+                                <a
+                                  key={lk.id}
+                                  href={lk.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex max-w-full items-center gap-1 rounded-lg bg-indigo-50/80 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300"
+                                >
+                                  <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                  <span className="break-all">{lk.label || lk.url}</span>
+                                </a>
+                              ))}
+                            </div>
+                          )}
+
                           {tags.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1">
-                              {tags.slice(0, 3).map((tag) => (
+                              {(isCardExpanded ? tags : tags.slice(0, 3)).map((tag) => (
                                 <span
                                   key={tag}
                                   className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
@@ -1084,11 +1321,53 @@ export function BoardView() {
                                   #{tag}
                                 </span>
                               ))}
-                              {tags.length > 3 && (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                                  +{tags.length - 3}
-                                </span>
+                              {!isCardExpanded && tags.length > 3 && (
+                                canExpandCards ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleCardExpanded(node.id);
+                                    }}
+                                    className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300"
+                                  >
+                                    +{n(tags.length - 3)}
+                                  </button>
+                                ) : (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                    +{n(tags.length - 3)}
+                                  </span>
+                                )
                               )}
+                            </div>
+                          )}
+
+                          {canExpandCards && (hasExpandableDetails || isCardExpanded) && (
+                            <div className="mt-2 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleCardExpanded(node.id);
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+                                  isCardExpanded
+                                    ? 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300'
+                                    : 'bg-slate-100/80 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800/80 dark:text-slate-400 dark:hover:text-indigo-300'
+                                }`}
+                              >
+                                {isCardExpanded ? (
+                                  <>
+                                    <ChevronUp className="h-3 w-3" />
+                                    <span>{language === 'bn' ? 'সংক্ষিপ্ত করুন' : 'Default size'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="h-3 w-3" />
+                                    <span>{language === 'bn' ? 'বিস্তারিত দেখুন' : 'Show all'}</span>
+                                  </>
+                                )}
+                              </button>
                             </div>
                           )}
 

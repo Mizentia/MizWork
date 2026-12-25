@@ -15,6 +15,7 @@ import type {
   SyncStatus,
 } from '../types/storage';
 import { isAppLockEnabled, syncEncryptedVaultInBackground } from '../utils/appLock';
+import { getOfflinePendingCount, isNavigatorOnline } from '../storage/offlineSyncQueue';
 
 const STORAGE_CONFIG_KEY = 'mizwork-storage-config-v1';
 const STORAGE_SECRETS_SESSION_KEY = 'mizwork-storage-secrets-session-v1';
@@ -402,8 +403,12 @@ interface StorageStoreState extends StorageConfig {
   lastSyncedAt: string | null;
   lastSyncError: string | null;
   connectionVerified: boolean;
+  isOnline: boolean;
+  pendingOfflineCount: number;
 
   setProvider: (provider: StorageProviderType) => void;
+  setOnlineStatus: (online: boolean) => void;
+  setPendingOfflineCount: (count: number) => void;
   setAutoSync: (autoSync: boolean) => void;
   setRememberCredentials: (remember: boolean) => void;
   setApprovalRelayUrl: (url: string) => void;
@@ -442,14 +447,30 @@ export const useStorageStore = create<StorageStoreState>()(
       lastSyncedAt: null,
       lastSyncError: null,
       connectionVerified: false,
+      isOnline: isNavigatorOnline(),
+      pendingOfflineCount: 0,
 
       setProvider: (provider) =>
         set({
           provider,
-          syncStatus: 'idle',
+          syncStatus: isNavigatorOnline() ? 'idle' : 'offline',
           lastSyncError: null,
           connectionVerified: provider === 'local',
+          pendingOfflineCount: getOfflinePendingCount(provider),
         }),
+
+      setOnlineStatus: (isOnline) =>
+        set((s) => ({
+          isOnline,
+          syncStatus: !isOnline
+            ? 'offline'
+            : s.syncStatus === 'offline'
+            ? 'idle'
+            : s.syncStatus,
+        })),
+
+      setPendingOfflineCount: (pendingOfflineCount) =>
+        set({ pendingOfflineCount: Math.max(0, pendingOfflineCount) }),
 
       setAutoSync: (autoSync) => set({ autoSync }),
 

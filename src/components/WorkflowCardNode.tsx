@@ -5,6 +5,8 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   FileText,
@@ -62,6 +64,9 @@ const LEVEL_BADGE_STYLE = {
 function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNode>) {
   const layoutDirection = useWorkflowStore((s) => s.layoutDirection);
   const sharedSession = useWorkflowStore((s) => s.sharedSession);
+  const expandAllCards = useWorkflowStore((s) => s.expandAllCards);
+  const cardExpandOverride = useWorkflowStore((s) => s.expandedCardIds[id]);
+  const toggleCardExpanded = useWorkflowStore((s) => s.toggleCardExpanded);
   const openCreateCardModal = useWorkflowStore((s) => s.openCreateCardModal);
   const cycleCardStatus = useWorkflowStore((s) => s.cycleCardStatus);
   const toggleSubtask = useWorkflowStore((s) => s.toggleSubtask);
@@ -70,6 +75,10 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
 
   const perms = getEffectivePermissions(sharedSession);
   const canInteractive = perms.allowEditCards || perms.allowInteractiveCheck;
+  const canExpandCards = !sharedSession || Boolean(perms.allowExpandedCards);
+  const isExpanded =
+    canExpandCards &&
+    (typeof cardExpandOverride === 'boolean' ? cardExpandOverride : expandAllCards);
 
   const tpl = getCardTemplate(data.cardType);
   const { language, n } = useT();
@@ -105,6 +114,25 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
   const isMilestone = data.cardType === 'milestone';
   const isDecision = data.cardType === 'decision';
   const isTask = data.cardType === 'task' || !isNote && !isResearch && !isOrganize && !isMilestone && !isDecision;
+
+  const hasExpandableDetails =
+    subtasks.length > 3 ||
+    tags.length > 3 ||
+    keyFindings.length > 3 ||
+    organizedItems.length > 3 ||
+    decisionOptions.length > 4 ||
+    (isNote ? links.length > 2 : links.length > 0) ||
+    (data.description?.trim().length ?? 0) > (isNote ? 130 : 70) ||
+    (data.milestoneMetric?.trim().length ?? 0) > 55 ||
+    subtasks.some((st) => st.title.length > 26) ||
+    organizedItems.some((item) => item.label.length > 24 || (item.detail?.length ?? 0) > 26);
+
+  const visibleFindings = isExpanded ? keyFindings : keyFindings.slice(0, 3);
+  const visibleOrganizedItems = isExpanded ? organizedItems : organizedItems.slice(0, 3);
+  const visibleDecisionOptions = isExpanded ? decisionOptions : decisionOptions.slice(0, 4);
+  const visibleSubtasks = isExpanded ? subtasks : subtasks.slice(0, 3);
+  const visibleNoteLinks = isExpanded ? links : links.slice(0, 2);
+  const visibleTags = isExpanded ? tags : tags.slice(0, 3);
 
   const noteTone = data.noteTone ?? 'info';
   const noteMeta = NOTE_TONE_META[noteTone];
@@ -304,15 +332,21 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
         {isMilestone && data.milestoneMetric && (
           <div className="mt-2 flex items-start gap-1.5 rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-2.5 py-1.5 text-[11px] font-semibold leading-snug text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-200">
             <Target className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span className="line-clamp-2">{data.milestoneMetric}</span>
+            <span className={isExpanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2'}>
+              {data.milestoneMetric}
+            </span>
           </div>
         )}
 
-        {/* Description (4 lines for Note, 2 lines for others) */}
+        {/* Description (4 lines for Note, 2 lines for others; full height when expanded) */}
         {data.description && (
           <p
             className={`mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300 ${
-              isNote ? 'line-clamp-4' : 'line-clamp-2 text-slate-500 dark:text-slate-400'
+              isExpanded
+                ? 'whitespace-pre-wrap break-words'
+                : isNote
+                ? 'line-clamp-4'
+                : 'line-clamp-2 text-slate-500 dark:text-slate-400'
             }`}
           >
             {data.description}
@@ -325,7 +359,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
               {language === 'bn' ? 'মূল ফাইন্ডিংস' : 'Key Findings'}
             </span>
-            {keyFindings.slice(0, 3).map((finding, idx) => (
+            {visibleFindings.map((finding, idx) => (
               <div
                 key={`${idx}-${finding}`}
                 className="flex items-start gap-1.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300"
@@ -334,13 +368,28 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                   className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{ backgroundColor: accentColor }}
                 />
-                <span className="line-clamp-2">{finding}</span>
+                <span className={isExpanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2'}>
+                  {finding}
+                </span>
               </div>
             ))}
-            {keyFindings.length > 3 && (
-              <p className="text-[10px] font-medium text-slate-400">
-                +{n(keyFindings.length - 3)} {language === 'bn' ? 'আরও তথ্য' : 'more findings'}
-              </p>
+            {!isExpanded && keyFindings.length > 3 && (
+              canExpandCards ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCardExpanded(id);
+                  }}
+                  className="nodrag nopan text-[10px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  +{n(keyFindings.length - 3)} {language === 'bn' ? 'আরও তথ্য দেখুন' : 'more findings'}
+                </button>
+              ) : (
+                <p className="text-[10px] font-medium text-slate-400">
+                  +{n(keyFindings.length - 3)} {language === 'bn' ? 'আরও তথ্য' : 'more findings'}
+                </p>
+              )
             )}
           </div>
         )}
@@ -351,17 +400,25 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
             <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
               {language === 'bn' ? 'গোছানো আইটেম' : 'Organized Items'} ({n(organizedItems.length)})
             </span>
-            {organizedItems.slice(0, 3).map((item) => (
+            {visibleOrganizedItems.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-1 text-[11px] dark:bg-slate-800/70"
+                className="flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-2 py-1 text-[11px] dark:bg-slate-800/70"
               >
                 <div className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold text-slate-700 dark:text-slate-200">
+                  <span
+                    className={`block font-semibold text-slate-700 dark:text-slate-200 ${
+                      isExpanded ? 'break-words' : 'truncate'
+                    }`}
+                  >
                     {item.label}
                   </span>
                   {item.detail && (
-                    <span className="block truncate text-[10px] text-slate-400">
+                    <span
+                      className={`block text-[10px] text-slate-400 ${
+                        isExpanded ? 'whitespace-pre-wrap break-words' : 'truncate'
+                      }`}
+                    >
                       {item.detail}
                     </span>
                   )}
@@ -373,10 +430,23 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                 )}
               </div>
             ))}
-            {organizedItems.length > 3 && (
-              <p className="px-1 text-[10px] font-medium text-slate-400">
-                +{n(organizedItems.length - 3)} {language === 'bn' ? 'আরও আইটেম' : 'more items'}
-              </p>
+            {!isExpanded && organizedItems.length > 3 && (
+              canExpandCards ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCardExpanded(id);
+                  }}
+                  className="nodrag nopan px-1 text-[10px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  +{n(organizedItems.length - 3)} {language === 'bn' ? 'আরও আইটেম দেখুন' : 'more items'}
+                </button>
+              ) : (
+                <p className="px-1 text-[10px] font-medium text-slate-400">
+                  +{n(organizedItems.length - 3)} {language === 'bn' ? 'আরও আইটেম' : 'more items'}
+                </p>
+              )
             )}
           </div>
         )}
@@ -394,7 +464,7 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                 : 'Select Outcome'}
             </span>
             <div className="flex flex-wrap gap-1">
-              {decisionOptions.slice(0, 4).map((opt) => {
+              {visibleDecisionOptions.map((opt) => {
                 const chosen = data.decisionOutcome === opt;
                 return (
                   <button
@@ -415,11 +485,31 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                         : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
-                    {chosen && <Check className="h-2.5 w-2.5" />}
-                    <span className="max-w-[110px] truncate">{opt}</span>
+                    {chosen && <Check className="h-2.5 w-2.5 shrink-0" />}
+                    <span className={isExpanded ? 'break-words text-left' : 'max-w-[110px] truncate'}>
+                      {opt}
+                    </span>
                   </button>
                 );
               })}
+              {!isExpanded && decisionOptions.length > 4 && (
+                canExpandCards ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleCardExpanded(id);
+                    }}
+                    className="nodrag nopan rounded-lg bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-50 dark:bg-slate-800 dark:text-indigo-400"
+                  >
+                    +{n(decisionOptions.length - 4)}
+                  </button>
+                ) : (
+                  <span className="rounded-lg bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                    +{n(decisionOptions.length - 4)}
+                  </span>
+                )
+              )}
             </div>
           </div>
         )}
@@ -454,11 +544,13 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
               />
             </div>
             <div className="space-y-1">
-              {subtasks.slice(0, 3).map((st) => (
+              {visibleSubtasks.map((st) => (
                 <label
                   key={st.id}
                   onClick={(e) => e.stopPropagation()}
-                  className={`nodrag nopan flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] transition ${
+                  className={`nodrag nopan flex gap-1.5 rounded-lg px-2 py-1 text-[11px] transition ${
+                    isExpanded ? 'items-start' : 'items-center'
+                  } ${
                     isNote
                       ? 'bg-white/75 dark:bg-slate-900/55'
                       : 'bg-slate-50/85 dark:bg-slate-800/60'
@@ -476,10 +568,12 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                       if (canInteractive) toggleSubtask(id, st.id);
                     }}
                     style={{ accentColor: isComplete ? '#10b981' : accentColor }}
-                    className="h-3 w-3 shrink-0 rounded disabled:cursor-default"
+                    className={`h-3 w-3 shrink-0 rounded disabled:cursor-default ${
+                      isExpanded ? 'mt-0.5' : ''
+                    }`}
                   />
                   <span
-                    className={`truncate ${
+                    className={`${isExpanded ? 'break-words leading-snug' : 'truncate'} ${
                       st.done ? 'text-slate-400 line-through' : 'text-slate-700 dark:text-slate-200'
                     }`}
                   >
@@ -487,10 +581,23 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                   </span>
                 </label>
               ))}
-              {subtasks.length > 3 && (
-                <p className="px-1 text-[10px] font-medium text-slate-400">
-                  +{n(subtasks.length - 3)} {language === 'bn' ? 'আরও টার্গেট' : 'more targets'}
-                </p>
+              {!isExpanded && subtasks.length > 3 && (
+                canExpandCards ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleCardExpanded(id);
+                    }}
+                    className="nodrag nopan px-1 text-[10px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    +{n(subtasks.length - 3)} {language === 'bn' ? 'আরও টার্গেট দেখুন' : 'more targets'}
+                  </button>
+                ) : (
+                  <p className="px-1 text-[10px] font-medium text-slate-400">
+                    +{n(subtasks.length - 3)} {language === 'bn' ? 'আরও টার্গেট' : 'more targets'}
+                  </p>
+                )
               )}
             </div>
           </div>
@@ -499,43 +606,102 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
         {/* NOTE: Clickable Reference Link Chips */}
         {isNote && links.length > 0 && (
           <div className="mt-2.5 flex flex-wrap gap-1">
-            {links.slice(0, 2).map((lk) => (
+            {visibleNoteLinks.map((lk) => (
               <a
                 key={lk.id}
                 href={lk.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="nodrag nopan inline-flex max-w-[118px] items-center gap-1 rounded-lg bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 shadow-2xs ring-1 ring-slate-200/80 transition hover:bg-indigo-50 dark:bg-slate-900/80 dark:text-indigo-300 dark:ring-slate-700 dark:hover:bg-indigo-950/80 dark:hover:ring-indigo-700"
+                className={`nodrag nopan inline-flex items-center gap-1 rounded-lg bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 shadow-2xs ring-1 ring-slate-200/80 transition hover:bg-indigo-50 dark:bg-slate-900/80 dark:text-indigo-300 dark:ring-slate-700 dark:hover:bg-indigo-950/80 dark:hover:ring-indigo-700 ${
+                  isExpanded ? 'max-w-full' : 'max-w-[118px]'
+                }`}
               >
                 <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                <span className="truncate">{lk.label}</span>
+                <span className={isExpanded ? 'break-all' : 'truncate'}>{lk.label}</span>
               </a>
             ))}
-            {links.length > 2 && (
-              <span className="rounded-lg bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-900/70 dark:text-slate-300">
-                +{links.length - 2}
-              </span>
+            {!isExpanded && links.length > 2 && (
+              canExpandCards ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCardExpanded(id);
+                  }}
+                  className="nodrag nopan rounded-lg bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-50 dark:bg-slate-900/70 dark:text-indigo-300"
+                >
+                  +{n(links.length - 2)}
+                </button>
+              ) : (
+                <span className="rounded-lg bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-900/70 dark:text-slate-300">
+                  +{n(links.length - 2)}
+                </span>
+              )
             )}
           </div>
         )}
 
-        {/* Non-Note Reference Links Count Pill (Research, Organize, Milestone) */}
+        {/* Non-Note Reference Links (Count pill when compact; full clickable list when expanded) */}
         {!isNote && links.length > 0 && (
-          <div className="mt-2 flex items-center gap-1 text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
-            <Link2 className="h-3 w-3 shrink-0" />
-            <span>
-              {language === 'bn'
-                ? `${n(links.length)}টি ${isResearch ? 'সোর্স' : 'রিসোর্স'} সংযুক্ত`
-                : `${links.length} ${isResearch ? 'source' : 'resource'}${links.length > 1 ? 's' : ''} attached`}
-            </span>
-          </div>
+          isExpanded ? (
+            <div className="mt-2.5 space-y-1">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {language === 'bn'
+                  ? isResearch
+                    ? 'সোর্স লিংকসমূহ'
+                    : 'রিসোর্স লিংকসমূহ'
+                  : isResearch
+                  ? 'Sources'
+                  : 'Reference Links'}
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {links.map((lk) => (
+                  <a
+                    key={lk.id}
+                    href={lk.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="nodrag nopan inline-flex max-w-full items-center gap-1 rounded-lg bg-indigo-50/80 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/70"
+                  >
+                    <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                    <span className="break-all">{lk.label || lk.url}</span>
+                  </a>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="mt-2 flex items-center gap-1 text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
+              <Link2 className="h-3 w-3 shrink-0" />
+              {canExpandCards ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCardExpanded(id);
+                  }}
+                  className="nodrag nopan hover:underline"
+                >
+                  {language === 'bn'
+                    ? `${n(links.length)}টি ${isResearch ? 'সোর্স' : 'রিসোর্স'} সংযুক্ত`
+                    : `${links.length} ${isResearch ? 'source' : 'resource'}${links.length > 1 ? 's' : ''} attached`}
+                </button>
+              ) : (
+                <span>
+                  {language === 'bn'
+                    ? `${n(links.length)}টি ${isResearch ? 'সোর্স' : 'রিসোর্স'} সংযুক্ত`
+                    : `${links.length} ${isResearch ? 'source' : 'resource'}${links.length > 1 ? 's' : ''} attached`}
+                </span>
+              )}
+            </div>
+          )
         )}
 
         {/* Tags */}
         {tags.length > 0 && (
           <div className="mt-2.5 flex flex-wrap gap-1">
-            {tags.slice(0, 3).map((tag) => (
+            {visibleTags.map((tag) => (
               <span
                 key={tag}
                 className="rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
@@ -543,11 +709,63 @@ function WorkflowCardNodeComponent({ id, data, selected }: NodeProps<WorkflowNod
                 #{tag}
               </span>
             ))}
-            {tags.length > 3 && (
-              <span className="rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                +{tags.length - 3}
-              </span>
+            {!isExpanded && tags.length > 3 && (
+              canExpandCards ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCardExpanded(id);
+                  }}
+                  className="nodrag nopan rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300"
+                >
+                  +{n(tags.length - 3)}
+                </button>
+              ) : (
+                <span className="rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                  +{n(tags.length - 3)}
+                </span>
+              )
             )}
+          </div>
+        )}
+
+        {/* Per-Card Expand / Default Size Toggle */}
+        {canExpandCards && (hasExpandableDetails || isExpanded) && (
+          <div className="mt-2 flex justify-end">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleCardExpanded(id);
+              }}
+              title={
+                isExpanded
+                  ? language === 'bn'
+                    ? 'ডিফল্ট সাইজে ফিরিয়ে আনুন'
+                    : 'Return card to default size'
+                  : language === 'bn'
+                  ? 'কার্ডের সম্পূর্ণ তথ্য দেখুন'
+                  : 'Expand card to show all details'
+              }
+              className={`nodrag nopan inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+                isExpanded
+                  ? 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/70'
+                  : 'bg-slate-100/80 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800/80 dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300'
+              }`}
+            >
+              {isExpanded ? (
+                <>
+                  <ChevronUp className="h-3 w-3" />
+                  <span>{language === 'bn' ? 'সংক্ষিপ্ত করুন' : 'Default size'}</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3 w-3" />
+                  <span>{language === 'bn' ? 'বিস্তারিত দেখুন' : 'Show all'}</span>
+                </>
+              )}
+            </button>
           </div>
         )}
 

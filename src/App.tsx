@@ -18,6 +18,7 @@ import {
   releaseAnimationLock,
   setAnimationLock,
 } from './store/useAnimationStore';
+import { useSharedBookmarksStore } from './store/useSharedBookmarksStore';
 import { useStorageStore } from './store/useStorageStore';
 import { useWorkflowStore } from './store/useWorkflowStore';
 import { Sidebar } from './components/Sidebar';
@@ -53,6 +54,12 @@ import {
 import { isApproveLinkHash, normalizeApprovalCode } from './storage/deviceApproval';
 import { connectDeviceFromPayload } from './storage/deviceConnect';
 import { syncCurrentDeviceHeartbeat } from './storage/deviceRegistry';
+import {
+  clearOfflineSyncQueue,
+  isNavigatorOnline,
+  readOfflineSyncQueue,
+  writeOfflineSyncQueue,
+} from './storage/offlineSyncQueue';
 import {
   formatProviderError,
   getStorageAdapter,
@@ -218,7 +225,12 @@ export default function App() {
   const updateGoogleDriveConfig = useStorageStore((s) => s.updateGoogleDriveConfig);
   const clearAllCredentials = useStorageStore((s) => s.clearAllCredentials);
   const setSyncState = useStorageStore((s) => s.setSyncState);
+  const setOnlineStatus = useStorageStore((s) => s.setOnlineStatus);
+  const setPendingOfflineCount = useStorageStore((s) => s.setPendingOfflineCount);
   const getStorageConfig = useStorageStore((s) => s.getConfig);
+  const loadSharedBookmarks = useSharedBookmarksStore((s) => s.loadBookmarks);
+  const upsertSharedBookmark = useSharedBookmarksStore((s) => s.upsertFromSession);
+  const markSharedBookmarkStatus = useSharedBookmarksStore((s) => s.markStatusByHash);
 
   const perms = getEffectivePermissions(sharedSession);
   const isShared = Boolean(sharedSession);
@@ -227,6 +239,23 @@ export default function App() {
     () => projects.find((p) => p.id === activeProjectId),
     [projects, activeProjectId]
   );
+
+  // Load encrypted local shared bookmarks vault on boot
+  useEffect(() => {
+    void loadSharedBookmarks();
+  }, [loadSharedBookmarks]);
+
+  const persistOwnerQueue = useCallback(() => {
+    const prov = useStorageStore.getState().provider;
+    const count = writeOfflineSyncQueue({
+      provider: prov,
+      dirtyProjectIds: dirtyProjectIdsRef.current,
+      deletedProjectIds: deletedProjectIdsRef.current,
+      workspacesDirty: workspacesDirtyRef.current,
+    });
+    setPendingOfflineCount(count);
+    return count;
+  }, [setPendingOfflineCount]);
 
   // Idle-only global animation controller (pauses off-tab, window blur, input focus, and during edits/modals)
   useEffect(() => initGlobalAnimationListeners(), []);
@@ -337,6 +366,7 @@ export default function App() {
         }
 
         if (res.status === 'revoked') {
+          void markSharedBookmarkStatus(hash, 'revoked', decoded.pointer);
           setShareBootState({
             status: 'revoked',
             projectName: res.projectName,
@@ -347,6 +377,7 @@ export default function App() {
         }
 
         if (res.status === 'expired') {
+          void markSharedBookmarkStatus(hash, 'expired', decoded.pointer);
           setShareBootState({
             status: 'expired',
             projectName: res.projectName,
@@ -372,22 +403,24 @@ export default function App() {
       lastWrittenVisitorTsRef.current = res.project.updatedAt;
       visitorDirtyUntilRef.current = 0;
 
-      enterSharedSession({
+      const liveSession = {
         sourceHash: hash,
         project: res.project,
         permissions: res.permissions,
         meta: res.meta,
         expired: false,
-        mode: 'live',
+        mode: 'live' as const,
         livePointer: decoded.pointer,
         ...(passcodeHash ? { livePasscodeHash: passcodeHash } : {}),
         liveUpdatedAt: res.updatedAt,
         liveSupportsWriteBack: res.supportsWriteBack,
-        liveSyncState: 'synced',
-      });
+        liveSyncState: 'synced' as const,
+      };
+      enterSharedSession(liveSession);
+      void upsertSharedBookmark(liveSession);
       setShareBootState({ status: 'idle' });
     },
-    [enterSharedSession, exitSharedSession]
+    [enterSharedSession, exitSharedSession, upsertSharedBookmark, markSharedBookmarkStatus]
   );
 
   useEffect(() => {
@@ -411,6 +444,7 @@ export default function App() {
           return;
         }
         if (res.expired) {
+          void markSharedBookmarkStatus(hash, 'expired');
           setShareBootState({
             status: 'expired',
             projectName: res.project.name,
@@ -419,14 +453,16 @@ export default function App() {
           return;
         }
 
-        enterSharedSession({
+        const snapshotSession = {
           sourceHash: hash,
           project: res.project,
           permissions: res.permissions,
           meta: res.meta,
           expired: false,
-          mode: 'snapshot',
-        });
+          mode: 'snapshot' as const,
+        };
+        enterSharedSession(snapshotSession);
+        void upsertSharedBookmark(snapshotSession);
         setShareBootState({ status: 'idle' });
       } else if (isLiveShareHash(hash)) {
         setShareModalOpen(false);
@@ -487,7 +523,27 @@ export default function App() {
       cancelled = true;
       window.removeEventListener('hashchange', processHash);
     };
-  }, [enterSharedSession, exitSharedSession, openLiveSessionFromHash]);
+  }, [
+    enterSharedSession,
+    exitSharedSession,
+    openLiveSessionFromHash,
+    upsertSharedBookmark,
+    markSharedBookmarkStatus,
+  ]);
+
+  // Redirect directly to the owner's original share link when opening a saved encrypted shared bookmark
+  const handleOpenSharedBookmark = useCallback(
+    (sourceHash: string) => {
+      if (typeof window === 'undefined' || !sourceHash) return;
+      const normalizedHash = sourceHash.startsWith('#') ? sourceHash : `#${sourceHash}`;
+      if (window.location.hash === normalizedHash) {
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      } else {
+        window.location.hash = normalizedHash;
+      }
+    },
+    []
+  );
 
   const clearShareUrlHash = useCallback(() => {
     if (
@@ -582,6 +638,9 @@ export default function App() {
 
         if (!res.ok) {
           if (res.status === 'revoked' || res.status === 'expired' || res.status === 'not_found') {
+            if (res.status === 'revoked' || res.status === 'expired') {
+              void markSharedBookmarkStatus(cur.sourceHash, res.status, cur.livePointer);
+            }
             exitSharedSession();
             setShareBootState({
               status:
@@ -617,6 +676,10 @@ export default function App() {
           updatedAt: res.updatedAt,
           supportsWriteBack: res.supportsWriteBack,
         });
+        const updatedSession = useWorkflowStore.getState().sharedSession;
+        if (updatedSession) {
+          void upsertSharedBookmark(updatedSession);
+        }
         setTimeout(() => {
           suppressVisitorWriteRef.current = false;
         }, 100);
@@ -628,7 +691,13 @@ export default function App() {
         visitorPullingRef.current = false;
       }
     },
-    [exitSharedSession, updateLiveSharedSession, addToast]
+    [
+      exitSharedSession,
+      updateLiveSharedSession,
+      addToast,
+      upsertSharedBookmark,
+      markSharedBookmarkStatus,
+    ]
   );
 
   // Real-time live visitor sync: native Firebase RTDB SSE stream + fast 2.5s poll + focus/visibility sync
@@ -795,121 +864,159 @@ export default function App() {
     addToast,
   ]);
 
-  // Bulletproof Owner Auto-Push Flush (persistent queue — NEVER cancelled by hover/select/dimension changes)
-  const flushPendingOwnerChanges = useCallback(async () => {
-    if (ownerFlushingRef.current) return;
-    if (ownerFlushTimerRef.current !== null) {
-      clearTimeout(ownerFlushTimerRef.current);
-      ownerFlushTimerRef.current = null;
-    }
-
-    const latestCfg = useStorageStore.getState().getConfig();
-    const latestAdapter = getStorageAdapter(latestCfg.provider);
-    if (
-      latestCfg.provider === 'local' ||
-      !latestCfg.autoSync ||
-      !latestAdapter ||
-      !isProviderConfigured(latestCfg) ||
-      useWorkflowStore.getState().sharedSession
-    ) {
-      return;
-    }
-
-    const dirtyIds = Array.from(dirtyProjectIdsRef.current);
-    const deleteIds = Array.from(deletedProjectIdsRef.current);
-    const wsDirty = workspacesDirtyRef.current;
-
-    if (dirtyIds.length === 0 && deleteIds.length === 0 && !wsDirty) {
-      return;
-    }
-
-    ownerFlushingRef.current = true;
-    dirtyProjectIdsRef.current.clear();
-    deletedProjectIdsRef.current.clear();
-    workspacesDirtyRef.current = false;
-    setSyncState('syncing', null);
-
-    try {
-      const wfState = useWorkflowStore.getState();
-      const wsById = new Map(wfState.workspaces.map((w) => [w.id, w]));
-      const pushedProjectIds: string[] = [];
-      const pushedWorkspaceIds = new Set<string>();
-
-      for (const projId of dirtyIds) {
-        const proj = wfState.projects.find((p) => p.id === projId);
-        if (!proj || proj.lockedReadOnly) continue;
-        const ws = wsById.get(proj.workspaceId);
-        const enrichedProj = ws
-          ? {
-              ...proj,
-              workspaceMeta: {
-                id: ws.id,
-                name: ws.name,
-                icon: ws.icon,
-                color: ws.color,
-                description: ws.description,
-              },
-            }
-          : proj;
-        await latestAdapter.saveProject(latestCfg, enrichedProj);
-        syncedProjectsMetaRef.current.set(proj.id, {
-          updatedAt: proj.updatedAt,
-          syncOrigin: 'cloud',
-        });
-        pushedProjectIds.push(proj.id);
-        pushedWorkspaceIds.add(proj.workspaceId);
+  // Bulletproof Offline-First Owner Auto-Push Flush (persistent localStorage queue — survives offline reloads!)
+  const flushPendingOwnerChanges = useCallback(
+    async (options?: { notifySynced?: boolean }) => {
+      if (ownerFlushingRef.current) return;
+      if (ownerFlushTimerRef.current !== null) {
+        clearTimeout(ownerFlushTimerRef.current);
+        ownerFlushTimerRef.current = null;
       }
 
-      for (const delId of deleteIds) {
-        await latestAdapter.deleteProject(latestCfg, delId);
-        syncedProjectsMetaRef.current.delete(delId);
-      }
-
-      if ((wsDirty || pushedProjectIds.length > 0 || deleteIds.length > 0) && latestAdapter.saveWorkspaces) {
-        await latestAdapter.saveWorkspaces(latestCfg, useWorkflowStore.getState().workspaces);
-      }
-
-      if (pushedProjectIds.length > 0) {
-        suppressOwnerSyncRef.current = true;
-        useWorkflowStore
-          .getState()
-          .markSyncedToCloud(
-            latestCfg.provider as Exclude<typeof latestCfg.provider, 'local'>,
-            {
-              projectIds: pushedProjectIds,
-              workspaceIds: Array.from(pushedWorkspaceIds),
-            }
-          );
-        setTimeout(() => {
-          suppressOwnerSyncRef.current = false;
-        }, 80);
-      }
-
-      setSyncState('synced', null);
-    } catch (err) {
-      // Re-queue failed items so they retry on next edit/reconnect
-      dirtyIds.forEach((id) => dirtyProjectIdsRef.current.add(id));
-      deleteIds.forEach((id) => deletedProjectIdsRef.current.add(id));
-      if (wsDirty) workspacesDirtyRef.current = true;
-      setSyncState('error', formatProviderError(err, 'Cloud auto-sync failed.'));
-    } finally {
-      ownerFlushingRef.current = false;
-      // If more edits arrived while flushing, schedule an immediate follow-up flush
+      const latestCfg = useStorageStore.getState().getConfig();
+      const latestAdapter = getStorageAdapter(latestCfg.provider);
       if (
-        dirtyProjectIdsRef.current.size > 0 ||
-        deletedProjectIdsRef.current.size > 0 ||
-        workspacesDirtyRef.current
+        latestCfg.provider === 'local' ||
+        !latestCfg.autoSync ||
+        !latestAdapter ||
+        !isProviderConfigured(latestCfg) ||
+        useWorkflowStore.getState().sharedSession
       ) {
-        ownerFlushTimerRef.current = setTimeout(() => {
-          ownerFlushTimerRef.current = null;
-          void flushPendingOwnerChanges();
-        }, 350);
+        return;
       }
-    }
-  }, [setSyncState]);
+
+      const dirtyIds = Array.from(dirtyProjectIdsRef.current);
+      const deleteIds = Array.from(deletedProjectIdsRef.current);
+      const wsDirty = workspacesDirtyRef.current;
+      const totalQueued = dirtyIds.length + deleteIds.length + (wsDirty ? 1 : 0);
+
+      if (totalQueued === 0) {
+        clearOfflineSyncQueue();
+        setPendingOfflineCount(0);
+        return;
+      }
+
+      // If browser is offline, keep changes safely persisted in localStorage queue until internet returns
+      if (!isNavigatorOnline()) {
+        persistOwnerQueue();
+        setSyncState('offline', null);
+        return;
+      }
+
+      ownerFlushingRef.current = true;
+      dirtyProjectIdsRef.current.clear();
+      deletedProjectIdsRef.current.clear();
+      workspacesDirtyRef.current = false;
+      setSyncState('syncing', null);
+
+      try {
+        const wfState = useWorkflowStore.getState();
+        const wsById = new Map(wfState.workspaces.map((w) => [w.id, w]));
+        const pushedProjectIds: string[] = [];
+        const pushedWorkspaceIds = new Set<string>();
+
+        for (const projId of dirtyIds) {
+          const proj = wfState.projects.find((p) => p.id === projId);
+          if (!proj || proj.lockedReadOnly) continue;
+          const ws = wsById.get(proj.workspaceId);
+          const enrichedProj = ws
+            ? {
+                ...proj,
+                workspaceMeta: {
+                  id: ws.id,
+                  name: ws.name,
+                  icon: ws.icon,
+                  color: ws.color,
+                  description: ws.description,
+                },
+              }
+            : proj;
+          await latestAdapter.saveProject(latestCfg, enrichedProj);
+          syncedProjectsMetaRef.current.set(proj.id, {
+            updatedAt: proj.updatedAt,
+            syncOrigin: 'cloud',
+          });
+          pushedProjectIds.push(proj.id);
+          pushedWorkspaceIds.add(proj.workspaceId);
+        }
+
+        for (const delId of deleteIds) {
+          await latestAdapter.deleteProject(latestCfg, delId);
+          syncedProjectsMetaRef.current.delete(delId);
+        }
+
+        if (
+          (wsDirty || pushedProjectIds.length > 0 || deleteIds.length > 0) &&
+          latestAdapter.saveWorkspaces
+        ) {
+          await latestAdapter.saveWorkspaces(latestCfg, useWorkflowStore.getState().workspaces);
+        }
+
+        if (pushedProjectIds.length > 0) {
+          suppressOwnerSyncRef.current = true;
+          useWorkflowStore
+            .getState()
+            .markSyncedToCloud(
+              latestCfg.provider as Exclude<typeof latestCfg.provider, 'local'>,
+              {
+                projectIds: pushedProjectIds,
+                workspaceIds: Array.from(pushedWorkspaceIds),
+              }
+            );
+          setTimeout(() => {
+            suppressOwnerSyncRef.current = false;
+          }, 80);
+        }
+
+        persistOwnerQueue();
+        setSyncState('synced', null);
+        if (options?.notifySynced && totalQueued > 0) {
+          const lang = useWorkflowStore.getState().language;
+          addToast({
+            message:
+              lang === 'bn'
+                ? `ইন্টারনেট ফিরে এসেছে — অফলাইনে করা সব পরিবর্তন ${PROVIDER_LABELS[latestCfg.provider]}-এ সিঙ্ক হয়েছে`
+                : `Back online — synced offline changes to ${PROVIDER_LABELS[latestCfg.provider]}`,
+            type: 'success',
+          });
+        }
+      } catch (err) {
+        // Re-queue failed items persistently so they automatically sync when connection stabilizes
+        dirtyIds.forEach((id) => dirtyProjectIdsRef.current.add(id));
+        deleteIds.forEach((id) => deletedProjectIdsRef.current.add(id));
+        if (wsDirty) workspacesDirtyRef.current = true;
+        persistOwnerQueue();
+        if (!isNavigatorOnline()) {
+          setSyncState('offline', null);
+        } else {
+          setSyncState('error', formatProviderError(err, 'Cloud auto-sync failed.'));
+        }
+      } finally {
+        ownerFlushingRef.current = false;
+        // If more edits arrived while flushing and we're online, schedule an immediate follow-up flush
+        if (
+          isNavigatorOnline() &&
+          (dirtyProjectIdsRef.current.size > 0 ||
+            deletedProjectIdsRef.current.size > 0 ||
+            workspacesDirtyRef.current)
+        ) {
+          ownerFlushTimerRef.current = setTimeout(() => {
+            ownerFlushTimerRef.current = null;
+            void flushPendingOwnerChanges();
+          }, 350);
+        }
+      }
+    },
+    [setSyncState, persistOwnerQueue, setPendingOfflineCount, addToast]
+  );
 
   const scheduleOwnerFlush = useCallback(
     (delayMs = 500) => {
+      persistOwnerQueue();
+      if (!isNavigatorOnline()) {
+        setSyncState('offline', null);
+        return;
+      }
       if (ownerFlushingRef.current) return;
       if (ownerFlushTimerRef.current !== null) return;
       setSyncState('syncing', null);
@@ -918,20 +1025,79 @@ export default function App() {
         void flushPendingOwnerChanges();
       }, delayMs);
     },
-    [flushPendingOwnerChanges, setSyncState]
+    [flushPendingOwnerChanges, setSyncState, persistOwnerQueue]
   );
 
-  // Reset baseline whenever switching cloud providers
+  // Global reactive online/offline listener — works in BOTH Local and Cloud modes
   useEffect(() => {
-    dirtyProjectIdsRef.current.clear();
-    deletedProjectIdsRef.current.clear();
-    workspacesDirtyRef.current = false;
+    const handleOffline = () => {
+      setOnlineStatus(false);
+      persistOwnerQueue();
+      const cfg = useStorageStore.getState().getConfig();
+      const lang = useWorkflowStore.getState().language;
+      if (cfg.provider !== 'local' && !useWorkflowStore.getState().sharedSession) {
+        addToast({
+          message:
+            lang === 'bn'
+              ? 'অফলাইন মোড চালু — আপনার সব কাজ লোকাল স্টোরেজে সেভ হচ্ছে, ইন্টারনেট এলে অটো-সিঙ্ক হবে'
+              : 'Offline mode — all edits save locally and will auto-sync when back online',
+          type: 'info',
+        });
+      }
+    };
+
+    const handleOnline = () => {
+      setOnlineStatus(true);
+      const hasPending =
+        dirtyProjectIdsRef.current.size > 0 ||
+        deletedProjectIdsRef.current.size > 0 ||
+        workspacesDirtyRef.current;
+      if (hasPending) {
+        void flushPendingOwnerChanges({ notifySynced: true });
+      }
+    };
+
+    setOnlineStatus(isNavigatorOnline());
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [setOnlineStatus, persistOwnerQueue, flushPendingOwnerChanges, addToast]);
+
+  // Hydrate persistent offline sync queue whenever provider initializes or changes
+  useEffect(() => {
     if (ownerFlushTimerRef.current !== null) {
       clearTimeout(ownerFlushTimerRef.current);
       ownerFlushTimerRef.current = null;
     }
+
+    if (storageProvider === 'local') {
+      dirtyProjectIdsRef.current.clear();
+      deletedProjectIdsRef.current.clear();
+      workspacesDirtyRef.current = false;
+      setPendingOfflineCount(0);
+    } else {
+      const savedQueue = readOfflineSyncQueue(storageProvider);
+      dirtyProjectIdsRef.current = new Set(savedQueue.dirtyProjectIds);
+      deletedProjectIdsRef.current = new Set(savedQueue.deletedProjectIds);
+      workspacesDirtyRef.current = savedQueue.workspacesDirty;
+      const pending =
+        savedQueue.dirtyProjectIds.length +
+        savedQueue.deletedProjectIds.length +
+        (savedQueue.workspacesDirty ? 1 : 0);
+      setPendingOfflineCount(pending);
+      if (pending > 0) {
+        if (isNavigatorOnline()) {
+          scheduleOwnerFlush(600);
+        } else {
+          setSyncState('offline', null);
+        }
+      }
+    }
     refreshOwnerSyncBaseline();
-  }, [storageProvider, refreshOwnerSyncBaseline]);
+  }, [storageProvider, refreshOwnerSyncBaseline, setPendingOfflineCount, scheduleOwnerFlush, setSyncState]);
 
   // Detect ANY project additions, edits, moves, or deletions across ALL projects (not just activeProject)
   useEffect(() => {
@@ -1070,6 +1236,7 @@ export default function App() {
 
     const pullCloudUpdates = async () => {
       if (
+        !isNavigatorOnline() ||
         ownerPullingRef.current ||
         ownerFlushingRef.current ||
         dirtyProjectIdsRef.current.size > 0 ||
@@ -1136,6 +1303,7 @@ export default function App() {
 
     // Periodic device heartbeat + remote logout check (every 30s + immediately on connect)
     const runDeviceHeartbeat = async () => {
+      if (!isNavigatorOnline()) return;
       const latestCfg = useStorageStore.getState().getConfig();
       const hb = await syncCurrentDeviceHeartbeat(latestCfg);
       if (hb.revoked) {
@@ -2086,6 +2254,7 @@ export default function App() {
           onOpenModal={(state) => setModalState(state)}
           onRequestConfirm={(req) => setConfirmState(req)}
           onOpenStorageSettings={() => setStorageModalOpen(true)}
+          onOpenSharedBookmark={handleOpenSharedBookmark}
           showInstallAction={showInstallAction}
           onInstallApp={handleInstallApp}
         />
@@ -2228,6 +2397,7 @@ export default function App() {
         onToggleSidebar={handleToggleSidebar}
         onOpenShare={() => setShareModalOpen(true)}
         onOpenStorageSettings={() => setStorageModalOpen(true)}
+        onOpenSharedBookmark={handleOpenSharedBookmark}
         onToggleFullscreen={handleToggleFullscreen}
         onOpenShortcuts={() => setShortcutsOpen(true)}
       />
