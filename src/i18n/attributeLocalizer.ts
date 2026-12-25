@@ -52,20 +52,69 @@ export function startAttributeLocalizationObserver(
 ): () => void {
   applyAttributeLocalization(root, getLang());
 
-  const observer = new MutationObserver((mutations) => {
+  const pendingSubtrees = new Set<Element>();
+  const pendingAttrs = new Set<Element>();
+  let rafId: number | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const flush = () => {
+    rafId = null;
     const lang = getLang();
-    if (lang !== 'bn') return;
+    if (lang !== 'bn') {
+      pendingSubtrees.clear();
+      pendingAttrs.clear();
+      return;
+    }
+    // Defer attribute scanning while user is actively dragging/panning the canvas
+    if (document.querySelector('[data-canvas-interacting="true"]')) {
+      if (retryTimer === null) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          scheduleFlush();
+        }, 180);
+      }
+      return;
+    }
+
+    const subtrees = Array.from(pendingSubtrees);
+    const attrs = Array.from(pendingAttrs);
+    pendingSubtrees.clear();
+    pendingAttrs.clear();
+
+    for (const el of subtrees) {
+      if (el.isConnected) {
+        applyAttributeLocalization(el, lang);
+      }
+    }
+    for (const el of attrs) {
+      if (el.isConnected) {
+        localizeElementAttributes(el, lang);
+      }
+    }
+  };
+
+  const scheduleFlush = () => {
+    if (rafId !== null) return;
+    rafId = window.requestAnimationFrame(flush);
+  };
+
+  const observer = new MutationObserver((mutations) => {
+    if (getLang() !== 'bn') return;
 
     for (const m of mutations) {
       if (m.type === 'childList') {
         m.addedNodes.forEach((node) => {
           if (node instanceof Element) {
-            applyAttributeLocalization(node, lang);
+            pendingSubtrees.add(node);
           }
         });
       } else if (m.type === 'attributes' && m.target instanceof Element) {
-        localizeElementAttributes(m.target, lang);
+        pendingAttrs.add(m.target);
       }
+    }
+
+    if (pendingSubtrees.size > 0 || pendingAttrs.size > 0) {
+      scheduleFlush();
     }
   });
 
@@ -76,5 +125,17 @@ export function startAttributeLocalizationObserver(
     attributeFilter: ['title', 'placeholder'],
   });
 
-  return () => observer.disconnect();
+  return () => {
+    observer.disconnect();
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    pendingSubtrees.clear();
+    pendingAttrs.clear();
+  };
 }

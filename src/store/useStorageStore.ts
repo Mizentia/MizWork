@@ -636,6 +636,7 @@ export const useStorageStore = create<StorageStoreState>()(
           provider: cfg.provider,
           autoSync: cfg.autoSync,
           rememberCredentials: cfg.rememberCredentials,
+          approvalRelayUrl: cfg.approvalRelayUrl ?? '',
           supabase: { ...cfg.supabase },
           firebase: { ...cfg.firebase },
           gdrive: { ...cfg.gdrive },

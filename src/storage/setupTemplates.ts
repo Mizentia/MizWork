@@ -486,9 +486,24 @@ export const FIREBASE_RTDB_RULES_JSON = `{
     ".write": false,
     "mizwork": {
       "owners": {
+        ".read": false,
         "$ownerHash": {
-          ".read": "auth != null || $ownerHash.length === 64",
-          ".write": "auth != null || $ownerHash.length === 64"
+          ".read": "auth != null || ($ownerHash.length === 64 && $ownerHash.matches(/^[0-9a-f]{64}$/))",
+          ".write": "auth != null || ($ownerHash.length === 64 && $ownerHash.matches(/^[0-9a-f]{64}$/))"
+        }
+      },
+      "liveFeeds": {
+        ".read": false,
+        "$token": {
+          ".read": false,
+          ".write": "auth != null || (newData.child('_proof').isString() && newData.child('_proof').val().matches(/^[0-9a-f]{64}$/) && (!data.child('_proof').exists() || data.child('_proof').val() === newData.child('_proof').val()))",
+          "_proof": {
+            ".read": false
+          },
+          "data": {
+            ".read": "auth != null || root.child('mizwork/shares/' + $token + '/revoked').val() !== true",
+            ".write": "auth != null || (root.child('mizwork/shares/' + $token + '/revoked').val() !== true && root.child('mizwork/shares/' + $token + '/permissions/allowLiveWriteBack').val() === true && (root.child('mizwork/shares/' + $token + '/permissions/allowEditCards').val() === true || root.child('mizwork/shares/' + $token + '/permissions/allowInteractiveCheck').val() === true || root.child('mizwork/shares/' + $token + '/permissions/allowDragAndDrop').val() === true))"
+          }
         }
       },
       "shares": {

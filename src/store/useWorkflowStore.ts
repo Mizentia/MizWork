@@ -79,7 +79,7 @@ let lastTextEdit: {
   fieldKey: string;
   timestamp: number;
 } | null = null;
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let hoverDeselectTimer: ReturnType<typeof setTimeout> | null = null;
 let persistPausedForShare = false;
 
@@ -135,8 +135,20 @@ function createDebouncedPersistStorage<S>(delayMs = 450): PersistStorage<S> & { 
       pendingValue = null;
       try {
         window.localStorage.setItem(key, JSON.stringify(val));
-      } catch {
-        // Ignore storage quota or private browsing write errors
+      } catch (err) {
+        const isQuotaErr =
+          err instanceof DOMException &&
+          (err.name === 'QuotaExceededError' ||
+            err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+            err.code === 22 ||
+            err.code === 1014);
+        if (isQuotaErr) {
+          try {
+            window.dispatchEvent(new CustomEvent('mizwork:storage-quota-error'));
+          } catch {
+            // ignore
+          }
+        }
       }
     }
   };
@@ -2984,28 +2996,38 @@ export const useWorkflowStore = create<WorkflowState>()(
 
         addToast: (toast) => {
           const id = uid('toast');
-          if (toastTimer) {
-            clearTimeout(toastTimer);
-            toastTimer = null;
-          }
-          set({
-            toasts: [{ ...toast, id }],
+          set((state) => {
+            // Avoid stacking exact duplicate messages back-to-back
+            const filtered = state.toasts.filter((t) => t.message !== toast.message);
+            const next = [...filtered, { ...toast, id }];
+            while (next.length > 3) {
+              const evicted = next.shift();
+              if (evicted) {
+                const oldTimer = toastTimers.get(evicted.id);
+                if (oldTimer) {
+                  clearTimeout(oldTimer);
+                  toastTimers.delete(evicted.id);
+                }
+              }
+            }
+            return { toasts: next };
           });
-          toastTimer = setTimeout(() => {
-            toastTimer = null;
+          const timer = setTimeout(() => {
+            toastTimers.delete(id);
             get().dismissToast(id);
-          }, 4000);
+          }, 4200);
+          toastTimers.set(id, timer);
         },
 
         dismissToast: (id) => {
-          set((state) => {
-            const remaining = state.toasts.filter((t) => t.id !== id);
-            if (remaining.length === 0 && toastTimer) {
-              clearTimeout(toastTimer);
-              toastTimer = null;
-            }
-            return { toasts: remaining };
-          });
+          const existingTimer = toastTimers.get(id);
+          if (existingTimer) {
+            clearTimeout(existingTimer);
+            toastTimers.delete(id);
+          }
+          set((state) => ({
+            toasts: state.toasts.filter((t) => t.id !== id),
+          }));
         },
 
         exportProjectJson: () => {

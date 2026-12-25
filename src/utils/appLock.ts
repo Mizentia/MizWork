@@ -78,7 +78,9 @@ function readMeta(): AppLockMeta | null {
 function readAttempts(): LockAttemptState {
   if (typeof window === 'undefined') return { failures: 0, lockedUntil: 0 };
   try {
-    const raw = window.sessionStorage.getItem(APP_LOCK_ATTEMPTS_KEY);
+    const raw =
+      window.localStorage.getItem(APP_LOCK_ATTEMPTS_KEY) ??
+      window.sessionStorage.getItem(APP_LOCK_ATTEMPTS_KEY);
     if (!raw) return { failures: 0, lockedUntil: 0 };
     return JSON.parse(raw) as LockAttemptState;
   } catch {
@@ -88,8 +90,14 @@ function readAttempts(): LockAttemptState {
 
 function writeAttempts(state: LockAttemptState): void {
   if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify(state);
   try {
-    window.sessionStorage.setItem(APP_LOCK_ATTEMPTS_KEY, JSON.stringify(state));
+    window.localStorage.setItem(APP_LOCK_ATTEMPTS_KEY, serialized);
+  } catch {
+    // fallback below
+  }
+  try {
+    window.sessionStorage.setItem(APP_LOCK_ATTEMPTS_KEY, serialized);
   } catch {
     // ignore
   }
@@ -138,6 +146,7 @@ export async function enableAppLock(
   activeSessionPinInMemory = clean;
   try {
     window.sessionStorage.setItem(APP_LOCK_UNLOCKED_SESSION_KEY, '1');
+    window.localStorage.removeItem(APP_LOCK_ATTEMPTS_KEY);
     window.sessionStorage.removeItem(APP_LOCK_ATTEMPTS_KEY);
   } catch {
     // ignore
@@ -232,6 +241,7 @@ export async function disableAppLock(
   try {
     window.localStorage.removeItem(APP_LOCK_META_KEY);
     window.localStorage.removeItem(APP_LOCK_VAULT_KEY);
+    window.localStorage.removeItem(APP_LOCK_ATTEMPTS_KEY);
     window.sessionStorage.removeItem(APP_LOCK_UNLOCKED_SESSION_KEY);
     window.sessionStorage.removeItem(APP_LOCK_ATTEMPTS_KEY);
   } catch {

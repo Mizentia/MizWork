@@ -311,13 +311,25 @@ async function ensureMizWorkFolder(config: StorageConfig, accessToken: string): 
 
 async function listFolderFiles(folderId: string, accessToken: string): Promise<DriveFileMeta[]> {
   const q = `'${folderId}' in parents and trashed=false`;
-  const res = await driveJson<{ files?: DriveFileMeta[] }>(
-    `${DRIVE_API_BASE}/files?q=${encodeURIComponent(
-      q
-    )}&fields=files(id,name,modifiedTime,appProperties)&pageSize=100`,
-    accessToken
-  );
-  return res.files ?? [];
+  const allFiles: DriveFileMeta[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 20; page += 1) {
+    const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const res = await driveJson<{ files?: DriveFileMeta[]; nextPageToken?: string }>(
+      `${DRIVE_API_BASE}/files?q=${encodeURIComponent(
+        q
+      )}&fields=nextPageToken,files(id,name,modifiedTime,appProperties)&pageSize=100${tokenParam}`,
+      accessToken
+    );
+    if (Array.isArray(res.files) && res.files.length > 0) {
+      allFiles.push(...res.files);
+    }
+    if (!res.nextPageToken) break;
+    pageToken = res.nextPageToken;
+  }
+
+  return allFiles;
 }
 
 async function downloadDriveFileJson<T>(fileId: string, accessToken: string): Promise<T> {
@@ -865,9 +877,12 @@ export const googleDriveAdapter: StorageProviderAdapter = {
     const existing = await downloadDriveFileJson<StoredShareEnvelope>(shareFile.id, accessToken);
     const now = new Date().toISOString();
     const nextRevoked = input.revoked !== undefined ? input.revoked : existing.revoked;
+    const nextPasscodeHash = input.clearPasscode
+      ? undefined
+      : input.passcodeHash || existing.passcodeHash;
 
     let projectPayload = input.projectSnapshot ?? existing.project ?? null;
-    if (!nextRevoked && !projectPayload) {
+    if (!nextRevoked && !projectPayload && (!nextPasscodeHash || input.rawPasscode?.trim())) {
       const projFile = files.find(
         (f) =>
           f.appProperties?.mizworkKind === 'project' &&
@@ -875,6 +890,36 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       );
       if (projFile) {
         projectPayload = await downloadDriveFileJson<Project>(projFile.id, accessToken);
+      }
+    }
+
+    let nextPlainProject: Project | null = null;
+    let nextEncryptedProject: StoredShareEnvelope['encryptedProject'] = null;
+
+    if (!nextRevoked) {
+      if (nextPasscodeHash) {
+        if (input.rawPasscode?.trim() && projectPayload) {
+          nextEncryptedProject = await encryptPayloadWithPasscode(
+            projectPayload,
+            input.rawPasscode
+          );
+          if (!nextEncryptedProject) {
+            throw new Error(
+              'Passcode encryption requires HTTPS or localhost (Web Crypto API) so plaintext data is never exposed.'
+            );
+          }
+          nextPlainProject = null;
+        } else if (existing.encryptedProject) {
+          nextEncryptedProject = existing.encryptedProject;
+          nextPlainProject = null;
+        } else {
+          throw new Error(
+            'Enter the share passcode again to keep this Google Drive share encrypted.'
+          );
+        }
+      } else {
+        nextPlainProject = projectPayload;
+        nextEncryptedProject = null;
       }
     }
 
@@ -889,9 +934,7 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       shareLabel:
         input.shareLabel !== undefined ? input.shareLabel.trim() || undefined : existing.shareLabel,
       permissions: nextPerms,
-      passcodeHash: input.clearPasscode
-        ? undefined
-        : input.passcodeHash || existing.passcodeHash,
+      passcodeHash: nextPasscodeHash,
       expiresAt: input.clearExpiry
         ? undefined
         : input.expiresAt !== undefined
@@ -901,7 +944,8 @@ export const googleDriveAdapter: StorageProviderAdapter = {
       createdAt: existing.createdAt,
       updatedAt: now,
       accessCount: existing.accessCount ?? 0,
-      project: nextRevoked ? null : projectPayload,
+      project: nextPlainProject,
+      ...(nextEncryptedProject ? { encryptedProject: nextEncryptedProject } : {}),
     };
 
     await uploadMultipartJson(

@@ -98,7 +98,9 @@ interface PinAttemptRecord {
 function readPinAttemptMap(): Record<string, PinAttemptRecord> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = window.sessionStorage.getItem(PIN_ATTEMPTS_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(PIN_ATTEMPTS_STORAGE_KEY) ??
+      window.sessionStorage.getItem(PIN_ATTEMPTS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, PinAttemptRecord>;
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -109,8 +111,14 @@ function readPinAttemptMap(): Record<string, PinAttemptRecord> {
 
 function writePinAttemptMap(map: Record<string, PinAttemptRecord>): void {
   if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify(map);
   try {
-    window.sessionStorage.setItem(PIN_ATTEMPTS_STORAGE_KEY, JSON.stringify(map));
+    window.localStorage.setItem(PIN_ATTEMPTS_STORAGE_KEY, serialized);
+  } catch {
+    // fallback below
+  }
+  try {
+    window.sessionStorage.setItem(PIN_ATTEMPTS_STORAGE_KEY, serialized);
   } catch {
     // ignore storage quota errors
   }

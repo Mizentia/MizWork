@@ -5,6 +5,32 @@ import { getInitials, isOverdue } from './projectValidation';
 import { computeSmartEdgeRoutes } from './smartEdgeRouter';
 
 const PADDING = 64;
+const SVG_FONT_FAMILY = "'Noto Sans Bengali', Inter, Arial, sans-serif";
+
+let measureCanvasCtx: CanvasRenderingContext2D | null | undefined;
+
+function measureSvgTextWidth(text: string, fontSize: number, fontWeight: number = 600): number {
+  if (!text) return 0;
+  if (typeof document !== 'undefined') {
+    try {
+      if (measureCanvasCtx === undefined) {
+        const canvas = document.createElement('canvas');
+        measureCanvasCtx = canvas.getContext('2d');
+      }
+      if (measureCanvasCtx) {
+        measureCanvasCtx.font = `${fontWeight} ${fontSize}px ${SVG_FONT_FAMILY}`;
+        const measured = measureCanvasCtx.measureText(text).width;
+        if (Number.isFinite(measured) && measured > 0) {
+          return Math.ceil(measured);
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+  const hasBengali = /[\u0980-\u09FF]/.test(text);
+  return Math.ceil(text.length * fontSize * (hasBengali ? 0.72 : 0.62));
+}
 
 const PRIORITY_COLORS: Record<TaskPriority, string> = {
   low: '#94a3b8',
@@ -137,8 +163,8 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240">`,
       `<rect width="640" height="240" fill="${bg}" />`,
-      `<text x="320" y="115" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="700" fill="${titleColor}">${escapeXml(project.name)}</text>`,
-      `<text x="320" y="142" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" fill="${mutedColor}">Empty workflow diagram</text>`,
+      `<text x="320" y="115" text-anchor="middle" font-family="${SVG_FONT_FAMILY}" font-size="18" font-weight="700" fill="${titleColor}">${escapeXml(project.name)}</text>`,
+      `<text x="320" y="142" text-anchor="middle" font-family="${SVG_FONT_FAMILY}" font-size="13" fill="${mutedColor}">Empty workflow diagram</text>`,
       `</svg>`,
     ].join('\n');
   }
@@ -182,7 +208,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     const edge = edgeById.get(edgeId);
     const labelText = typeof edge?.label === 'string' ? edge.label.trim() : '';
     if (labelText) {
-      const halfPill = Math.max(48, labelText.length * 7 + 18) / 2;
+      const halfPill = Math.max(48, measureSvgTextWidth(labelText, 11, 600) + 20) / 2;
       minX = Math.min(minX, route.labelX - halfPill);
       minY = Math.min(minY, route.labelY - 16);
       maxX = Math.max(maxX, route.labelX + halfPill);
@@ -245,10 +271,10 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
 
     if (typeof edge.label === 'string' && edge.label.trim()) {
       const text = edge.label.trim();
-      const pillW = Math.max(48, text.length * 7 + 18);
+      const pillW = Math.max(48, measureSvgTextWidth(text, 11, 600) + 20);
       edgeSvgs.push(
         `<rect x="${labelX - pillW / 2}" y="${labelY - 11}" width="${pillW}" height="22" rx="6" fill="${cardBg}" stroke="${cardBorder}" stroke-width="1" />`,
-        `<text x="${labelX}" y="${labelY + 4}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="600" fill="${titleColor}">${escapeXml(text)}</text>`
+        `<text x="${labelX}" y="${labelY + 4}" text-anchor="middle" font-family="${SVG_FONT_FAMILY}" font-size="11" font-weight="600" fill="${titleColor}">${escapeXml(text)}</text>`
       );
     }
   });
@@ -298,23 +324,26 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       isResearch || isNote
         ? `  <rect x="${x}" y="${y}" width="5" height="${h}" fill="${escapeXml(accent)}" clip-path="url(#${clipId})" />`
         : `  <rect x="${x}" y="${y}" width="${w}" height="${isMilestone ? 8 : 6}" fill="${escapeXml(accent)}" clip-path="url(#${clipId})" />`,
-      `  <text x="${x + 14}" y="${y + 28}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="700" fill="${mutedColor}">${escapeXml(headerLabel)}</text>`,
+      `  <text x="${x + 14}" y="${y + 28}" font-family="${SVG_FONT_FAMILY}" font-size="10" font-weight="700" fill="${mutedColor}">${escapeXml(headerLabel)}</text>`,
     ];
 
     // Status badge
     const statusText = getStatusLabelForCard(node.data.cardType, node.data.status);
-    const badgeW = statusText.length * 6.5 + (tpl.usesPriority ? 24 : 16);
+    const badgeW = Math.min(
+      w - 96,
+      Math.max(44, measureSvgTextWidth(statusText, 10, 600) + (tpl.usesPriority ? 26 : 18))
+    );
     const badgeX = x + w - 14 - badgeW;
     const prioDot = PRIORITY_COLORS[node.data.priority] ?? '#0ea5e9';
     parts.push(`  <rect x="${badgeX}" y="${y + 15}" width="${badgeW}" height="18" rx="9" fill="${chipBg}" />`);
     if (tpl.usesPriority) {
       parts.push(
         `  <circle cx="${badgeX + 10}" cy="${y + 24}" r="3" fill="${prioDot}" />`,
-        `  <text x="${badgeX + 17}" y="${y + 27.5}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="600" fill="${titleColor}">${escapeXml(statusText)}</text>`
+        `  <text x="${badgeX + 17}" y="${y + 27.5}" font-family="${SVG_FONT_FAMILY}" font-size="10" font-weight="600" fill="${titleColor}">${escapeXml(statusText)}</text>`
       );
     } else {
       parts.push(
-        `  <text x="${badgeX + 8}" y="${y + 27.5}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="600" fill="${titleColor}">${escapeXml(statusText)}</text>`
+        `  <text x="${badgeX + 8}" y="${y + 27.5}" font-family="${SVG_FONT_FAMILY}" font-size="10" font-weight="600" fill="${titleColor}">${escapeXml(statusText)}</text>`
       );
     }
 
@@ -322,7 +351,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
     const titleLines = wrapText(node.data.title || 'Untitled Card', 30, 2);
     titleLines.forEach((line) => {
       parts.push(
-        `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="700" fill="${titleColor}">${escapeXml(line)}</text>`
+        `  <text x="${x + 14}" y="${cursorY}" font-family="${SVG_FONT_FAMILY}" font-size="13.5" font-weight="700" fill="${titleColor}">${escapeXml(line)}</text>`
       );
       cursorY += 18;
     });
@@ -332,7 +361,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       cursorY += 2;
       descLines.forEach((line) => {
         parts.push(
-          `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="11" fill="${mutedColor}">${escapeXml(line)}</text>`
+          `  <text x="${x + 14}" y="${cursorY}" font-family="${SVG_FONT_FAMILY}" font-size="11" fill="${mutedColor}">${escapeXml(line)}</text>`
         );
         cursorY += 15;
       });
@@ -361,7 +390,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       if (wrappedMeta[0]) {
         cursorY += 4;
         parts.push(
-          `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${escapeXml(accent)}">${escapeXml(wrappedMeta[0])}</text>`
+          `  <text x="${x + 14}" y="${cursorY}" font-family="${SVG_FONT_FAMILY}" font-size="10.5" font-weight="600" fill="${escapeXml(accent)}">${escapeXml(wrappedMeta[0])}</text>`
         );
         cursorY += 14;
       }
@@ -374,8 +403,8 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       const barW = w - 28;
       cursorY += 8;
       parts.push(
-        `  <text x="${x + 14}" y="${cursorY}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(tpl.subtasksLabel)}</text>`,
-        `  <text x="${x + w - 14}" y="${cursorY}" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${doneSubs}/${totalSubs}</text>`,
+        `  <text x="${x + 14}" y="${cursorY}" font-family="${SVG_FONT_FAMILY}" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(tpl.subtasksLabel)}</text>`,
+        `  <text x="${x + w - 14}" y="${cursorY}" text-anchor="end" font-family="${SVG_FONT_FAMILY}" font-size="10.5" font-weight="600" fill="${mutedColor}">${doneSubs}/${totalSubs}</text>`,
         `  <rect x="${x + 14}" y="${cursorY + 6}" width="${barW}" height="6" rx="3" fill="${chipBg}" />`
       );
       if (doneSubs > 0) {
@@ -393,11 +422,11 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
       shownTags.forEach((tag) => {
         const rawLabel = `#${tag}`;
         const label = rawLabel.length > 13 ? `${rawLabel.slice(0, 10)}...` : rawLabel;
-        const tw = Math.min(90, label.length * 6 + 12);
+        const tw = Math.min(108, Math.max(28, measureSvgTextWidth(label, 10, 500) + 14));
         if (tagX + tw <= x + w - 14) {
           parts.push(
             `  <rect x="${tagX}" y="${cursorY}" width="${tw}" height="18" rx="5" fill="${chipBg}" />`,
-            `  <text x="${tagX + 6}" y="${cursorY + 12.5}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="500" fill="${mutedColor}">${escapeXml(label)}</text>`
+            `  <text x="${tagX + 6}" y="${cursorY + 12.5}" font-family="${SVG_FONT_FAMILY}" font-size="10" font-weight="500" fill="${mutedColor}">${escapeXml(label)}</text>`
           );
           tagX += tw + 5;
         }
@@ -406,7 +435,7 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
         const extra = `+${node.data.tags.length - 3}`;
         parts.push(
           `  <rect x="${tagX}" y="${cursorY}" width="26" height="18" rx="5" fill="${chipBg}" />`,
-          `  <text x="${tagX + 6}" y="${cursorY + 12.5}" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="600" fill="${mutedColor}">${extra}</text>`
+          `  <text x="${tagX + 6}" y="${cursorY + 12.5}" font-family="${SVG_FONT_FAMILY}" font-size="10" font-weight="600" fill="${mutedColor}">${extra}</text>`
         );
       }
     }
@@ -427,14 +456,14 @@ export function generateProjectSvg(project: Project, darkMode: boolean): string 
             : rawAssignee;
         parts.push(
           `  <circle cx="${x + 23}" cy="${footerY - 3}" r="9" fill="${escapeXml(accent)}" />`,
-          `  <text x="${x + 23}" y="${footerY + 0.5}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">${escapeXml(initials)}</text>`,
-          `  <text x="${x + 37}" y="${footerY + 0.5}" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(displayAssignee)}</text>`
+          `  <text x="${x + 23}" y="${footerY + 0.5}" text-anchor="middle" font-family="${SVG_FONT_FAMILY}" font-size="8.5" font-weight="700" fill="#ffffff">${escapeXml(initials)}</text>`,
+          `  <text x="${x + 37}" y="${footerY + 0.5}" font-family="${SVG_FONT_FAMILY}" font-size="10.5" font-weight="600" fill="${mutedColor}">${escapeXml(displayAssignee)}</text>`
         );
       }
       if (showDueDate) {
         const overdue = isOverdue(node.data.dueDate, node.data.status);
         parts.push(
-          `  <text x="${x + w - 14}" y="${footerY + 0.5}" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="${overdue ? '#f43f5e' : mutedColor}">${escapeXml(node.data.dueDate)}</text>`
+          `  <text x="${x + w - 14}" y="${footerY + 0.5}" text-anchor="end" font-family="${SVG_FONT_FAMILY}" font-size="10.5" font-weight="600" fill="${overdue ? '#f43f5e' : mutedColor}">${escapeXml(node.data.dueDate)}</text>`
         );
       }
     }

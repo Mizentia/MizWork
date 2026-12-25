@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import {
   AlertCircle,
@@ -24,33 +24,51 @@ import { useWorkflowStore } from './store/useWorkflowStore';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { DiagramCanvas } from './components/DiagramCanvas';
-import { BoardView } from './components/BoardView';
 import { CardInspector } from './components/CardInspector';
 import { CreateCardModal } from './components/CreateCardModal';
 import { CreateModal, type ModalState } from './components/CreateModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ToastContainer } from './components/ToastContainer';
-import { ShortcutsModal } from './components/ShortcutsModal';
-import { CommandPalette } from './components/CommandPalette';
-import { InstallAppModal } from './components/InstallAppModal';
-import { ShareProjectModal } from './components/ShareProjectModal';
-import { StorageSettingsModal } from './components/StorageSettingsModal';
-import { AccountLoginModal, type AccountModalTab } from './components/AccountLoginModal';
 import { AppLockOverlay } from './components/AppLockOverlay';
-import {
-  OfflineSyncConfirmModal,
-  type OfflineCloudDiffItem,
-} from './components/OfflineSyncConfirmModal';
+import type { AccountModalTab } from './components/AccountLoginModal';
+import type { OfflineCloudDiffItem } from './components/OfflineSyncConfirmModal';
 import {
   isOnboardingCompleted,
   WelcomeOnboardingModal,
 } from './components/WelcomeOnboardingModal';
+
+const BoardView = lazy(() =>
+  import('./components/BoardView').then((m) => ({ default: m.BoardView }))
+);
+const ShortcutsModal = lazy(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const InstallAppModal = lazy(() =>
+  import('./components/InstallAppModal').then((m) => ({ default: m.InstallAppModal }))
+);
+const ShareProjectModal = lazy(() =>
+  import('./components/ShareProjectModal').then((m) => ({ default: m.ShareProjectModal }))
+);
+const StorageSettingsModal = lazy(() =>
+  import('./components/StorageSettingsModal').then((m) => ({ default: m.StorageSettingsModal }))
+);
+const AccountLoginModal = lazy(() =>
+  import('./components/AccountLoginModal').then((m) => ({ default: m.AccountLoginModal }))
+);
+const OfflineSyncConfirmModal = lazy(() =>
+  import('./components/OfflineSyncConfirmModal').then((m) => ({
+    default: m.OfflineSyncConfirmModal,
+  }))
+);
 import { usePwaInstall } from './hooks/usePwaInstall';
 import {
   applyAttributeLocalization,
   startAttributeLocalizationObserver,
 } from './i18n/attributeLocalizer';
-import { getFirebaseShareLiveFeedKey } from './storage/adapters/firebaseAdapter';
+import { getFirebaseLiveFeedDataPath } from './storage/adapters/firebaseAdapter';
 import {
   requestGoogleDriveOAuthToken,
   revokeGoogleDriveToken,
@@ -296,6 +314,26 @@ export default function App() {
     return count;
   }, [setPendingOfflineCount]);
 
+  // Notify user immediately if browser localStorage hits quota limits (never fail silently)
+  useEffect(() => {
+    let lastNotifiedAt = 0;
+    const onQuotaError = () => {
+      const now = Date.now();
+      if (now - lastNotifiedAt < 15_000) return;
+      lastNotifiedAt = now;
+      const lang = useWorkflowStore.getState().language;
+      addToast({
+        message:
+          lang === 'bn'
+            ? 'ব্রাউজারের লোকাল স্টোরেজ পূর্ণ! ডেটা সুরক্ষিত রাখতে প্রজেক্ট JSON এক্সপোর্ট করুন বা ক্লাউড স্টোরেজ যুক্ত করুন।'
+            : 'Browser local storage is full! Export JSON backup or connect cloud storage to avoid losing edits.',
+        type: 'error',
+      });
+    };
+    window.addEventListener('mizwork:storage-quota-error', onQuotaError);
+    return () => window.removeEventListener('mizwork:storage-quota-error', onQuotaError);
+  }, [addToast]);
+
   // Idle-only global animation controller (pauses off-tab, window blur, input focus, and during edits/modals)
   useEffect(() => initGlobalAnimationListeners(), []);
 
@@ -314,6 +352,8 @@ export default function App() {
         shareModalOpen ||
         storageModalOpen ||
         accountModalOpen ||
+        welcomeOpen ||
+        appLocked ||
         sidebarOpen ||
         Boolean(offlineSyncPrompt) ||
         shareBootState.status !== 'idle' ||
@@ -330,6 +370,8 @@ export default function App() {
     shareModalOpen,
     storageModalOpen,
     accountModalOpen,
+    welcomeOpen,
+    appLocked,
     sidebarOpen,
     offlineSyncPrompt,
     shareBootState.status,
@@ -773,27 +815,24 @@ export default function App() {
     let sseInitialSkipped = false;
 
     if (pointer.p === 'firebase' && typeof EventSource !== 'undefined') {
-      void getFirebaseShareLiveFeedKey(pointer.t).then((feedKey) => {
-        if (cancelled) return;
-        try {
-          const cleanBase = pointer.url.replace(/\/+$/, '');
-          const streamUrl = `${cleanBase}/mizwork/owners/${feedKey}/live.json`;
-          eventSource = new EventSource(streamUrl);
-          const handleStreamEvent = () => {
-            if (!sseInitialSkipped) {
-              sseInitialSkipped = true;
-              return;
-            }
-            if (!cancelled) {
-              void syncLiveSessionFromOrigin(false);
-            }
-          };
-          eventSource.addEventListener('put', handleStreamEvent);
-          eventSource.addEventListener('patch', handleStreamEvent);
-        } catch {
-          // Fallback to fast polling below if SSE is blocked
-        }
-      });
+      try {
+        const cleanBase = pointer.url.replace(/\/+$/, '');
+        const streamUrl = `${cleanBase}/${getFirebaseLiveFeedDataPath(pointer.t)}.json`;
+        eventSource = new EventSource(streamUrl);
+        const handleStreamEvent = () => {
+          if (!sseInitialSkipped) {
+            sseInitialSkipped = true;
+            return;
+          }
+          if (!cancelled) {
+            void syncLiveSessionFromOrigin(false);
+          }
+        };
+        eventSource.addEventListener('put', handleStreamEvent);
+        eventSource.addEventListener('patch', handleStreamEvent);
+      } catch {
+        // Fallback to fast polling below if SSE is blocked
+      }
     }
 
     const interval = setInterval(() => {
@@ -1941,8 +1980,12 @@ export default function App() {
         createCardModal ||
         shareModalOpen ||
         storageModalOpen ||
+        accountModalOpen ||
+        welcomeOpen ||
+        appLocked ||
         Boolean(offlineSyncPrompt) ||
-        shareBootState.status !== 'idle'
+        shareBootState.status !== 'idle' ||
+        deviceBootState.status !== 'idle'
       ) {
         return;
       }
@@ -2325,8 +2368,12 @@ export default function App() {
     createCardModal,
     shareModalOpen,
     storageModalOpen,
+    accountModalOpen,
+    welcomeOpen,
+    appLocked,
     offlineSyncPrompt,
     shareBootState.status,
+    deviceBootState.status,
     isShared,
     perms,
     toggleViewOnlyMode,
@@ -2772,7 +2819,16 @@ export default function App() {
               <DiagramCanvas />
             </ReactFlowProvider>
           ) : (
-            <BoardView />
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center text-xs font-medium text-slate-400">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-indigo-500" />
+                  {language === 'bn' ? 'বোর্ড লোড হচ্ছে...' : 'Loading board...'}
+                </div>
+              }
+            >
+              <BoardView />
+            </Suspense>
           )}
 
           <CardInspector />
@@ -2787,38 +2843,87 @@ export default function App() {
 
       <CreateCardModal />
 
-      <ShareProjectModal
-        open={shareModalOpen && !isShared}
-        onClose={() => setShareModalOpen(false)}
-        onOpenStorageSettings={() => setStorageModalOpen(true)}
-      />
+      <Suspense fallback={null}>
+        {shareModalOpen && !isShared && (
+          <ShareProjectModal
+            open
+            onClose={() => setShareModalOpen(false)}
+            onOpenStorageSettings={() => setStorageModalOpen(true)}
+          />
+        )}
 
-      <StorageSettingsModal
-        open={storageModalOpen && !isShared}
-        initialTab={storageInitialTab}
-        onClose={() => {
-          setStorageModalOpen(false);
-          setStorageInitialTab(undefined);
-        }}
-        onWithSuppressedSync={handleWithSuppressedSync}
-      />
+        {storageModalOpen && !isShared && (
+          <StorageSettingsModal
+            open
+            initialTab={storageInitialTab}
+            onClose={() => {
+              setStorageModalOpen(false);
+              setStorageInitialTab(undefined);
+            }}
+            onWithSuppressedSync={handleWithSuppressedSync}
+          />
+        )}
 
-      <AccountLoginModal
-        open={accountModalOpen && !isShared}
-        initialTab={accountInitialTab}
-        initialApproveCode={pendingApproveCode}
-        onClose={() => {
-          setAccountModalOpen(false);
-          setPendingApproveCode(undefined);
-          setAccountInitialTab(undefined);
-        }}
-        onOpenStorageSettings={(tab) => {
-          setStorageInitialTab(tab);
-          setStorageModalOpen(true);
-        }}
-        onWithSuppressedSync={handleWithSuppressedSync}
-        onLockAppNow={() => setAppLocked(true)}
-      />
+        {accountModalOpen && !isShared && (
+          <AccountLoginModal
+            open
+            initialTab={accountInitialTab}
+            initialApproveCode={pendingApproveCode}
+            onClose={() => {
+              setAccountModalOpen(false);
+              setPendingApproveCode(undefined);
+              setAccountInitialTab(undefined);
+            }}
+            onOpenStorageSettings={(tab) => {
+              setStorageInitialTab(tab);
+              setStorageModalOpen(true);
+            }}
+            onWithSuppressedSync={handleWithSuppressedSync}
+            onLockAppNow={() => setAppLocked(true)}
+          />
+        )}
+
+        {Boolean(offlineSyncPrompt) && !isShared && (
+          <OfflineSyncConfirmModal
+            open
+            providerLabel={
+              offlineSyncPrompt
+                ? PROVIDER_LABELS[offlineSyncPrompt.provider]
+                : PROVIDER_LABELS[storageProvider]
+            }
+            items={offlineSyncPrompt?.items ?? []}
+            workspacesDirty={Boolean(offlineSyncPrompt?.workspacesDirty)}
+            busyAction={offlineSyncBusy}
+            onConfirmSync={() => void handleConfirmOfflineCloudSync()}
+            onCancelRestoreCloud={() => void handleCancelOfflineCloudSync()}
+          />
+        )}
+
+        {commandPaletteOpen && (
+          <CommandPalette
+            open
+            onClose={() => setCommandPaletteOpen(false)}
+            onToggleSidebar={handleToggleSidebar}
+            onOpenShare={() => setShareModalOpen(true)}
+            onOpenStorageSettings={() => setStorageModalOpen(true)}
+            onOpenSharedBookmark={handleOpenSharedBookmark}
+            onToggleFullscreen={handleToggleFullscreen}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
+        )}
+
+        {shortcutsOpen && (
+          <ShortcutsModal open onClose={() => setShortcutsOpen(false)} />
+        )}
+
+        {installModalOpen && (
+          <InstallAppModal
+            open
+            isIos={isIos}
+            onClose={() => setInstallModalOpen(false)}
+          />
+        )}
+      </Suspense>
 
       <WelcomeOnboardingModal
         open={welcomeOpen && !isShared && !appLocked}
@@ -2837,18 +2942,6 @@ export default function App() {
 
       {appLocked && <AppLockOverlay onUnlocked={() => setAppLocked(false)} />}
 
-      <OfflineSyncConfirmModal
-        open={Boolean(offlineSyncPrompt) && !isShared}
-        providerLabel={
-          offlineSyncPrompt ? PROVIDER_LABELS[offlineSyncPrompt.provider] : PROVIDER_LABELS[storageProvider]
-        }
-        items={offlineSyncPrompt?.items ?? []}
-        workspacesDirty={Boolean(offlineSyncPrompt?.workspacesDirty)}
-        busyAction={offlineSyncBusy}
-        onConfirmSync={() => void handleConfirmOfflineCloudSync()}
-        onCancelRestoreCloud={() => void handleCancelOfflineCloudSync()}
-      />
-
       <ConfirmDialog
         open={Boolean(confirmState)}
         title={confirmState?.title ?? ''}
@@ -2862,23 +2955,6 @@ export default function App() {
         onCancel={() => setConfirmState(null)}
       />
 
-      <CommandPalette
-        open={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        onToggleSidebar={handleToggleSidebar}
-        onOpenShare={() => setShareModalOpen(true)}
-        onOpenStorageSettings={() => setStorageModalOpen(true)}
-        onOpenSharedBookmark={handleOpenSharedBookmark}
-        onToggleFullscreen={handleToggleFullscreen}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-      />
-
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <InstallAppModal
-        open={installModalOpen}
-        isIos={isIos}
-        onClose={() => setInstallModalOpen(false)}
-      />
       <ToastContainer />
     </div>
   );
